@@ -85,8 +85,8 @@ ApplicationWindow {
         var folders = {};
         var order = [];
         var all = backend.bookmarks;
-        for (var i = 0; i < all.length; ++i) {
-            var folder = all[i].folder;
+        for (let i = 0; i < all.length; ++i) {
+            let folder = all[i].folder;
             if (!folder) {
                 items.push(all[i]);
             } else {
@@ -94,7 +94,7 @@ ApplicationWindow {
                 folders[folder].push(all[i]);
             }
         }
-        for (var j = 0; j < order.length; ++j)
+        for (let j = 0; j < order.length; ++j)
             items.push({ title: order[j], url: "", children: folders[order[j]] });
         return items;
     }
@@ -143,11 +143,11 @@ ApplicationWindow {
 
     Component.onCompleted: {
         if (backend.initialUrls.length > 0) {
-            for (var i = 0; i < backend.initialUrls.length; ++i)
+            for (let i = 0; i < backend.initialUrls.length; ++i)
                 newTab(backend.initialUrls[i]);
         } else if (backend.sessionTabs.length > 0) {
-            var saved = backend.sessionTabs;
-            for (var j = 0; j < saved.length; ++j)
+            let saved = backend.sessionTabs;
+            for (let j = 0; j < saved.length; ++j)
                 newTab(saved[j]);
             currentTabIndex = Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
         } else {
@@ -160,7 +160,7 @@ ApplicationWindow {
         if (restoringSession)
             return;
         var urls = [];
-        for (var i = 0; i < tabsModel.count; ++i)
+        for (let i = 0; i < tabsModel.count; ++i)
             urls.push(tabsModel.get(i).url);
         backend.saveSession(urls, currentTabIndex);
     }
@@ -231,11 +231,14 @@ ApplicationWindow {
             return;
         // A tab that goes away must not leave a live permission request behind.
         var closing = webViewRepeater.itemAt(index);
+        // itemAt() is typed QQuickItem, so the lint can't see the delegate's own property.
+        // qmllint disable missing-property
         if (closing && closing.permissionRequest) {
             closing.permissionRequest.deny();
             closing.permissionRequest.reset();
             closing.permissionRequest = null;
         }
+        // qmllint enable missing-property
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
@@ -286,7 +289,7 @@ ApplicationWindow {
     Connections {
         target: theme
         function onChanged() {
-            for (var i = 0; i < webViewRepeater.count; ++i)
+            for (let i = 0; i < webViewRepeater.count; ++i)
                 applyHomeTheme(webViewRepeater.itemAt(i));
         }
     }
@@ -319,11 +322,11 @@ ApplicationWindow {
         var pageUrl = view.url.toString();
         var mine = pendingLogin !== null && pendingLogin.view === view;
         if (m.t === "need") {
-            var js = vault.fillScript(pageUrl, m.user, !m.pw);
+            let js = vault.fillScript(pageUrl, m.user, !m.pw);
             if (js)
                 view.runJavaScript(js, WebEngineScript.ApplicationWorld);
         } else if (m.t === "save") {
-            var state = vault.offerState(pageUrl, m.user, m.pass);
+            let state = vault.offerState(pageUrl, m.user, m.pass);
             if (state === "new" || state === "update")
                 pendingLogin = { view: view, url: pageUrl, user: m.user, pass: m.pass, state: state, ready: false, navigated: false };
             else if (mine)
@@ -652,7 +655,7 @@ ApplicationWindow {
         // Top Chrome: Tab Strip
         Rectangle {
             Layout.fillWidth: true
-            height: 38
+            Layout.preferredHeight: 38
             visible: !pageFullScreen
             color: theme.chrome
 
@@ -798,7 +801,7 @@ ApplicationWindow {
         // Toolbar: Navigation buttons & URL Address Bar
         Rectangle {
             Layout.fillWidth: true
-            height: 42
+            Layout.preferredHeight: 42
             visible: !pageFullScreen
             color: theme.chrome
 
@@ -847,7 +850,7 @@ ApplicationWindow {
                 // URL Address Bar
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 32
+                    Layout.preferredHeight: 32
                     radius: appWindow.cornerRadius
                     color: theme.surface
                     border.color: urlInput.activeFocus ? theme.accent : theme.inputBorder
@@ -861,8 +864,8 @@ ApplicationWindow {
 
                         // Secure badge indicator
                         Rectangle {
-                            width: 14
-                            height: 14
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
                             radius: 3
                             color: "transparent"
                             border.color: (activeView && activeView.url.toString().startsWith("https://")) ? theme.green : theme.mutedText
@@ -984,8 +987,8 @@ ApplicationWindow {
 
                         // Star Bookmark Button (vector canvas)
                         Rectangle {
-                            width: 24
-                            height: 24
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
                             radius: appWindow.cornerRadius
                             color: starHover.containsMouse ? Qt.alpha(theme.text, 0.1) : "transparent"
                             border.width: 1
@@ -1020,7 +1023,7 @@ ApplicationWindow {
                                     var inner = 2.8;
                                     ctx.beginPath();
                                     ctx.moveTo(cx, cy - outer);
-                                    for (var i = 0; i < 5; i++) {
+                                    for (let i = 0; i < 5; i++) {
                                         ctx.lineTo(cx + Math.cos(rot) * outer, cy + Math.sin(rot) * outer);
                                         rot += step;
                                         ctx.lineTo(cx + Math.cos(rot) * inner, cy + Math.sin(rot) * inner);
@@ -1076,7 +1079,7 @@ ApplicationWindow {
         // Bookmarks Bar (Toggleable with Ctrl+B)
         Rectangle {
             Layout.fillWidth: true
-            height: visible ? 28 : 0
+            Layout.preferredHeight: visible ? 28 : 0
             visible: bookmarksBarVisible && bookmarkBarItems.length > 0 && !pageFullScreen
             color: theme.chrome
 
@@ -1117,7 +1120,7 @@ ApplicationWindow {
                             if (isFolder) {
                                 if (mouse.button === Qt.LeftButton) folderMenu.popup();
                             } else if (mouse.button === Qt.LeftButton) {
-                                var v = currentView();
+                                let v = currentView();
                                 if (v) v.url = modelData.url;
                             } else if (mouse.button === Qt.RightButton) {
                                 bmMenu.popup();
@@ -1172,11 +1175,11 @@ ApplicationWindow {
                     border.color: theme.line
 
                     readonly property var req: modelData.req
-                    readonly property int state: req.downloadState
-                    readonly property bool pending: state === WebEngineDownloadRequest.DownloadRequested
-                    readonly property bool running: state === WebEngineDownloadRequest.DownloadInProgress
-                    readonly property bool done: state === WebEngineDownloadRequest.DownloadCompleted
-                    readonly property bool failed: state === WebEngineDownloadRequest.DownloadInterrupted
+                    readonly property int dlState: req.downloadState
+                    readonly property bool pending: dlState === WebEngineDownloadRequest.DownloadRequested
+                    readonly property bool running: dlState === WebEngineDownloadRequest.DownloadInProgress
+                    readonly property bool done: dlState === WebEngineDownloadRequest.DownloadCompleted
+                    readonly property bool failed: dlState === WebEngineDownloadRequest.DownloadInterrupted
 
                     RowLayout {
                         anchors.fill: parent
@@ -1242,7 +1245,7 @@ ApplicationWindow {
         // Certificate failure: the connection stays rejected, and this says which host and why.
         Rectangle {
             Layout.fillWidth: true
-            height: 34
+            Layout.preferredHeight: 34
             visible: certificateProblem !== null && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -1278,7 +1281,7 @@ ApplicationWindow {
         // Permission prompt for the current tab only
         Rectangle {
             Layout.fillWidth: true
-            height: 36
+            Layout.preferredHeight: 36
             visible: currentPermission !== null && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -1303,14 +1306,14 @@ ApplicationWindow {
 
                 IconButton {
                     id: permAllow
-                    height: 24
+                    Layout.preferredHeight: 24
                     label: "Allow"
                     accessibleName: "Allow this site the requested access"
                     onClicked: answerPermission(true)
                 }
 
                 IconButton {
-                    height: 24
+                    Layout.preferredHeight: 24
                     label: "Deny"
                     accessibleName: "Deny this site the requested access"
                     onClicked: answerPermission(false)
@@ -1321,7 +1324,7 @@ ApplicationWindow {
         // Offer to save the login that was just used
         Rectangle {
             Layout.fillWidth: true
-            height: 36
+            Layout.preferredHeight: 36
             visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === activeView && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -1365,7 +1368,7 @@ ApplicationWindow {
         // Find in page (Ctrl+F)
         Rectangle {
             Layout.fillWidth: true
-            height: 36
+            Layout.preferredHeight: 36
             visible: findVisible && !pageFullScreen
             color: theme.chrome
 
@@ -1544,7 +1547,7 @@ ApplicationWindow {
                             onNewWindowRequested: function(request) {
                                 if (request.destination === WebEngineNewWindowRequest.InNewDialog ||
                                     request.destination === WebEngineNewWindowRequest.InNewWindow) {
-                                    var w = popupComponent.createObject(appWindow, {
+                                    let w = popupComponent.createObject(appWindow, {
                                         width: request.requestedGeometry.width > 200 ? request.requestedGeometry.width : 580,
                                         height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680
                                     });
@@ -1880,7 +1883,7 @@ ApplicationWindow {
                         // What leaves the machine, and where it goes.
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 28
+                            Layout.preferredHeight: 28
                             radius: appWindow.cornerRadius
                             color: Qt.alpha(theme.chrome, 0.7)
 
@@ -1900,7 +1903,7 @@ ApplicationWindow {
                         // Check button
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 32
+                            Layout.preferredHeight: 32
                             visible: backend.hasJevKey
                             radius: appWindow.cornerRadius
                             color: checkHover.containsMouse && !scamBusy ? theme.chrome : Qt.alpha(theme.chrome, 0.6)
@@ -2342,7 +2345,7 @@ ApplicationWindow {
             if (!askBusy)
                 return;
             if (askPending.length > 0) {
-                var next = askMessages.slice();
+                let next = askMessages.slice();
                 next.push({ role: "assistant", content: askPending });
                 askMessages = next;
             } else if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user") {
