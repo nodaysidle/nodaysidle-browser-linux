@@ -249,11 +249,11 @@ Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
     if (kind.firefox) {
         for (const auto &row : readRows(dir + "/places.sqlite",
                  "SELECT p.url, b.title FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk "
-                 "WHERE b.type = 1 AND p.url LIKE 'http%'", 2))
+                 "WHERE b.type = 1 AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')", 2))
             g.bookmarks.append(QVariantMap{{"url", row[0].toString()}, {"title", row[1].toString()}});
         for (const auto &row : readRows(dir + "/places.sqlite",
                  QString("SELECT url, title, last_visit_date FROM moz_places WHERE last_visit_date IS NOT NULL "
-                         "AND url LIKE 'http%' ORDER BY last_visit_date DESC LIMIT %1").arg(maxHistory), 3))
+                         "AND (url LIKE 'http://%' OR url LIKE 'https://%') ORDER BY last_visit_date DESC LIMIT %1").arg(maxHistory), 3))
             g.history.append(QVariantMap{{"url", row[0].toString()}, {"title", row[1].toString()},
                                          {"time", row[2].toLongLong() / 1000000}});
         return g;
@@ -310,7 +310,15 @@ Gathered gatherCsv(const QString &path) {
         g.error = "That file could not be opened.";
         return g;
     }
-    const QList<QStringList> rows = parseCsv(QString::fromUtf8(file.readAll()));
+    if (file.size() > 20 * 1024 * 1024) {
+        g.ok = false;
+        g.error = "That CSV file is too large to import.";
+        return g;
+    }
+    QString content = QString::fromUtf8(file.readAll());
+    if (content.startsWith(QChar(0xFEFF)))
+        content.remove(0, 1);
+    const QList<QStringList> rows = parseCsv(content);
     if (rows.size() < 2) {
         g.ok = false;
         g.error = "That file has no passwords in it.";

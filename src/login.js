@@ -25,13 +25,17 @@
     }
 
     // The visible text field just before the password field, or on identifier-first pages
-    // the field marked autocomplete=username.
+    // the best-matching visible username or email field.
     function usernameField(pw) {
         const scope = (pw && pw.form) || document;
         const fields = Array.from(scope.querySelectorAll('input'))
             .filter((f) => textTypes.has((f.getAttribute('type') || '').toLowerCase()) && visible(f));
-        if (!pw)
-            return fields.find((f) => /\busername\b/.test(f.autocomplete)) || null;
+        if (!pw) {
+            return fields.find((f) => /\b(username|email)\b/.test(f.autocomplete)) ||
+                fields.find((f) => f.type === 'email') ||
+                fields.find((f) => looksLikeUser(f)) ||
+                null;
+        }
         let found = null;
         for (const f of fields)
             if (f.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -154,14 +158,17 @@
     }, true);
     document.addEventListener('click', (e) => {
         const button = e.target instanceof Element ? e.target.closest('button, input[type=submit], input[type=button], [role=button], a') : null;
-        if (!button)
+        if (!button || button.tagName === 'A')
             return;
         const label = [button.id, button.getAttribute('class'), button.getAttribute('aria-label'), button.title, button.textContent.slice(0, 40)].join(' ');
-        if (/show|hide|reveal|toggle|visib|eye/i.test(label))
+        if (/show|hide|reveal|toggle|visib|eye|cancel|close|back|forgot|reset|help|cookie|dismiss|decline|reject|privacy|terms/i.test(label))
             return;
         const pw = passwordFields().find((f) => f.value);
-        if (pw)
-            report(pw);
+        if (!pw)
+            return;
+        if (pw.form && ((button.form && button.form !== pw.form) || !pw.form.contains(button)))
+            return;
+        report(pw);
     }, true);
 
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true });

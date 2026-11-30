@@ -76,7 +76,7 @@
       
     }
     .search-input:focus {
-      border-color: var(--accent);
+      border-color: var(--link, var(--accent));
     }
     .search-input::placeholder {
       color: var(--muted);
@@ -88,7 +88,8 @@
     <div class="logo">nodaysidle</div>
 
     <form class="search-box" action="https://duckduckgo.com/" method="get">
-      <input type="text" name="q" class="search-input" placeholder="Search DuckDuckGo..." autocomplete="off">
+      <input type="hidden" name="nd_home" value="1">
+      <input type="text" name="q" class="search-input" placeholder="Search with DuckDuckGo or enter address..." autocomplete="off">
     </form>
   </div>
 </body>

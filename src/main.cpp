@@ -122,7 +122,8 @@ int main(int argc, char *argv[]) {
                                       "Chrome/%1.0.0.0 Safari/537.36").arg(chromeMajor));
     profile->setHttpAcceptLanguage("en-US,en;q=0.9");
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
-    profile->setUrlRequestInterceptor(new AdBlocker(profile));
+    auto *adBlocker = new AdBlocker(profile);
+    profile->setUrlRequestInterceptor(adBlocker);
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written
     // to disk until the person presses Save in the shelf.
@@ -136,6 +137,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("appProfile", profile);
+    engine.rootContext()->setContextProperty("adBlocker", adBlocker);
     engine.rootContext()->setContextProperty("vault", &vault);
     engine.rootContext()->setContextProperty("importer", &importer);
 

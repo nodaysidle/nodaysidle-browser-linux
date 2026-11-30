@@ -52,7 +52,8 @@ ApplicationWindow {
             "'--line':'" + theme.line + "'," +
             "'--strong':'" + theme.textStrong + "'," +
             "'--muted':'" + theme.mutedText + "'," +
-            "'--accent':'" + theme.accent + "'};"
+            "'--accent':'" + theme.accent + "'," +
+            "'--link':'" + theme.linkText + "'};"
     }]
     // Reactive handle on the visible tab's view; toolbar bindings depend on it.
     property var activeView: null
@@ -60,6 +61,8 @@ ApplicationWindow {
         var nextUrl = activeView ? activeView.url.toString() : "";
         if (askUrl.length > 0 && nextUrl !== askUrl)
             resetAskConversation();
+        if (accountChoices && accountChoices.view !== activeView)
+            accountChoices = null;
     }
     onCurrentTabIndexChanged: {
         refreshActiveView();
@@ -70,16 +73,28 @@ ApplicationWindow {
     property bool bookmarksBarVisible: true
     property bool scamVisible: false
     property bool scamBusy: false
+    property var scamScores: null
     property bool askVisible: false
     property bool askBusy: false
     property var askMessages: []
     property string askUrl: ""
     property string askPending: ""
+    property int adBlockTick: 0
     property bool pageFullScreen: false
     property bool findVisible: false
     property bool historyVisible: false
     property bool passwordsVisible: false
     property var pendingLogin: null
+    property var accountChoices: null
+
+    ListModel {
+        id: askTurnsModel
+    }
+
+    Connections {
+        target: adBlocker
+        function onChanged() { adBlockTick++; }
+    }
     readonly property var bookmarkBarItems: {
         var items = [];
         var folders = {};
@@ -188,7 +203,9 @@ ApplicationWindow {
             title: "New Tab",
             url: url,
             loading: false,
-            icon: ""
+            icon: "",
+            audible: false,
+            muted: false
         });
         currentTabIndex = tabsModel.count - 1;
         // Ctrl+T and the + button land on the start page; the keyboard should be able to
@@ -199,6 +216,42 @@ ApplicationWindow {
         }
     }
 
+    function duplicateTab(index) {
+        if (index < 0 || index >= tabsModel.count)
+            return;
+        newTab(tabsModel.get(index).url);
+    }
+
+    function toggleTabMute(index) {
+        var view = webViewRepeater.itemAt(index);
+        // qmllint disable missing-property
+        if (view)
+            view.audioMuted = !view.audioMuted;
+        // qmllint enable missing-property
+    }
+
+    function closeOtherTabs(keepIndex) {
+        if (keepIndex < 0 || keepIndex >= tabsModel.count)
+            return;
+        for (let i = tabsModel.count - 1; i >= 0; --i) {
+            if (i !== keepIndex)
+                closeTab(i);
+        }
+    }
+
+    function closeTabsToRight(fromIndex) {
+        if (fromIndex < 0 || fromIndex >= tabsModel.count - 1)
+            return;
+        for (let i = tabsModel.count - 1; i > fromIndex; --i)
+            closeTab(i);
+    }
+
+    function jumpToTab(target) {
+        if (tabsModel.count === 0)
+            return;
+        currentTabIndex = target < 0 ? tabsModel.count - 1 : Math.min(target, tabsModel.count - 1);
+    }
+
     // Opens a window.open request in a real tab. The request is answered once the new
     // view exists, so window.opener, postMessage and POST bodies survive.
     function openRequestInTab(request, inBackground) {
@@ -207,7 +260,9 @@ ApplicationWindow {
             title: "New Tab",
             url: "about:blank",
             loading: false,
-            icon: ""
+            icon: "",
+            audible: false,
+            muted: false
         });
         pendingOpenIn = request;
         pendingOpenInIndex = tabsModel.count - 1;
@@ -239,6 +294,10 @@ ApplicationWindow {
             closing.permissionRequest = null;
         }
         // qmllint enable missing-property
+        if (accountChoices && accountChoices.view === closing)
+            accountChoices = null;
+        if (pendingLogin && pendingLogin.view === closing)
+            pendingLogin = null;
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
@@ -283,6 +342,7 @@ ApplicationWindow {
             "s.setProperty('--strong','" + theme.textStrong + "');" +
             "s.setProperty('--muted','" + theme.mutedText + "');" +
             "s.setProperty('--accent','" + theme.accent + "');" +
+            "s.setProperty('--link','" + theme.linkText + "');" +
             "})(document.documentElement.style)");
     }
 
@@ -323,8 +383,14 @@ ApplicationWindow {
         var mine = pendingLogin !== null && pendingLogin.view === view;
         if (m.t === "need") {
             let js = vault.fillScript(pageUrl, m.user, !m.pw);
-            if (js)
+            if (js) {
+                accountChoices = null;
                 view.runJavaScript(js, WebEngineScript.ApplicationWorld);
+            } else {
+                let accounts = vault.accountsFor(pageUrl);
+                if (accounts.length > 1)
+                    accountChoices = { view: view, url: pageUrl, pw: !!m.pw, accounts: accounts };
+            }
         } else if (m.t === "save") {
             let state = vault.offerState(pageUrl, m.user, m.pass);
             if (state === "new" || state === "update")
@@ -339,6 +405,15 @@ ApplicationWindow {
             // A page that still asks for a password after the submit means the sign-in failed.
             pendingLogin = m.pw ? null : Object.assign({}, pendingLogin, { ready: true });
         }
+    }
+
+    function pickAccount(id) {
+        if (!accountChoices)
+            return;
+        let js = vault.fillScriptForId(id, accountChoices.url, !accountChoices.pw);
+        if (js && accountChoices.view)
+            accountChoices.view.runJavaScript(js, WebEngineScript.ApplicationWorld);
+        accountChoices = null;
     }
 
     function answerLogin(action) {
@@ -381,15 +456,26 @@ ApplicationWindow {
         }
     }
 
+    function cancelScamCheck() {
+        scamBusy = false;
+        scamWatchdog.stop();
+        backend.cancelScam();
+    }
+
     function runScamCheck() {
         var v = activeView;
         if (scamBusy || !backend.hasJevKey || !v)
             return;
         scamBusy = true;
+        scamScores = null;
         scamOutput.text = "Sending this page's text to TypeSafe…\n";
         scamWatchdog.restart();
-        v.runJavaScript("document.body.innerText", function(res) {
-            backend.checkScam(v.title, v.url.toString(), res);
+        var title = v.title;
+        var pageUrl = v.url.toString();
+        v.runJavaScript("document.body ? document.body.innerText : ''", function(res) {
+            if (!scamBusy)
+                return;
+            backend.checkScam(title, pageUrl, res || "");
         });
     }
 
@@ -410,9 +496,23 @@ ApplicationWindow {
         askPending = "";
         askMessages = [];
         askUrl = "";
-        askOutput.text = "";
+        askTurnsModel.clear();
         if (wasBusy)
             backend.cancelAsk();
+    }
+
+    function askAboutSelection() {
+        var v = activeView;
+        if (askBusy || !backend.hasDeepSeekKey || !v)
+            return;
+        v.runJavaScript("window.getSelection ? window.getSelection().toString().trim() : ''", function(sel) {
+            if (!sel || sel.length === 0) {
+                backend.notice("Select some text on the page first");
+                return;
+            }
+            var snippet = sel.length > 4000 ? sel.slice(0, 4000) + "…" : sel;
+            askAboutPage("Explain this selected text from the page:\n\n" + snippet);
+        });
     }
 
     function askAboutPage(question) {
@@ -429,7 +529,9 @@ ApplicationWindow {
         next.push({ role: "user", content: q });
         askMessages = next;
         askPending = "";
-        askOutput.text += "You: " + q + "\n\nDeepSeek: ";
+        askTurnsModel.append({ role: "user", content: q });
+        askTurnsModel.append({ role: "assistant", content: "…" });
+        askList.positionViewAtEnd();
         askBusy = true;
         var title = v.title;
         v.runJavaScript("document.body ? document.body.innerText : ''", function(res) {
@@ -477,6 +579,10 @@ ApplicationWindow {
     }
 
     function dismissDownload(item) {
+        if (item && item.req && (item.req.downloadState === WebEngineDownloadRequest.DownloadRequested ||
+                                 item.req.downloadState === WebEngineDownloadRequest.DownloadInProgress)) {
+            item.req.cancel();
+        }
         downloads = downloads.filter(function (d) { return d !== item; });
     }
 
@@ -640,8 +746,18 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Right"; onActivated: { var v = currentView(); if (v && v.canGoForward) v.goForward(); } }
     Shortcut { sequence: "Ctrl+Tab"; onActivated: cycleTab(1) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: cycleTab(-1) }
+    Shortcut { sequence: "Alt+1"; onActivated: jumpToTab(0) }
+    Shortcut { sequence: "Alt+2"; onActivated: jumpToTab(1) }
+    Shortcut { sequence: "Alt+3"; onActivated: jumpToTab(2) }
+    Shortcut { sequence: "Alt+4"; onActivated: jumpToTab(3) }
+    Shortcut { sequence: "Alt+5"; onActivated: jumpToTab(4) }
+    Shortcut { sequence: "Alt+6"; onActivated: jumpToTab(5) }
+    Shortcut { sequence: "Alt+7"; onActivated: jumpToTab(6) }
+    Shortcut { sequence: "Alt+8"; onActivated: jumpToTab(7) }
+    Shortcut { sequence: "Alt+9"; onActivated: jumpToTab(-1) }
     Shortcut { sequence: "Ctrl+Q"; onActivated: requestQuit() }
     Shortcut { sequence: "Escape"; enabled: pageFullScreen; onActivated: { var v = currentView(); if (v) v.fullScreenCancelled(); } }
+    Shortcut { sequence: "Escape"; enabled: accountChoices !== null && !pageFullScreen; onActivated: accountChoices = null }
     Shortcut { sequence: "Escape"; enabled: findVisible && !pageFullScreen; onActivated: closeFind() }
     Shortcut { sequence: "Escape"; enabled: passwordsVisible && !pageFullScreen && !findVisible; onActivated: passwordsVisible = false }
     Shortcut { sequence: "Escape"; enabled: historyVisible && !pageFullScreen && !findVisible; onActivated: historyVisible = false }
@@ -681,7 +797,7 @@ ApplicationWindow {
                         id: tabPill
                         // Below ~90 px a pill shows only its icon and close button.
                         readonly property bool compact: width < 90
-                        width: Math.max(48, Math.min(220, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
+                        width: Math.max(64, Math.min(220, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
                         height: 30
                         anchors.verticalCenter: parent.verticalCenter
                         radius: appWindow.cornerRadius
@@ -717,22 +833,58 @@ ApplicationWindow {
 
                         MouseArea {
                             anchors.fill: parent
-                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: function(mouse) {
                                 if (mouse.button === Qt.MiddleButton) {
                                     closeTab(index);
+                                } else if (mouse.button === Qt.RightButton) {
+                                    tabMenu.popup();
                                 } else {
-                                    tabPill.forceActiveFocus();
                                     currentTabIndex = index;
                                 }
                             }
                         }
 
+                        ThemedMenu {
+                            id: tabMenu
+                            ThemedMenuItem {
+                                text: "Duplicate Tab"
+                                onTriggered: duplicateTab(index)
+                            }
+                            ThemedMenuItem {
+                                text: model.muted ? "Unmute Tab" : "Mute Tab"
+                                onTriggered: toggleTabMute(index)
+                            }
+                            MenuSeparator {
+                                contentItem: Rectangle { implicitHeight: 1; color: theme.line }
+                            }
+                            ThemedMenuItem {
+                                text: "Close Tab"
+                                onTriggered: closeTab(index)
+                            }
+                            ThemedMenuItem {
+                                text: "Close Other Tabs"
+                                enabled: tabsModel.count > 1
+                                onTriggered: closeOtherTabs(index)
+                            }
+                            ThemedMenuItem {
+                                text: "Close Tabs to Right"
+                                enabled: index < tabsModel.count - 1
+                                onTriggered: closeTabsToRight(index)
+                            }
+                            ThemedMenuItem {
+                                text: "Reopen Closed Tab"
+                                enabled: closedTabs.length > 0
+                                onTriggered: reopenTab()
+                            }
+                        }
+
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            spacing: 6
+                            anchors.leftMargin: tabPill.compact ? 6 : 10
+                            anchors.rightMargin: tabPill.compact ? 4 : 8
+                            spacing: tabPill.compact ? 3 : 6
 
                             // Site icon; the accent dot shows while loading or when the site has none
                             Image {
@@ -741,14 +893,14 @@ ApplicationWindow {
                                 Layout.preferredHeight: 14
                                 sourceSize: Qt.size(28, 28)
                                 source: model.icon
-                                visible: !model.loading && model.icon !== "" && status === Image.Ready
+                                visible: !model.loading && model.icon !== "" && status === Image.Ready && !(tabPill.compact && pillHover.hovered)
                             }
                             Rectangle {
                                 Layout.preferredWidth: 6
                                 Layout.preferredHeight: 6
                                 radius: 3
                                 color: model.loading ? theme.accent : theme.mutedText
-                                visible: !favicon.visible && (model.loading || index === currentTabIndex)
+                                visible: !favicon.visible && (model.loading || index === currentTabIndex) && !(tabPill.compact && pillHover.hovered)
                             }
 
                             Text {
@@ -760,15 +912,38 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                             }
 
+                            // Audio / Mute button when a tab is audible or muted
+                            IconButton {
+                                icon: model.muted ? "muted" : "volume"
+                                buttonSize: 20
+                                cornerRadius: 10
+                                accessibleName: model.muted ? "Unmute tab" : "Mute tab"
+                                visible: (model.audible || model.muted) && !tabPill.compact
+                                onClicked: toggleTabMute(index)
+                            }
+
                             // Close Button
                             IconButton {
                                 icon: "close"
-                                buttonSize: 24
+                                buttonSize: tabPill.compact ? 20 : 24
                                 cornerRadius: 12
                                 accessibleName: "Close tab"
                                 visible: pillHover.hovered || index === currentTabIndex || activeFocus
                                 onClicked: closeTab(index)
                             }
+                        }
+                    }
+
+                    // Fade the end of the strip when the pills overflow it.
+                    Rectangle {
+                        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                        z: 2
+                        width: 20
+                        visible: tabsList.contentWidth > tabsList.width
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: "transparent" }
+                            GradientStop { position: 1.0; color: theme.chrome }
                         }
                     }
                 }
@@ -779,21 +954,6 @@ ApplicationWindow {
                     accessibleName: "New tab"
                     cornerRadius: appWindow.cornerRadius
                     onClicked: newTab(backend.homeUrl)
-                }
-            }
-
-            // Fade the end of the strip when the pills overflow it.
-            Rectangle {
-                anchors.right: tabsList.right
-                anchors.rightMargin: -4
-                anchors.verticalCenter: parent.verticalCenter
-                width: 20
-                height: parent.height
-                visible: tabsList.contentWidth > tabsList.width
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: "transparent" }
-                    GradientStop { position: 1.0; color: theme.chrome }
                 }
             }
         }
@@ -849,6 +1009,7 @@ ApplicationWindow {
 
                 // URL Address Bar
                 Rectangle {
+                    id: addressBar
                     Layout.fillWidth: true
                     Layout.preferredHeight: 32
                     radius: appWindow.cornerRadius
@@ -856,133 +1017,162 @@ ApplicationWindow {
                     border.color: urlInput.activeFocus ? theme.accent : theme.inputBorder
                     border.width: 1
 
+                    readonly property string activeUrlStr: activeView ? activeView.url.toString() : ""
+                    readonly property bool isHttps: activeUrlStr.startsWith("https://")
+                    readonly property bool isHttp: activeUrlStr.startsWith("http://")
+                    readonly property var urlParts: backend.splitUrl(urlInput.text)
+                    readonly property int blockedHere: {
+                        // Reference adBlockTick so QML refreshes when trackers are blocked or toggled.
+                        var _tick = appWindow.adBlockTick;
+                        return activeUrlStr.length > 0 ? adBlocker.blockedCount(activeUrlStr) : 0;
+                    }
+                    readonly property bool adBlockPausedHere: {
+                        var _tick = appWindow.adBlockTick;
+                        return activeUrlStr.length > 0 ? adBlocker.isHostAllowed(activeUrlStr) : false;
+                    }
+
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: 8
                         anchors.rightMargin: 8
-                        spacing: 8
+                        spacing: 6
 
-                        // Secure badge indicator
+                        // Clickable security & tracker info badge
                         Rectangle {
-                            Layout.preferredWidth: 14
-                            Layout.preferredHeight: 14
-                            radius: 3
-                            color: "transparent"
-                            border.color: (activeView && activeView.url.toString().startsWith("https://")) ? theme.green : theme.mutedText
+                            id: siteInfoBadge
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
+                            radius: Math.min(appWindow.cornerRadius, 4)
+                            color: badgeHover.containsMouse || siteInfoPopup.visible ? Qt.alpha(theme.text, 0.1) : "transparent"
                             border.width: 1
+                            border.color: activeFocus ? theme.accent : "transparent"
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: addressBar.isHttps ? "Site security and tracker info, secure HTTPS" : "Site security and tracker info"
+                            Accessible.onPressAction: siteInfoPopup.visible ? siteInfoPopup.close() : siteInfoPopup.open()
+                            Keys.onPressed: function(event) {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                    siteInfoPopup.visible ? siteInfoPopup.close() : siteInfoPopup.open();
+                                    event.accepted = true;
+                                }
+                            }
 
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: 6
-                                height: 6
-                                radius: 1
-                                color: (activeView && activeView.url.toString().startsWith("https://")) ? theme.green : theme.mutedText
+                                width: 14
+                                height: 14
+                                radius: 3
+                                color: "transparent"
+                                border.color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.mutedText)
+                                border.width: 1
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 6
+                                    height: 6
+                                    radius: 1
+                                    color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.mutedText)
+                                }
+                            }
+
+                            MouseArea {
+                                id: badgeHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: siteInfoPopup.visible ? siteInfoPopup.close() : siteInfoPopup.open()
+                            }
+
+                            ToolTip.visible: badgeHover.containsMouse && !siteInfoPopup.visible
+                            ToolTip.delay: 500
+                            ToolTip.text: (addressBar.isHttps ? "Secure connection (HTTPS)" : (addressBar.isHttp ? "Not secure (HTTP)" : "Internal page"))
+                                          + (addressBar.blockedHere > 0 ? " · " + addressBar.blockedHere + " blocked" : "")
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            TextField {
+                                id: urlInput
+                                anchors.fill: parent
+                                Accessible.name: "Address and search bar"
+                                placeholderText: "Search with DuckDuckGo or enter address..."
+                                placeholderTextColor: theme.mutedText
+                                color: (!activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0) ? "transparent" : theme.textStrong
+                                selectionColor: theme.accent
+                                selectedTextColor: theme.accentForeground
+                                font.pixelSize: 13
+                                selectByMouse: true
+                                clip: true
+                                background: null
+
+                                onActiveFocusChanged: if (!activeFocus) { suggestions = []; syncUrlField(); }
+                                Keys.onEscapePressed: {
+                                    suggestions = [];
+                                    focus = false;
+                                    syncUrlField();
+                                    var ve = currentView();
+                                    if (ve) ve.forceActiveFocus();
+                                }
+                                Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
+                                Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
+                                onTextEdited: {
+                                    suggestions = backend.suggest(text, 6);
+                                    suggestIndex = -1;
+                                }
+
+                                onAccepted: {
+                                    var target = suggestIndex >= 0 ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
+                                    suggestions = [];
+                                    var v = currentView();
+                                    if (v) {
+                                        v.url = target;
+                                        // Hand the keyboard back to the page: Space and arrows should scroll.
+                                        v.forceActiveFocus();
+                                    }
+                                    focus = false;
+                                }
+                            }
+
+                            // Domain-highlighted read-only overlay when not editing
+                            Row {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: urlInput.leftPadding
+                                anchors.rightMargin: urlInput.rightPadding
+                                visible: !urlInput.activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0
+                                clip: true
+
+                                Text {
+                                    text: addressBar.urlParts.scheme || ""
+                                    color: theme.mutedText
+                                    font.pixelSize: 13
+                                }
+                                Text {
+                                    text: addressBar.urlParts.host || ""
+                                    color: theme.textStrong
+                                    font.pixelSize: 13
+                                }
+                                Text {
+                                    text: addressBar.urlParts.rest || ""
+                                    color: theme.mutedText
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                    width: Math.max(0, parent.width - x)
+                                }
                             }
                         }
 
-                        TextField {
-                            id: urlInput
-                            Accessible.name: "Address and search bar"
-                            Layout.fillWidth: true
-                            placeholderText: "Search with DuckDuckGo or enter address..."
-                            placeholderTextColor: theme.mutedText
-                            color: theme.textStrong
-                            selectionColor: theme.accent
-                            selectedTextColor: theme.accentForeground
-                            font.pixelSize: 13
-                            selectByMouse: true
-                            clip: true
-                            background: null
-
-                            onActiveFocusChanged: if (!activeFocus) { suggestions = []; syncUrlField(); }
-                            Keys.onEscapePressed: {
-                                suggestions = [];
-                                focus = false;
-                                syncUrlField();
-                                var ve = currentView();
-                                if (ve) ve.forceActiveFocus();
-                            }
-                            Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
-                            Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
-                            onTextEdited: {
-                                suggestions = backend.suggest(text, 6);
-                                suggestIndex = -1;
-                            }
-
-                            onAccepted: {
-                                var target = suggestIndex >= 0 ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
-                                suggestions = [];
-                                var v = currentView();
-                                if (v) {
-                                    v.url = target;
-                                    // Hand the keyboard back to the page: Space and arrows should scroll.
-                                    v.forceActiveFocus();
-                                }
-                                focus = false;
-                            }
-
-                            Popup {
-                                y: urlInput.height + 6
-                                width: urlInput.width + 80
-                                padding: 4
-                                visible: suggestions.length > 0 && urlInput.activeFocus
-                                closePolicy: Popup.NoAutoClose
-                                focus: false
-
-                                background: Rectangle {
-                                    color: theme.surface
-                                    border.color: theme.line
-                                    radius: appWindow.cornerRadius
-                                }
-
-                                contentItem: ListView {
-                                    implicitHeight: contentHeight
-                                    model: suggestions
-                                    interactive: false
-
-                                    delegate: Rectangle {
-                                        width: ListView.view.width
-                                        height: 38
-                                        radius: Math.min(appWindow.cornerRadius, 6)
-                                        color: index === suggestIndex ? Qt.alpha(theme.accent, 0.22) : "transparent"
-
-                                        Column {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.margins: 8
-
-                                            Text {
-                                                width: parent.width
-                                                text: modelData.title
-                                                elide: Text.ElideRight
-                                                color: theme.textStrong
-                                                font.pixelSize: 12
-                                            }
-                                            Text {
-                                                width: parent.width
-                                                text: modelData.url
-                                                elide: Text.ElideRight
-                                                color: theme.mutedText
-                                                font.pixelSize: 11
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: {
-                                                var v = currentView();
-                                                if (v) {
-                                                    v.url = modelData.url;
-                                                    v.forceActiveFocus();
-                                                }
-                                                suggestions = [];
-                                                urlInput.focus = false;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        // Transient zoom indicator (hidden at 100%)
+                        IconButton {
+                            visible: activeView !== null && Math.abs(activeView.zoomFactor - 1.0) > 0.01
+                            label: activeView ? Math.round(activeView.zoomFactor * 100) + "%" : ""
+                            buttonSize: 22
+                            cornerRadius: appWindow.cornerRadius
+                            accessibleName: "Reset zoom to 100 percent"
+                            onClicked: zoomBy(0)
                         }
 
                         // Star Bookmark Button (vector canvas)
@@ -1009,7 +1199,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 14
                                 height: 14
-                                property color starColor: (activeView && backend.bookmarks && backend.isBookmarked(activeView.url.toString())) ? theme.accent : theme.mutedText
+                                property color starColor: (activeView && backend.bookmarks && backend.isBookmarked(activeView.url.toString())) ? theme.linkText : theme.mutedText
                                 onStarColorChanged: requestPaint()
                                 onPaint: {
                                     var ctx = getContext("2d");
@@ -1039,9 +1229,159 @@ ApplicationWindow {
                                 id: starHover
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: toggleCurrentBookmark()
+                            }
+                        }
+                    }
+
+                    // Site security & per-site adblock popover
+                    Popup {
+                        id: siteInfoPopup
+                        x: 0
+                        y: addressBar.height + 4
+                        width: 280
+                        padding: 12
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            color: theme.surface
+                            border.color: theme.line
+                            radius: appWindow.cornerRadius
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: addressBar.isHttps ? "Connection is secure (HTTPS)"
+                                      : (addressBar.isHttp ? "Connection is not secure (HTTP)" : "Internal page")
+                                color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.textStrong)
+                                font.pixelSize: 12
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: addressBar.urlParts.host && addressBar.urlParts.host.length > 0
+                                text: addressBar.urlParts.host || ""
+                                color: theme.text
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: certificateProblem !== null
+                                text: certificateProblem ? "Certificate error: " + certificateProblem.description : ""
+                                color: theme.red
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: theme.line
+                                visible: addressBar.isHttps || addressBar.isHttp
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: addressBar.isHttps || addressBar.isHttp
+                                text: addressBar.adBlockPausedHere
+                                      ? "Ad and tracker blocker is paused on this site."
+                                      : "Ad and tracker blocker active (" + addressBar.blockedHere + " blocked on this site)."
+                                color: theme.mutedText
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+
+                            IconButton {
+                                visible: addressBar.isHttps || addressBar.isHttp
+                                Layout.fillWidth: true
+                                label: addressBar.adBlockPausedHere ? "Resume blocker on this site" : "Pause blocker on this site"
+                                accessibleName: addressBar.adBlockPausedHere ? "Resume ad blocker on this site" : "Pause ad blocker on this site"
+                                active: addressBar.adBlockPausedHere
+                                cornerRadius: appWindow.cornerRadius
                                 onClicked: {
-                                    parent.forceActiveFocus();
-                                    toggleCurrentBookmark();
+                                    adBlocker.toggleHostAllowed(addressBar.activeUrlStr);
+                                    siteInfoPopup.close();
+                                    var v = currentView();
+                                    if (v) v.reload();
+                                }
+                            }
+                        }
+                    }
+
+                    // Omnibox suggestions popup aligned flush with the address bar
+                    Popup {
+                        x: 0
+                        y: addressBar.height + 4
+                        width: addressBar.width
+                        padding: 4
+                        visible: suggestions.length > 0 && urlInput.activeFocus
+                        closePolicy: Popup.NoAutoClose
+                        focus: false
+
+                        background: Rectangle {
+                            color: theme.surface
+                            border.color: theme.line
+                            radius: appWindow.cornerRadius
+                        }
+
+                        contentItem: ListView {
+                            implicitHeight: contentHeight
+                            model: suggestions
+                            interactive: false
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: ListView.view.width
+                                height: 38
+                                radius: Math.min(appWindow.cornerRadius, 6)
+                                color: index === suggestIndex || sugMouse.containsMouse ? Qt.alpha(theme.accent, 0.22) : "transparent"
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.margins: 8
+
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.title
+                                        elide: Text.ElideRight
+                                        color: theme.textStrong
+                                        font.pixelSize: 12
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.url
+                                        elide: Text.ElideRight
+                                        color: theme.mutedText
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: sugMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: suggestIndex = index
+                                    onClicked: {
+                                        var v = currentView();
+                                        if (v) {
+                                            v.url = modelData.url;
+                                            v.forceActiveFocus();
+                                        }
+                                        suggestions = [];
+                                        urlInput.focus = false;
+                                    }
                                 }
                             }
                         }
@@ -1076,6 +1416,22 @@ ApplicationWindow {
             }
         }
 
+        // Subtle 2 px page load progress hairline under the toolbar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 2
+            visible: !pageFullScreen
+            color: theme.chrome
+
+            Rectangle {
+                height: parent.height
+                width: (activeView && activeView.loading && activeView.loadProgress > 0 && activeView.loadProgress < 100)
+                       ? parent.width * (activeView.loadProgress / 100.0) : 0
+                color: theme.accent
+                Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+            }
+        }
+
         // Bookmarks Bar (Toggleable with Ctrl+B)
         Rectangle {
             Layout.fillWidth: true
@@ -1093,21 +1449,41 @@ ApplicationWindow {
                 clip: true
 
                 delegate: Rectangle {
+                    id: bmItem
+                    required property var modelData
                     readonly property bool isFolder: modelData.children !== undefined
                     height: 24
                     width: bmText.implicitWidth + 16
                     anchors.verticalCenter: parent.verticalCenter
                     radius: appWindow.cornerRadius
                     color: bmHover.containsMouse ? theme.surface : "transparent"
-                    border.color: bmHover.containsMouse ? theme.line : "transparent"
+                    border.color: activeFocus ? theme.accent : (bmHover.containsMouse ? theme.line : "transparent")
+                    activeFocusOnTab: true
                     Accessible.role: isFolder ? Accessible.Button : Accessible.Link
                     Accessible.name: (isFolder ? "Bookmark folder " : "Bookmark ") + modelData.title
+                    Accessible.onPressAction: {
+                        if (isFolder) folderMenu.popup();
+                        else { let v = currentView(); if (v) v.url = modelData.url; }
+                    }
+                    Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                            if (isFolder) {
+                                folderMenu.popup();
+                            } else if (event.modifiers & Qt.ControlModifier) {
+                                newTab(modelData.url);
+                            } else {
+                                let v = currentView();
+                                if (v) { v.url = modelData.url; v.forceActiveFocus(); }
+                            }
+                            event.accepted = true;
+                        }
+                    }
 
                     Text {
                         id: bmText
                         anchors.centerIn: parent
-                        text: isFolder ? modelData.title + " ▾" : modelData.title
-                        color: bmHover.containsMouse ? theme.textStrong : theme.text
+                        text: bmItem.isFolder ? bmItem.modelData.title + " ▾" : bmItem.modelData.title
+                        color: bmHover.containsMouse || bmItem.activeFocus ? theme.textStrong : theme.text
                         font.pixelSize: 12
                     }
 
@@ -1115,13 +1491,16 @@ ApplicationWindow {
                         id: bmHover
                         anchors.fill: parent
                         hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: Qt.PointingHandCursor
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                         onClicked: function(mouse) {
-                            if (isFolder) {
+                            if (bmItem.isFolder) {
                                 if (mouse.button === Qt.LeftButton) folderMenu.popup();
+                            } else if (mouse.button === Qt.MiddleButton || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier))) {
+                                newTab(bmItem.modelData.url);
                             } else if (mouse.button === Qt.LeftButton) {
                                 let v = currentView();
-                                if (v) v.url = modelData.url;
+                                if (v) v.url = bmItem.modelData.url;
                             } else if (mouse.button === Qt.RightButton) {
                                 bmMenu.popup();
                             }
@@ -1130,7 +1509,7 @@ ApplicationWindow {
                         ThemedMenu {
                             id: folderMenu
                             Repeater {
-                                model: isFolder ? modelData.children : []
+                                model: bmItem.isFolder ? bmItem.modelData.children : []
                                 ThemedMenuItem {
                                     required property var modelData
                                     text: modelData.title
@@ -1143,12 +1522,12 @@ ApplicationWindow {
                             id: bmMenu
                             ThemedMenuItem {
                                 text: "Open in New Tab"
-                                onTriggered: newTab(modelData.url)
+                                onTriggered: newTab(bmItem.modelData.url)
                             }
                             ThemedMenuItem {
                                 text: "Delete Bookmark"
                                 onTriggered: {
-                                    backend.removeBookmark(modelData.url);
+                                    backend.removeBookmark(bmItem.modelData.url);
                                     appWindow.showUndo("Bookmark deleted", function () { backend.undoRemoveBookmark(); });
                                 }
                             }
@@ -1251,6 +1630,12 @@ ApplicationWindow {
             Accessible.role: Accessible.AlertMessage
             Accessible.name: certificateProblem ? "Certificate problem on " + certificateProblem.host : ""
 
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: 3
+                color: theme.red
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
@@ -1290,6 +1675,12 @@ ApplicationWindow {
             // Escape answers No, from anywhere inside the bar.
             Keys.onEscapePressed: answerPermission(false)
 
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: 3
+                color: theme.accent
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
@@ -1321,6 +1712,59 @@ ApplicationWindow {
             }
         }
 
+        // Multi-account login picker bar when more than one saved login matches this site
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            visible: accountChoices !== null && accountChoices.view === activeView && !pageFullScreen
+            color: theme.surface
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: "Choose a saved account to fill"
+
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: 3
+                color: theme.accent
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                spacing: 8
+
+                Text {
+                    color: theme.textStrong
+                    font.pixelSize: 12
+                    text: "Fill saved login:"
+                }
+
+                Repeater {
+                    model: accountChoices ? accountChoices.accounts.slice(0, 5) : []
+
+                    IconButton {
+                        required property var modelData
+                        height: 24
+                        label: modelData.username.length > 0 ? modelData.username : "Saved login"
+                        active: true
+                        cornerRadius: appWindow.cornerRadius
+                        accessibleName: "Fill login for " + (modelData.username.length > 0 ? modelData.username : "this site")
+                        onClicked: pickAccount(modelData.id)
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                IconButton {
+                    icon: "close"
+                    buttonSize: 24
+                    accessibleName: "Dismiss account choices"
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: accountChoices = null
+                }
+            }
+        }
+
         // Offer to save the login that was just used
         Rectangle {
             Layout.fillWidth: true
@@ -1329,6 +1773,12 @@ ApplicationWindow {
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
             Accessible.name: pendingLogin && pendingLogin.ready ? (pendingLogin.state === "update" ? "Update the saved password?" : "Save this password?") : ""
+
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: 3
+                color: theme.accent
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -1355,6 +1805,7 @@ ApplicationWindow {
                     ]
 
                     IconButton {
+                        required property var modelData
                         height: 24
                         label: modelData.label
                         active: modelData.primary
@@ -1376,7 +1827,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                spacing: 8
+                spacing: 6
 
                 TextField {
                     id: findInput
@@ -1390,7 +1841,7 @@ ApplicationWindow {
                     background: Rectangle {
                         radius: appWindow.cornerRadius
                         color: theme.surface
-                        border.color: findInput.activeFocus ? theme.accent : theme.inputBorder
+                        border.color: findStatus === "No matches" ? theme.red : (findInput.activeFocus ? theme.accent : theme.inputBorder)
                     }
                     onTextChanged: runFind(false)
                     onAccepted: runFind(false)
@@ -1402,9 +1853,29 @@ ApplicationWindow {
                     }
                 }
 
+                IconButton {
+                    icon: "up"
+                    buttonSize: 24
+                    accessibleName: "Previous match"
+                    cornerRadius: appWindow.cornerRadius
+                    enabled: findInput.text.length > 0
+                    opacity: enabled ? 1.0 : 0.4
+                    onClicked: runFind(true)
+                }
+
+                IconButton {
+                    icon: "down"
+                    buttonSize: 24
+                    accessibleName: "Next match"
+                    cornerRadius: appWindow.cornerRadius
+                    enabled: findInput.text.length > 0
+                    opacity: enabled ? 1.0 : 0.4
+                    onClicked: runFind(false)
+                }
+
                 Text {
                     text: findStatus
-                    color: theme.text
+                    color: findStatus === "No matches" ? theme.red : theme.text
                     font.pixelSize: 12
                 }
 
@@ -1488,6 +1959,7 @@ ApplicationWindow {
                             onLoadingChanged: function(loadRequest) {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
                                     certificateProblem = null;
+                                    adBlocker.resetBlockedCount(loadRequest.url.toString());
                                     if (pendingLogin && pendingLogin.view === webView)
                                         pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
                                 }
@@ -1498,6 +1970,31 @@ ApplicationWindow {
                                 if (index < tabsModel.count) {
                                     tabsModel.setProperty(index, "loading", loadRequest.status === WebEngineView.LoadStartedStatus);
                                 }
+                            }
+
+                            onNavigationRequested: function(request) {
+                                if (webView.url.toString() === backend.homeUrl) {
+                                    const targetStr = request.url.toString();
+                                    if (targetStr.indexOf("nd_home=1") >= 0) {
+                                        const qMatch = targetStr.match(/[?&]q=([^&]*)/);
+                                        if (qMatch) {
+                                            request.reject();
+                                            const raw = decodeURIComponent(qMatch[1].replace(/\+/g, " "));
+                                            const normalized = backend.normalizeUrl(raw);
+                                            Qt.callLater(function() { webView.url = normalized; });
+                                        }
+                                    }
+                                }
+                            }
+
+                            onRecentlyAudibleChanged: {
+                                if (index < tabsModel.count)
+                                    tabsModel.setProperty(index, "audible", recentlyAudible);
+                            }
+
+                            onAudioMutedChanged: {
+                                if (index < tabsModel.count)
+                                    tabsModel.setProperty(index, "muted", audioMuted);
                             }
 
                             onPdfPrintingFinished: function(filePath, success) {
@@ -1819,9 +2316,11 @@ ApplicationWindow {
                                     id: histHover
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: {
-                                        var v = currentView();
-                                        if (v) v.url = modelData.url;
+                                    cursorShape: Qt.PointingHandCursor
+                                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                    onClicked: function(mouse) {
+                                        var inNewTab = mouse.button === Qt.MiddleButton || (mouse.modifiers & Qt.ControlModifier);
+                                        openHistory(index, inNewTab);
                                     }
                                 }
                             }
@@ -1838,12 +2337,12 @@ ApplicationWindow {
                     onCloseRequested: passwordsVisible = false
                 }
 
-                // Scam check side panel: TypeSafe Jev is the only AI integration left.
+                // Scam check side panel: TypeSafe Jev.
                 // The badge names the destination, because page text leaves the machine.
                 Rectangle {
-                    Layout.preferredWidth: scamVisible ? 360 : 0
+                    Layout.preferredWidth: scamVisible && !pageFullScreen ? 360 : 0
                     Layout.fillHeight: true
-                    visible: scamVisible
+                    visible: scamVisible && !pageFullScreen
                     color: theme.surface
                     border.color: theme.line
                     border.width: 1
@@ -1883,15 +2382,16 @@ ApplicationWindow {
                         // What leaves the machine, and where it goes.
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 28
+                            Layout.preferredHeight: Math.max(28, scamBadgeText.implicitHeight + 12)
                             radius: appWindow.cornerRadius
                             color: Qt.alpha(theme.chrome, 0.7)
 
                             Text {
+                                id: scamBadgeText
                                 anchors.centerIn: parent
                                 width: parent.width - 16
                                 horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
                                 text: backend.hasJevKey
                                       ? "Sends this page's text to TypeSafe (api.typesafe.ai, jev-latest)"
                                       : "TYPESAFE_API_KEY is not set, so the check is off"
@@ -1900,28 +2400,120 @@ ApplicationWindow {
                             }
                         }
 
-                        // Check button
+                        // Check / Cancel button (keyboard accessible)
                         Rectangle {
+                            id: scamActionBtn
                             Layout.fillWidth: true
                             Layout.preferredHeight: 32
                             visible: backend.hasJevKey
                             radius: appWindow.cornerRadius
-                            color: checkHover.containsMouse && !scamBusy ? theme.chrome : Qt.alpha(theme.chrome, 0.6)
-                            border.color: theme.line
+                            color: checkHover.pressed
+                                   ? Qt.alpha(theme.accent, 0.3)
+                                   : (checkHover.containsMouse ? theme.chrome : Qt.alpha(theme.chrome, 0.6))
+                            border.color: activeFocus ? theme.accent : theme.line
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: scamBusy ? "Cancel scam check" : "Check this page for scam signals"
+                            Accessible.onPressAction: scamBusy ? cancelScamCheck() : runScamCheck()
+                            Keys.onPressed: function(event) {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                    if (scamBusy) cancelScamCheck(); else runScamCheck();
+                                    event.accepted = true;
+                                }
+                            }
 
                             Text {
                                 anchors.centerIn: parent
-                                text: scamBusy ? "Checking…" : "Check this page"
+                                text: scamBusy ? "Cancel check" : "Check this page"
                                 font.pixelSize: 12
                                 font.bold: true
-                                color: theme.textStrong
+                                color: scamBusy ? theme.red : theme.textStrong
                             }
 
                             MouseArea {
                                 id: checkHover
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onClicked: runScamCheck()
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (scamBusy) cancelScamCheck(); else runScamCheck()
+                            }
+                        }
+
+                        // Structured risk meter bars for the latest verdict
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: scamScoresCol.implicitHeight + 16
+                            visible: scamScores !== null
+                            radius: appWindow.cornerRadius
+                            color: theme.chrome
+                            border.color: theme.line
+
+                            ColumnLayout {
+                                id: scamScoresCol
+                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
+                                spacing: 8
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: scamScores && (scamScores.imp >= 70 || scamScores.press >= 70) ? theme.red : theme.green
+                                    text: scamScores ? scamScores.verdict : ""
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 11
+                                    color: theme.mutedText
+                                    text: scamScores ? scamScores.host : ""
+                                }
+
+                                Repeater {
+                                    model: scamScores ? [
+                                        { label: "Impersonation", pct: scamScores.imp },
+                                        { label: "Credentials", pct: scamScores.cred },
+                                        { label: "Pressure / urgency", pct: scamScores.press }
+                                    ] : []
+
+                                    ColumnLayout {
+                                        id: meterRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        spacing: 3
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: meterRow.modelData.label
+                                                color: theme.text
+                                                font.pixelSize: 11
+                                            }
+                                            Text {
+                                                text: meterRow.modelData.pct + "%"
+                                                color: meterRow.modelData.pct >= 70 ? theme.red : (meterRow.modelData.pct >= 40 ? theme.linkText : theme.green)
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 5
+                                            radius: 2
+                                            color: theme.surface
+
+                                            Rectangle {
+                                                height: parent.height
+                                                width: parent.width * Math.max(0, Math.min(100, meterRow.modelData.pct)) / 100.0
+                                                radius: 2
+                                                color: meterRow.modelData.pct >= 70 ? theme.red : (meterRow.modelData.pct >= 40 ? theme.accent : theme.green)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1991,7 +2583,7 @@ ApplicationWindow {
                                 buttonSize: 24
                                 accessibleName: "New chat"
                                 cornerRadius: appWindow.cornerRadius
-                                enabled: askMessages.length > 0 || askOutput.text.length > 0 || askBusy
+                                enabled: askMessages.length > 0 || askTurnsModel.count > 0 || askBusy
                                 opacity: enabled ? 1.0 : 0.4
                                 onClicked: resetAskConversation()
                             }
@@ -2029,19 +2621,27 @@ ApplicationWindow {
                         // Quick prompts
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 6
 
                             Repeater {
                                 model: [
                                     {
                                         label: "Summarize",
                                         name: "Summarize this page",
+                                        action: "prompt",
                                         prompt: "Summarize this page in a few short paragraphs, then list the key points."
                                     },
                                     {
                                         label: "Key points",
                                         name: "List key points of this page",
+                                        action: "prompt",
                                         prompt: "List the key points of this page as short bullet lines starting with -."
+                                    },
+                                    {
+                                        label: "Selection",
+                                        name: "Explain selected text on this page",
+                                        action: "selection",
+                                        prompt: ""
                                     }
                                 ]
 
@@ -2053,16 +2653,23 @@ ApplicationWindow {
                                     enabled: backend.hasDeepSeekKey && !askBusy
                                     opacity: enabled ? 1.0 : 0.4
                                     radius: appWindow.cornerRadius
-                                    color: quickHover.containsMouse && enabled ? theme.chrome : Qt.alpha(theme.chrome, 0.6)
+                                    color: quickHover.pressed && enabled
+                                           ? Qt.alpha(theme.accent, 0.3)
+                                           : (quickHover.containsMouse && enabled ? theme.chrome : Qt.alpha(theme.chrome, 0.6))
                                     border.color: activeFocus ? theme.accent : theme.line
 
                                     activeFocusOnTab: enabled
                                     Accessible.role: Accessible.Button
                                     Accessible.name: quickBtn.modelData.name
-                                    Accessible.onPressAction: if (quickBtn.enabled) askAboutPage(quickBtn.modelData.prompt)
+                                    Accessible.onPressAction: {
+                                        if (!quickBtn.enabled) return;
+                                        if (quickBtn.modelData.action === "selection") askAboutSelection();
+                                        else askAboutPage(quickBtn.modelData.prompt);
+                                    }
                                     Keys.onPressed: function(event) {
                                         if (quickBtn.enabled && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
-                                            askAboutPage(quickBtn.modelData.prompt);
+                                            if (quickBtn.modelData.action === "selection") askAboutSelection();
+                                            else askAboutPage(quickBtn.modelData.prompt);
                                             event.accepted = true;
                                         }
                                     }
@@ -2079,16 +2686,17 @@ ApplicationWindow {
                                         id: quickHover
                                         anchors.fill: parent
                                         hoverEnabled: true
+                                        cursorShape: quickBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                         onClicked: {
-                                            quickBtn.forceActiveFocus();
-                                            askAboutPage(quickBtn.modelData.prompt);
+                                            if (quickBtn.modelData.action === "selection") askAboutSelection();
+                                            else askAboutPage(quickBtn.modelData.prompt);
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Conversation log
+                        // Structured conversation list with per-reply Copy button
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -2097,23 +2705,70 @@ ApplicationWindow {
                             border.color: theme.line
                             clip: true
 
-                            ScrollView {
+                            ListView {
+                                id: askList
                                 anchors.fill: parent
                                 anchors.margins: 8
+                                model: askTurnsModel
+                                spacing: 8
+                                clip: true
+                                Accessible.role: Accessible.List
+                                Accessible.name: "Conversation"
 
-                                TextArea {
-                                    id: askOutput
-                                    Accessible.name: "Conversation"
-                                    readOnly: true
-                                    wrapMode: Text.Wrap
-                                    textFormat: TextEdit.PlainText
-                                    selectByMouse: true
-                                    color: theme.textStrong
-                                    selectionColor: theme.accent
-                                    selectedTextColor: theme.accentForeground
-                                    font.pixelSize: 12
-                                    text: ""
-                                    onTextChanged: cursorPosition = length
+                                delegate: Rectangle {
+                                    id: turnCard
+                                    required property string role
+                                    required property string content
+                                    width: ListView.view.width
+                                    height: turnCol.implicitHeight + 16
+                                    radius: Math.min(appWindow.cornerRadius, 6)
+                                    color: turnCard.role === "user"
+                                           ? Qt.alpha(theme.accent, 0.14)
+                                           : (turnCard.role === "error" ? Qt.alpha(theme.red, 0.14) : theme.surface)
+                                    border.color: turnCard.role === "error" ? theme.red : theme.line
+
+                                    ColumnLayout {
+                                        id: turnCol
+                                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+                                        spacing: 4
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: turnCard.role === "user" ? "You" : (turnCard.role === "error" ? "Error" : "DeepSeek")
+                                                color: turnCard.role === "error" ? theme.red : theme.mutedText
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+
+                                            IconButton {
+                                                visible: turnCard.role === "assistant" && turnCard.content.length > 0 && turnCard.content !== "…"
+                                                icon: "copy"
+                                                buttonSize: 20
+                                                cornerRadius: appWindow.cornerRadius
+                                                accessibleName: "Copy answer"
+                                                onClicked: {
+                                                    backend.copyText(turnCard.content);
+                                                    backend.notice("Answer copied");
+                                                }
+                                            }
+                                        }
+
+                                        TextEdit {
+                                            Layout.fillWidth: true
+                                            readOnly: true
+                                            selectByMouse: true
+                                            wrapMode: TextEdit.Wrap
+                                            textFormat: TextEdit.PlainText
+                                            color: turnCard.role === "error" ? theme.red : theme.textStrong
+                                            selectionColor: theme.accent
+                                            selectedTextColor: theme.accentForeground
+                                            font.pixelSize: 12
+                                            text: turnCard.content
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2327,6 +2982,7 @@ ApplicationWindow {
         function onScamResult(verdict, imp, cred, press, host) {
             scamBusy = false;
             scamWatchdog.stop();
+            scamScores = { verdict: verdict, imp: imp, cred: cred, press: press, host: host };
             scamOutput.text += "\nScam Verdict: " + verdict + "\n";
             scamOutput.text += "  • Impersonation risk: " + imp + "%\n";
             scamOutput.text += "  • Credential harvest: " + cred + "%\n";
@@ -2338,7 +2994,10 @@ ApplicationWindow {
             if (!askBusy)
                 return;
             askPending += text;
-            askOutput.text += text;
+            if (askTurnsModel.count > 0 && askTurnsModel.get(askTurnsModel.count - 1).role === "assistant") {
+                askTurnsModel.setProperty(askTurnsModel.count - 1, "content", askPending);
+                askList.positionViewAtEnd();
+            }
         }
 
         function onAskDone() {
@@ -2348,12 +3007,16 @@ ApplicationWindow {
                 let next = askMessages.slice();
                 next.push({ role: "assistant", content: askPending });
                 askMessages = next;
-            } else if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user") {
-                askMessages = askMessages.slice(0, -1);
+            } else {
+                if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user")
+                    askMessages = askMessages.slice(0, -1);
+                if (askTurnsModel.count > 0 && askTurnsModel.get(askTurnsModel.count - 1).role === "assistant" &&
+                    askTurnsModel.get(askTurnsModel.count - 1).content === "…") {
+                    askTurnsModel.remove(askTurnsModel.count - 1);
+                }
             }
             askPending = "";
             askBusy = false;
-            askOutput.text += "\n\n";
         }
 
         function onAskError(err) {
@@ -2363,7 +3026,14 @@ ApplicationWindow {
             askPending = "";
             if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user")
                 askMessages = askMessages.slice(0, -1);
-            askOutput.text += "\nError: " + err + "\n\n";
+            if (askTurnsModel.count > 0 && askTurnsModel.get(askTurnsModel.count - 1).role === "assistant" &&
+                askTurnsModel.get(askTurnsModel.count - 1).content === "…") {
+                askTurnsModel.setProperty(askTurnsModel.count - 1, "role", "error");
+                askTurnsModel.setProperty(askTurnsModel.count - 1, "content", err);
+            } else {
+                askTurnsModel.append({ role: "error", content: err });
+            }
+            askList.positionViewAtEnd();
             appWindow.undoAction = null;
             toastText.text = err.split("\n")[0];
             toast.visible = true;

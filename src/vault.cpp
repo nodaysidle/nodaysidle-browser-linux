@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -42,6 +43,16 @@ QByteArray randomBytes(int count) {
     return bytes;
 }
 
+void cleanse(QByteArray &bytes) {
+    if (!bytes.isEmpty())
+        OPENSSL_cleanse(bytes.data(), static_cast<size_t>(bytes.size()));
+}
+
+QString makeFillScript(const Vault::Login &login, bool fillUsernameOnly) {
+    const QJsonArray args{login.username, fillUsernameOnly ? QJsonValue(QJsonValue::Null) : QJsonValue(login.password)};
+    return "__ndFill.apply(null, " + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)).replace("</", "<\\/") + ")";
+}
+
 // File layout: magic, 12-byte IV, 16-byte GCM tag, ciphertext. The magic is authenticated too.
 QByteArray seal(const QByteArray &key, const QByteArray &plain) {
     const QByteArray iv = randomBytes(ivSize);
@@ -49,6 +60,8 @@ QByteArray seal(const QByteArray &key, const QByteArray &plain) {
     QByteArray tag(tagSize, 0);
     int len = 0;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx)
+        return QByteArray();
     bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, reinterpret_cast<const unsigned char *>(key.constData()),
                                  reinterpret_cast<const unsigned char *>(iv.constData())) == 1
         && EVP_EncryptUpdate(ctx, nullptr, &len, reinterpret_cast<const unsigned char *>(magic.constData()), magic.size()) == 1
@@ -69,6 +82,8 @@ bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
     plain->resize(cipher.size());
     int len = 0;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx)
+        return false;
     bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, reinterpret_cast<const unsigned char *>(key.constData()),
                                  reinterpret_cast<const unsigned char *>(iv.constData())) == 1
         && EVP_DecryptUpdate(ctx, nullptr, &len, reinterpret_cast<const unsigned char *>(magic.constData()), magic.size()) == 1
@@ -88,6 +103,10 @@ Vault::Vault(const QString &path, const QString &keyKind, QObject *parent)
     // from the event loop: the window is on screen before secret-tool is even started.
     m_problem = "Unlocking the keyring…";
     QTimer::singleShot(0, this, &Vault::unlock);
+}
+
+Vault::~Vault() {
+    cleanse(m_key);
 }
 
 void Vault::unlock() {
@@ -187,10 +206,12 @@ bool Vault::load() {
     }
     QByteArray plain;
     if (!unseal(m_key, file.readAll(), &plain)) {
+        cleanse(plain);
         m_problem = "The password vault is damaged or was made with another key, so it was left untouched.";
         return false;
     }
     const QJsonObject root = QJsonDocument::fromJson(plain).object();
+    cleanse(plain);
     for (const auto &value : root.value("logins").toArray()) {
         const QJsonObject o = value.toObject();
         Entry entry;
@@ -209,17 +230,20 @@ bool Vault::persist() {
     for (const Entry &e : m_logins)
         logins.append(QJsonObject{{"id", e.id}, {"origin", e.login.origin}, {"user", e.login.username},
                                   {"pass", e.login.password}, {"used", static_cast<double>(e.used)}});
-    const QByteArray plain = QJsonDocument(QJsonObject{{"logins", logins}, {"never", QJsonArray::fromStringList(m_never)}})
-                                 .toJson(QJsonDocument::Compact);
+    QByteArray plain = QJsonDocument(QJsonObject{{"logins", logins}, {"never", QJsonArray::fromStringList(m_never)}})
+                           .toJson(QJsonDocument::Compact);
     const QByteArray blob = seal(m_key, plain);
+    cleanse(plain);
     if (blob.isEmpty())
         return false;
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    const QString dir = QFileInfo(m_path).absolutePath();
+    QDir().mkpath(dir);
+    QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     QSaveFile file(m_path);
     if (!file.open(QIODevice::WriteOnly))
         return false;
-    file.write(blob);
-    if (!file.commit())
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    if (file.write(blob) != blob.size() || !file.commit())
         return false;
     QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
     return true;
@@ -267,11 +291,51 @@ QString Vault::fillScript(const QString &pageUrl, const QString &typedUsername, 
 
     Entry &entry = m_logins[chosen];
     if (!fillUsernameOnly) {
+        const qint64 previousUsed = entry.used;
         entry.used = QDateTime::currentSecsSinceEpoch();
-        persist();
+        if (!persist())
+            entry.used = previousUsed;
     }
-    const QJsonArray args{entry.login.username, fillUsernameOnly ? QJsonValue(QJsonValue::Null) : QJsonValue(entry.login.password)};
-    return "__ndFill.apply(null, " + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)).replace("</", "<\\/") + ")";
+    return makeFillScript(entry.login, fillUsernameOnly);
+}
+
+QVariantList Vault::accountsFor(const QString &pageUrl) const {
+    const QString origin = originOf(pageUrl);
+    if (!m_available || origin.isEmpty())
+        return {};
+    QList<Entry> matches;
+    for (const Entry &e : m_logins)
+        if (e.login.origin == origin)
+            matches.append(e);
+    std::sort(matches.begin(), matches.end(), [](const Entry &a, const Entry &b) {
+        return a.used != b.used ? a.used > b.used : a.id > b.id;
+    });
+    QVariantList result;
+    for (const Entry &e : matches)
+        result.append(QVariantMap{{"id", e.id}, {"origin", e.login.origin}, {"username", e.login.username}});
+    return result;
+}
+
+QString Vault::fillScriptForId(int id, const QString &pageUrl, bool fillUsernameOnly) {
+    const QString origin = originOf(pageUrl);
+    if (!m_available || origin.isEmpty())
+        return QString();
+    if (!fillUsernameOnly && !passwordFillAllowed(origin))
+        return QString();
+    for (Entry &entry : m_logins) {
+        if (entry.id != id)
+            continue;
+        if (entry.login.origin != origin)
+            return QString();
+        if (!fillUsernameOnly) {
+            const qint64 previousUsed = entry.used;
+            entry.used = QDateTime::currentSecsSinceEpoch();
+            if (!persist())
+                entry.used = previousUsed;
+        }
+        return makeFillScript(entry.login, fillUsernameOnly);
+    }
+    return QString();
 }
 
 QString Vault::offerState(const QString &pageUrl, const QString &username, const QString &password) const {
@@ -296,6 +360,7 @@ void Vault::save(const QString &pageUrl, const QString &username, const QString 
     const QString origin = originOf(pageUrl);
     if (!m_available || origin.isEmpty() || password.isEmpty())
         return;
+    const QList<Entry> snapshot = m_logins;
     const int index = find(origin, username);
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (index >= 0) {
@@ -304,16 +369,44 @@ void Vault::save(const QString &pageUrl, const QString &username, const QString 
     } else {
         m_logins.append({nextId(), {origin, username, password}, now});
     }
-    if (persist())
-        emit changed();
+    if (!persist()) {
+        m_logins = snapshot;
+        return;
+    }
+    emit changed();
 }
 
 void Vault::never(const QString &pageUrl) {
     const QString origin = originOf(pageUrl);
     if (!m_available || origin.isEmpty() || m_never.contains(origin))
         return;
+    const QStringList snapshot = m_never;
     m_never.append(origin);
-    persist();
+    if (!persist()) {
+        m_never = snapshot;
+        return;
+    }
+    emit changed();
+}
+
+QStringList Vault::neverList() const {
+    if (!m_available)
+        return {};
+    QStringList sorted = m_never;
+    sorted.sort();
+    return sorted;
+}
+
+void Vault::removeNever(const QString &origin) {
+    if (!m_available || !m_never.contains(origin))
+        return;
+    const QStringList snapshot = m_never;
+    m_never.removeAll(origin);
+    if (!persist()) {
+        m_never = snapshot;
+        return;
+    }
+    emit changed();
 }
 
 QVariantList Vault::list(const QString &query) const {
@@ -341,9 +434,13 @@ QString Vault::reveal(int id) const {
 void Vault::remove(int id) {
     for (int i = 0; i < m_logins.size(); ++i) {
         if (m_logins[i].id == id) {
+            const QList<Entry> snapshot = m_logins;
             m_logins.removeAt(i);
-            if (persist())
-                emit changed();
+            if (!persist()) {
+                m_logins = snapshot;
+                return;
+            }
+            emit changed();
             return;
         }
     }
@@ -352,6 +449,7 @@ void Vault::remove(int id) {
 int Vault::addImported(const QList<Login> &logins) {
     if (!m_available)
         return 0;
+    const QList<Entry> snapshot = m_logins;
     int added = 0;
     for (const Login &login : logins) {
         const QString origin = originOf(login.origin);
@@ -360,7 +458,12 @@ int Vault::addImported(const QList<Login> &logins) {
         m_logins.append({nextId(), {origin, login.username, login.password}, 0});
         ++added;
     }
-    if (added > 0 && persist())
-        emit changed();
+    if (added == 0)
+        return 0;
+    if (!persist()) {
+        m_logins = snapshot;
+        return 0;
+    }
+    emit changed();
     return added;
 }

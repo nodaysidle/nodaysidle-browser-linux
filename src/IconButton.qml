@@ -10,6 +10,7 @@ Rectangle {
     property string label: ""
     property string accessibleName: ""
     property bool active: false
+    property bool stealFocusOnClick: false
     property int cornerRadius: 4
     property int buttonSize: 28
     signal clicked()
@@ -17,17 +18,20 @@ Rectangle {
     width: label.length > 0 ? labelText.implicitWidth + 24 : buttonSize
     height: buttonSize
     radius: cornerRadius
-    color: active ? Qt.alpha(theme.accent, 0.25) : (area.containsMouse ? theme.surface : "transparent")
+    color: area.pressed && root.enabled
+           ? Qt.alpha(theme.accent, 0.34)
+           : (active ? Qt.alpha(theme.accent, 0.22)
+                     : (area.containsMouse && root.enabled ? theme.surface : "transparent"))
     border.width: 1
-    border.color: activeFocus || active ? theme.accent : "transparent"
+    border.color: activeFocus ? theme.accent : (active ? theme.linkText : "transparent")
 
-    activeFocusOnTab: true
+    activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : (root.label.length > 0 ? root.label : root.icon)
-    Accessible.onPressAction: root.clicked()
+    Accessible.onPressAction: if (root.enabled) root.clicked()
 
     Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+        if (root.enabled && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
             root.clicked();
             event.accepted = true;
         }
@@ -38,7 +42,7 @@ Rectangle {
         width: 16
         height: 16
         visible: root.label.length === 0
-        property color ink: root.active ? theme.accent : theme.textStrong
+        property color ink: root.active ? theme.linkText : theme.textStrong
         property string glyph: root.icon
         onInkChanged: requestPaint()
         onGlyphChanged: requestPaint()
@@ -100,6 +104,24 @@ Rectangle {
             case "close":
                 c.moveTo(4.5, 4.5); c.lineTo(11.5, 11.5); c.moveTo(11.5, 4.5); c.lineTo(4.5, 11.5);
                 break;
+            case "up":
+                c.moveTo(4, 10); c.lineTo(8, 6); c.lineTo(12, 10);
+                break;
+            case "down":
+                c.moveTo(4, 6); c.lineTo(8, 10); c.lineTo(12, 6);
+                break;
+            case "volume":
+                c.moveTo(2.5, 6); c.lineTo(5.5, 6); c.lineTo(9, 3); c.lineTo(9, 13); c.lineTo(5.5, 10); c.lineTo(2.5, 10); c.closePath();
+                c.moveTo(11.3, 5.5); c.quadraticCurveTo(13.2, 8, 11.3, 10.5);
+                break;
+            case "muted":
+                c.moveTo(2.5, 6); c.lineTo(5.5, 6); c.lineTo(9, 3); c.lineTo(9, 13); c.lineTo(5.5, 10); c.lineTo(2.5, 10); c.closePath();
+                c.moveTo(11, 6); c.lineTo(14, 10); c.moveTo(14, 6); c.lineTo(11, 10);
+                break;
+            case "copy":
+                c.moveTo(6, 5); c.lineTo(12.5, 5); c.lineTo(12.5, 13); c.lineTo(6, 13); c.closePath();
+                c.moveTo(10, 5); c.lineTo(10, 3); c.lineTo(3.5, 3); c.lineTo(3.5, 11); c.lineTo(6, 11);
+                break;
             }
             c.stroke();
         }
@@ -112,15 +134,19 @@ Rectangle {
         text: root.label
         font.pixelSize: 12
         font.bold: true
-        color: root.active ? theme.accent : theme.textStrong
+        color: root.active ? theme.linkText : theme.textStrong
     }
 
     MouseArea {
         id: area
         anchors.fill: parent
         hoverEnabled: true
+        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: {
-            root.forceActiveFocus();
+            if (!root.enabled)
+                return;
+            if (root.stealFocusOnClick)
+                root.forceActiveFocus();
             root.clicked();
         }
     }

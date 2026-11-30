@@ -37,6 +37,7 @@ public:
     Q_INVOKABLE void saveSession(const QVariantList &urls, int current);
 
     Q_INVOKABLE QString normalizeUrl(const QString &input);
+    Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);
@@ -62,6 +63,7 @@ public:
 
     // TypeSafe Jev scam check and DeepSeek page assistant.
     Q_INVOKABLE void checkScam(const QString &title, const QString &url, const QString &text);
+    Q_INVOKABLE void cancelScam();
     Q_INVOKABLE void askPage(const QString &title, const QString &url, const QString &text, const QVariantList &messages);
     Q_INVOKABLE void cancelAsk();
 
@@ -82,6 +84,8 @@ private:
     void loadSession();
     void reindexBookmarks();
     void saveBookmarks();
+    void abortAskInternal();
+    void abortScamInternal();
     QString findKeyInFish(const QString &target);
 
     QVariantList m_bookmarks;
@@ -99,4 +103,7 @@ private:
     QSet<QString> m_bookmarkUrls;
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_askReply;
+    int m_askSeq = 0;
+    QPointer<QNetworkReply> m_scamReply;
+    int m_scamSeq = 0;
 };

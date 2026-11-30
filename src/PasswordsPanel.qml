@@ -9,6 +9,8 @@ Rectangle {
     property int cornerRadius: 4
     property var logins: []
     property var sources: []
+    property var neverSites: []
+    property bool neverExpanded: false
     property var revealed: ({})
     property string importResult: ""
     property bool importFailed: false
@@ -20,14 +22,24 @@ Rectangle {
     color: theme.surface
     border.color: theme.line
 
+    onVisibleChanged: if (!visible) confirmDelete = -1
+
+    Timer {
+        id: confirmResetTimer
+        interval: 4000
+        onTriggered: root.confirmDelete = -1
+    }
+
     function refresh() {
         logins = vault.list(search.text);
+        neverSites = vault.neverList();
     }
 
     function open() {
         search.text = "";
         revealed = ({});
         importResult = "";
+        confirmDelete = -1;
         sources = importer.sources();
         refresh();
         search.forceActiveFocus();
@@ -38,6 +50,17 @@ Rectangle {
         importResult = result.message;
         backend.notice(result.message);
         refresh();
+    }
+
+    function armOrDelete(id) {
+        if (confirmDelete !== id) {
+            confirmDelete = id;
+            confirmResetTimer.restart();
+        } else {
+            confirmDelete = -1;
+            confirmResetTimer.stop();
+            vault.remove(id);
+        }
     }
 
     // Enter on a focused row shows or hides its password, like the hover action.
@@ -51,6 +74,20 @@ Rectangle {
         else
             next[id] = vault.reveal(id);
         revealed = next;
+    }
+
+    function copyCurrent() {
+        if (loginsList.currentIndex < 0 || loginsList.currentIndex >= logins.length)
+            return;
+        const id = logins[loginsList.currentIndex].id;
+        backend.copyText(vault.reveal(id));
+        backend.notice("Password copied");
+    }
+
+    function deleteCurrent() {
+        if (loginsList.currentIndex < 0 || loginsList.currentIndex >= logins.length)
+            return;
+        armOrDelete(logins[loginsList.currentIndex].id);
     }
 
     Connections {
@@ -129,6 +166,12 @@ Rectangle {
                 border.color: search.activeFocus ? theme.accent : theme.inputBorder
             }
             onTextChanged: root.refresh()
+            Keys.onDownPressed: {
+                if (root.logins.length > 0) {
+                    loginsList.currentIndex = 0;
+                    loginsList.forceActiveFocus();
+                }
+            }
         }
 
         Text {
@@ -154,6 +197,21 @@ Rectangle {
             Keys.onDownPressed: if (currentIndex < root.logins.length - 1) currentIndex++
             Keys.onReturnPressed: root.revealCurrent()
             Keys.onEnterPressed: root.revealCurrent()
+            Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Space) {
+                    root.revealCurrent();
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_C) {
+                    root.copyCurrent();
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+                    root.deleteCurrent();
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Escape && root.confirmDelete !== -1) {
+                    root.confirmDelete = -1;
+                    event.accepted = true;
+                }
+            }
 
             delegate: Rectangle {
                 id: row
@@ -164,7 +222,13 @@ Rectangle {
                 radius: Math.min(root.cornerRadius, 6)
                 color: rowHover.hovered || ListView.isCurrentItem ? Qt.alpha(theme.accent, 0.12) : "transparent"
 
-                HoverHandler { id: rowHover }
+                HoverHandler {
+                    id: rowHover
+                    onHoveredChanged: {
+                        if (!hovered && root.confirmDelete === row.modelData.id && !row.ListView.isCurrentItem)
+                            root.confirmDelete = -1;
+                    }
+                }
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
@@ -185,7 +249,7 @@ Rectangle {
                         text: row.shown ? row.modelData.username + "   " + root.revealed[row.modelData.id]
                                         : (row.modelData.username.length > 0 ? row.modelData.username : "no username")
                         elide: Text.ElideRight
-                        color: row.shown ? theme.accent : theme.mutedText
+                        color: row.shown ? theme.linkText : theme.mutedText
                         font.pixelSize: 11
                     }
                 }
@@ -217,6 +281,7 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent
                                 anchors.margins: -4
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     const id = row.modelData.id;
                                     if (modelData.act === "toggle") {
@@ -226,13 +291,97 @@ Rectangle {
                                     } else if (modelData.act === "copy") {
                                         backend.copyText(vault.reveal(id));
                                         backend.notice("Password copied");
-                                    } else if (root.confirmDelete !== id) {
-                                        root.confirmDelete = id;
                                     } else {
-                                        root.confirmDelete = -1;
-                                        vault.remove(id);
+                                        root.armOrDelete(id);
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible list of origins marked "Never", so a user can undo that choice.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: vault.available && root.neverSites.length > 0
+            spacing: 6
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 24
+                radius: Math.min(root.cornerRadius, 6)
+                color: neverToggleHover.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent"
+                border.color: activeFocus ? theme.accent : "transparent"
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: (root.neverExpanded ? "Hide" : "Show") + " never saved sites"
+                Accessible.onPressAction: root.neverExpanded = !root.neverExpanded
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        root.neverExpanded = !root.neverExpanded;
+                        event.accepted = true;
+                    }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 4
+                    text: "Never saved (" + root.neverSites.length + ") " + (root.neverExpanded ? "▴" : "▾")
+                    color: theme.mutedText
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: neverToggleHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.neverExpanded = !root.neverExpanded
+                }
+            }
+
+            Flickable {
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.neverExpanded ? Math.min(96, neverCol.implicitHeight) : 0
+                visible: root.neverExpanded
+                clip: true
+                contentWidth: width
+                contentHeight: neverCol.implicitHeight
+
+                Column {
+                    id: neverCol
+                    width: parent.width
+                    spacing: 4
+
+                    Repeater {
+                        model: root.neverSites
+
+                        RowLayout {
+                            id: neverRow
+                            required property string modelData
+                            width: neverCol.width
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: neverRow.modelData.replace(/^https?:\/\//, "")
+                                elide: Text.ElideRight
+                                color: theme.text
+                                font.pixelSize: 11
+                            }
+
+                            IconButton {
+                                label: "Remove"
+                                buttonSize: 22
+                                cornerRadius: root.cornerRadius
+                                accessibleName: "Allow saving passwords again for " + neverRow.modelData.replace(/^https?:\/\//, "")
+                                onClicked: vault.removeNever(neverRow.modelData)
                             }
                         }
                     }
@@ -258,44 +407,74 @@ Rectangle {
             font.pixelSize: 11
         }
 
-        Repeater {
-            model: root.sources
+        Flickable {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(132, sourcesCol.implicitHeight)
+            visible: root.sources.length > 0
+            clip: true
+            contentWidth: width
+            contentHeight: sourcesCol.implicitHeight
 
-            Rectangle {
-                id: source
-                required property var modelData
-                Layout.fillWidth: true
-                height: 30
-                radius: Math.min(root.cornerRadius, 6)
-                color: sourceHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent"
-                border.color: theme.line
-                Accessible.role: Accessible.Button
-                Accessible.name: "Import passwords from " + source.modelData.label
+            Column {
+                id: sourcesCol
+                width: parent.width
+                spacing: 6
 
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    text: source.modelData.label
-                    color: theme.textStrong
-                    font.pixelSize: 12
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10
-                    text: importer.importing ? "Importing…" : "Import"
-                    color: importer.importing ? theme.mutedText : theme.linkText
-                    font.pixelSize: 12
-                    font.bold: true
-                }
-                MouseArea {
-                    id: sourceHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: {
-                        if (!importer.importing)
-                            importer.importSource(source.modelData.id);
+                Repeater {
+                    model: root.sources
+
+                    Rectangle {
+                        id: source
+                        required property var modelData
+                        width: sourcesCol.width
+                        height: 30
+                        radius: Math.min(root.cornerRadius, 6)
+                        color: sourceHover.pressed && !importer.importing
+                               ? Qt.alpha(theme.accent, 0.28)
+                               : (sourceHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent")
+                        border.color: activeFocus ? theme.accent : theme.line
+                        activeFocusOnTab: !importer.importing
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Import passwords from " + source.modelData.label
+                        Accessible.onPressAction: if (!importer.importing) importer.importSource(source.modelData.id)
+                        Keys.onPressed: function(event) {
+                            if (!importer.importing && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                importer.importSource(source.modelData.id);
+                                event.accepted = true;
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.right: importWord.left
+                            anchors.rightMargin: 8
+                            elide: Text.ElideRight
+                            text: source.modelData.label
+                            color: theme.textStrong
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            id: importWord
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            text: importer.importing ? "Importing…" : "Import"
+                            color: importer.importing ? theme.mutedText : theme.linkText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        MouseArea {
+                            id: sourceHover
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: importer.importing ? Qt.ArrowCursor : Qt.PointingHandCursor
+                            onClicked: {
+                                if (!importer.importing)
+                                    importer.importSource(source.modelData.id);
+                            }
+                        }
                     }
                 }
             }
@@ -305,10 +484,20 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 30
             radius: Math.min(root.cornerRadius, 6)
-            color: csvHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent"
-            border.color: theme.line
+            color: csvHover.pressed && !importer.importing
+                   ? Qt.alpha(theme.accent, 0.28)
+                   : (csvHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent")
+            border.color: activeFocus ? theme.accent : theme.line
+            activeFocusOnTab: !importer.importing
             Accessible.role: Accessible.Button
             Accessible.name: "Import a passwords CSV file"
+            Accessible.onPressAction: if (!importer.importing) csvDialog.open()
+            Keys.onPressed: function(event) {
+                if (!importer.importing && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                    csvDialog.open();
+                    event.accepted = true;
+                }
+            }
 
             Text {
                 anchors.centerIn: parent
@@ -320,6 +509,7 @@ Rectangle {
                 id: csvHover
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: importer.importing ? Qt.ArrowCursor : Qt.PointingHandCursor
                 onClicked: {
                     if (!importer.importing)
                         csvDialog.open();

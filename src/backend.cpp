@@ -31,6 +31,11 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_historySave, &QTimer::timeout, this, &Backend::flushHistory);
 }
 
+static void ensurePrivateDir(const QString &dirPath) {
+    QDir().mkpath(dirPath);
+    QFile::setPermissions(dirPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+}
+
 static QString historyPath() {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
 }
@@ -53,16 +58,18 @@ void Backend::loadSession() {
 }
 
 void Backend::saveSession(const QVariantList &urls, int current) {
-    QDir().mkpath(QFileInfo(sessionPath()).absolutePath());
-    QSaveFile file(sessionPath());
+    const QString path = sessionPath();
+    ensurePrivateDir(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return;
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     QJsonObject root;
     root["urls"] = QJsonArray::fromVariantList(urls);
     root["index"] = current;
     file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
     if (file.commit())
-        QFile::setPermissions(sessionPath(), QFile::ReadOwner | QFile::WriteOwner);
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
 }
 
 void Backend::loadHistory() {
@@ -76,16 +83,18 @@ void Backend::loadHistory() {
 
 void Backend::flushHistory() {
     m_historySave.stop();
-    QDir().mkpath(QFileInfo(historyPath()).absolutePath());
-    QSaveFile file(historyPath());
+    const QString path = historyPath();
+    ensurePrivateDir(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return;
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     QJsonArray array;
     for (const auto &entry : m_history)
         array.append(QJsonObject::fromVariantMap(entry.toMap()));
     file.write(QJsonDocument(array).toJson(QJsonDocument::Compact));
     if (file.commit())
-        QFile::setPermissions(historyPath(), QFile::ReadOwner | QFile::WriteOwner);
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
 }
 
 void Backend::recordVisit(const QString &url, const QString &title) {
@@ -265,14 +274,24 @@ QString Backend::findKeyInFish(const QString &target) {
     QFile secrets(home + "/.config/fish/secrets.fish");
     if (secrets.open(QIODevice::ReadOnly | QIODevice::Text)) {
         static const QRegularExpression assignment(R"(^\s*set\s+(?:-[A-Za-z]+\s+)*(\w+)\s+(.+?)\s*$)");
+        static const QRegularExpression inlineComment(R"(\s+#.*$)");
         while (!secrets.atEnd()) {
             const QString line = QString::fromUtf8(secrets.readLine()).trimmed();
+            if (line.startsWith('#'))
+                continue;
             const auto match = assignment.match(line);
             if (!match.hasMatch() || match.captured(1) != target)
                 continue;
             QString value = match.captured(2);
-            if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\'')))
-                value = value.mid(1, value.length() - 2);
+            if (value.startsWith('"') || value.startsWith('\'')) {
+                const QChar quote = value.at(0);
+                const qsizetype close = value.indexOf(quote, 1);
+                if (close > 0)
+                    value = value.mid(1, close - 1);
+            } else {
+                value.remove(inlineComment);
+                value = value.trimmed();
+            }
             value = decodeFishValue(value);
             if (!value.isEmpty())
                 return value;
@@ -283,7 +302,9 @@ QString Backend::findKeyInFish(const QString &target) {
     QFile vars(home + "/.config/fish/fish_variables");
     if (vars.open(QIODevice::ReadOnly | QIODevice::Text)) {
         while (!vars.atEnd()) {
-            const QString line = QString::fromUtf8(vars.readLine());
+            const QString line = QString::fromUtf8(vars.readLine()).trimmed();
+            if (!line.startsWith("SETUVAR "))
+                continue;
             const QString marker = target + ":";
             const int at = line.indexOf(marker);
             if (at < 0 || (at > 0 && !line.at(at - 1).isSpace()))
@@ -299,14 +320,20 @@ QString Backend::findKeyInFish(const QString &target) {
 
 void Backend::loadBookmarks() {
     m_bookmarks.clear();
-    QFile file(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/bookmarks.json");
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    for (const auto &val : QJsonDocument::fromJson(file.readAll()).array())
-        m_bookmarks.append(val.toObject().toVariantMap());
-    reindexBookmarks();
+    m_bookmarkUrls.clear();
+    const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QFile file(dataPath + "/bookmarks.json");
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const auto &val : QJsonDocument::fromJson(file.readAll()).array())
+            m_bookmarks.append(val.toObject().toVariantMap());
+        reindexBookmarks();
+    }
 
-    // Earlier versions seeded these four; the bar now holds only what the user adds or imports.
+    const QString markerPath = dataPath + "/.bookmarks_unseeded";
+    if (QFileInfo::exists(markerPath))
+        return;
+
+    // Earlier versions seeded these four; strip them once so manually starred ones stay.
     static const QSet<QString> seeded{"Gemini|https://gemini.google.com", "Google|https://google.com",
                                       "GitHub|https://github.com", "YouTube|https://youtube.com"};
     const int before = m_bookmarks.size();
@@ -316,21 +343,28 @@ void Backend::loadBookmarks() {
     }), m_bookmarks.end());
     if (m_bookmarks.size() != before)
         saveBookmarks();
+
+    ensurePrivateDir(dataPath);
+    QFile marker(markerPath);
+    if (marker.open(QIODevice::WriteOnly))
+        marker.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
 }
 
 void Backend::saveBookmarks() {
     reindexBookmarks();
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dataPath);
-    QSaveFile file(dataPath + "/bookmarks.json");
+    const QString path = dataPath + "/bookmarks.json";
+    ensurePrivateDir(dataPath);
+    QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly)) {
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
         QJsonArray arr;
         for (const auto &v : m_bookmarks) {
             arr.append(QJsonObject::fromVariantMap(v.toMap()));
         }
         file.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
         if (file.commit())
-            QFile::setPermissions(dataPath + "/bookmarks.json", QFile::ReadOwner | QFile::WriteOwner);
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
     }
 }
 
@@ -429,9 +463,12 @@ QString Backend::normalizeUrl(const QString &input) {
     if (trimmed.isEmpty())
         return "about:blank";
 
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("about:") ||
-        trimmed.startsWith("qrc:") || trimmed.startsWith("file:"))
-        return trimmed;
+    const QString lower = trimmed.toLower();
+    static const QStringList schemes = {"http://", "https://", "about:", "qrc:", "file:"};
+    for (const QString &scheme : schemes) {
+        if (lower.startsWith(scheme))
+            return scheme + trimmed.mid(scheme.length());
+    }
 
     const bool pathLike = trimmed.startsWith('/') || trimmed.startsWith("./") || trimmed.startsWith("../") || trimmed.startsWith("~/");
     if (pathLike) {
@@ -446,9 +483,20 @@ QString Backend::normalizeUrl(const QString &input) {
     if (local.match(trimmed).hasMatch())
         return "http://" + trimmed;
 
-    // Check if it looks like a domain (has dot and no whitespace)
-    if (!trimmed.contains(' ') && trimmed.contains('.'))
-        return "https://" + trimmed;
+    // Check if it looks like a domain (no whitespace, valid host labels and TLD).
+    static const QRegularExpression whitespace(R"(\s)");
+    static const QRegularExpression hostDelim(R"([/?#])");
+    static const QRegularExpression validTld(R"(^([A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})$)");
+    if (!trimmed.contains(whitespace)) {
+        const qsizetype delim = trimmed.indexOf(hostDelim);
+        const QString host = delim >= 0 ? trimmed.left(delim) : trimmed;
+        const qsizetype lastDot = host.lastIndexOf('.');
+        if (lastDot > 0 && !host.startsWith('.') && !host.endsWith('.') && !host.contains("..")) {
+            const QString tld = host.mid(lastDot + 1);
+            if (validTld.match(tld).hasMatch())
+                return "https://" + trimmed;
+        }
+    }
 
     // Otherwise, treat as search query (DuckDuckGo / Google)
     QUrl searchUrl("https://duckduckgo.com/");
@@ -456,6 +504,46 @@ QString Backend::normalizeUrl(const QString &input) {
     query.addQueryItem("q", trimmed);
     searchUrl.setQuery(query);
     return searchUrl.toString();
+}
+
+QVariantMap Backend::splitUrl(const QString &url) const {
+    const QString lower = url.toLower();
+    qsizetype prefixLen = 0;
+    if (lower.startsWith("https://"))
+        prefixLen = 8;
+    else if (lower.startsWith("http://"))
+        prefixLen = 7;
+    if (prefixLen == 0)
+        return {{"scheme", QString()}, {"host", QString()}, {"rest", url}};
+
+    static const QRegularExpression authDelim(R"([/?#])");
+    const qsizetype authEnd = url.indexOf(authDelim, prefixLen);
+    const qsizetype authorityEnd = authEnd >= 0 ? authEnd : url.length();
+
+    // Keep any userinfo out of the highlighted host so credentials cannot spoof a domain.
+    const qsizetype atPos = url.lastIndexOf('@', authorityEnd - 1);
+    const qsizetype hostStart = (atPos >= prefixLen) ? (atPos + 1) : prefixLen;
+
+    qsizetype hostEnd = authorityEnd;
+    if (hostStart < authorityEnd && url.at(hostStart) == '[') {
+        const qsizetype closeBracket = url.indexOf(']', hostStart + 1);
+        if (closeBracket > hostStart && closeBracket < authorityEnd)
+            hostEnd = closeBracket + 1;
+    } else {
+        const qsizetype colonPos = url.indexOf(':', hostStart);
+        if (colonPos >= hostStart && colonPos < authorityEnd)
+            hostEnd = colonPos;
+    }
+
+    const QString host = url.mid(hostStart, hostEnd - hostStart);
+    if (host.isEmpty())
+        return {{"scheme", QString()}, {"host", QString()}, {"rest", url}};
+
+    return {
+        {"scheme", url.left(hostStart)},
+        {"host", host},
+        {"rest", url.mid(hostEnd)},
+    };
 }
 
 namespace {
@@ -529,7 +617,24 @@ QString deepseekError(int status, const QByteArray &body, const QString &network
 
 }  // namespace
 
+void Backend::abortScamInternal() {
+    ++m_scamSeq;
+    if (m_scamReply) {
+        QNetworkReply *reply = m_scamReply;
+        m_scamReply = nullptr;
+        reply->abort();
+    }
+}
+
+void Backend::cancelScam() {
+    if (!m_scamReply)
+        return;
+    abortScamInternal();
+}
+
 void Backend::checkScam(const QString &title, const QString &url, const QString &text) {
+    abortScamInternal();
+
     if (m_jevKey.isEmpty()) {
         emit assistantError("Set TYPESAFE_API_KEY in your shell.");
         return;
@@ -541,6 +646,7 @@ void Backend::checkScam(const QString &title, const QString &url, const QString 
     QNetworkRequest request(QUrl("https://api.typesafe.ai/v1/systemone"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Authorization", ("Bearer " + m_jevKey).toUtf8());
+    request.setTransferTimeout(30000);
 
     QJsonObject state;
     state["host"] = host;
@@ -565,7 +671,14 @@ void Backend::checkScam(const QString &title, const QString &url, const QString 
     body["questions"] = questions;
 
     auto *reply = m_nam.post(request, QJsonDocument(body).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, host]() {
+    m_scamReply = reply;
+    const int seq = m_scamSeq;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, seq, host]() {
+        if (seq != m_scamSeq) {
+            reply->deleteLater();
+            return;
+        }
+        m_scamReply = nullptr;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         // Read the body once: the error payload is the only place TypeSafe names the cause.
         const QByteArray payload = reply->readAll();
@@ -573,7 +686,10 @@ void Backend::checkScam(const QString &title, const QString &url, const QString 
 
         // A 2xx carrying an error object, or a body without answers, is a failure as well.
         if (reply->error() != QNetworkReply::NoError || status >= 400 || root.contains("error")) {
-            emit assistantError(typesafeError(status, payload, reply->errorString()));
+            const QString netErr = reply->error() == QNetworkReply::OperationCanceledError
+                                       ? QStringLiteral("request timed out")
+                                       : reply->errorString();
+            emit assistantError(typesafeError(status, payload, netErr));
             reply->deleteLater();
             return;
         }
@@ -600,7 +716,8 @@ void Backend::checkScam(const QString &title, const QString &url, const QString 
     });
 }
 
-void Backend::cancelAsk() {
+void Backend::abortAskInternal() {
+    ++m_askSeq;
     if (m_askReply) {
         QNetworkReply *reply = m_askReply;
         m_askReply = nullptr;
@@ -608,8 +725,15 @@ void Backend::cancelAsk() {
     }
 }
 
+void Backend::cancelAsk() {
+    if (!m_askReply)
+        return;
+    abortAskInternal();
+    emit askDone();
+}
+
 void Backend::askPage(const QString &title, const QString &url, const QString &text, const QVariantList &messages) {
-    cancelAsk();
+    abortAskInternal();
 
     if (m_deepseekKey.isEmpty()) {
         emit askError("Set DEEPSEEK_API_KEY in your shell.");
@@ -657,6 +781,7 @@ void Backend::askPage(const QString &title, const QString &url, const QString &t
 
     QNetworkReply *reply = m_nam.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     m_askReply = reply;
+    const int seq = m_askSeq;
 
     auto pending = std::make_shared<QByteArray>();
     auto processLine = [this](const QByteArray &rawLine) {
@@ -678,39 +803,43 @@ void Backend::askPage(const QString &title, const QString &url, const QString &t
         }
     };
 
-    connect(reply, &QNetworkReply::readyRead, this, [reply, pending, processLine]() {
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, seq, pending, processLine]() {
+        if (seq != m_askSeq)
+            return;
         pending->append(reply->readAll());
         if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400)
             return;
         qsizetype newline;
-        while ((newline = pending->indexOf('\n')) >= 0) {
+        while (seq == m_askSeq && (newline = pending->indexOf('\n')) >= 0) {
             processLine(pending->left(newline));
             pending->remove(0, newline + 1);
         }
     });
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, pending, processLine]() {
-        const bool wasActive = (reply == m_askReply);
-        if (wasActive)
-            m_askReply = nullptr;
-        if (reply->error() == QNetworkReply::OperationCanceledError && !wasActive) {
-            emit askDone();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, seq, pending, processLine]() {
+        if (seq != m_askSeq) {
+            reply->deleteLater();
+            return;
+        }
+        m_askReply = nullptr;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray remaining = *pending + reply->readAll();
+        if (reply->error() != QNetworkReply::NoError || status >= 400) {
+            const QString netErr = reply->error() == QNetworkReply::OperationCanceledError
+                                       ? QStringLiteral("transfer timed out")
+                                       : reply->errorString();
+            emit askError(deepseekError(status, remaining, netErr));
         } else {
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const QByteArray remaining = *pending + reply->readAll();
-            if (reply->error() != QNetworkReply::NoError || status >= 400) {
-                const QString netErr = reply->error() == QNetworkReply::OperationCanceledError
-                                           ? QStringLiteral("transfer timed out")
-                                           : reply->errorString();
-                emit askError(deepseekError(status, remaining, netErr));
-            } else {
-                if (!remaining.isEmpty()) {
-                    const QList<QByteArray> lines = remaining.split('\n');
-                    for (const QByteArray &rawLine : lines)
-                        processLine(rawLine);
+            if (!remaining.isEmpty()) {
+                const QList<QByteArray> lines = remaining.split('\n');
+                for (const QByteArray &rawLine : lines) {
+                    if (seq != m_askSeq)
+                        break;
+                    processLine(rawLine);
                 }
-                emit askDone();
             }
+            if (seq == m_askSeq)
+                emit askDone();
         }
         reply->deleteLater();
     });

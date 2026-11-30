@@ -1,10 +1,15 @@
 #pragma once
 
+#include <QHash>
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSet>
 #include <QString>
 #include <QUrl>
 #include <QWebEngineUrlRequestInfo>
 #include <QWebEngineUrlRequestInterceptor>
+#include <atomic>
 
 // Blocks sub-resource requests to well-known ad and tracking hosts.
 // Page navigations are never blocked, and a site's own requests to itself pass.
@@ -12,6 +17,13 @@ class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_OBJECT
 public:
     explicit AdBlocker(QObject *parent = nullptr) : QWebEngineUrlRequestInterceptor(parent) {}
+
+    static QString normalizeHost(const QString &urlOrHost) {
+        const QString trimmed = urlOrHost.trimmed();
+        if (trimmed.contains("://"))
+            return QUrl(trimmed).host().toLower();
+        return trimmed.toLower();
+    }
 
     static bool isBlockedHost(const QString &host) {
         static const QSet<QString> domains = {
@@ -33,6 +45,50 @@ public:
         return false;
     }
 
+    Q_INVOKABLE bool isHostAllowed(const QString &urlOrHost) const {
+        const QString host = normalizeHost(urlOrHost);
+        if (host.isEmpty())
+            return false;
+        QMutexLocker locker(&m_mutex);
+        return m_allowedHosts.contains(host);
+    }
+
+    Q_INVOKABLE void toggleHostAllowed(const QString &urlOrHost) {
+        const QString host = normalizeHost(urlOrHost);
+        if (host.isEmpty())
+            return;
+        {
+            QMutexLocker locker(&m_mutex);
+            if (m_allowedHosts.contains(host))
+                m_allowedHosts.remove(host);
+            else
+                m_allowedHosts.insert(host);
+            m_blockedByHost.remove(host);
+        }
+        emit changed();
+    }
+
+    Q_INVOKABLE int blockedCount(const QString &urlOrHost) const {
+        const QString host = normalizeHost(urlOrHost);
+        if (host.isEmpty())
+            return 0;
+        QMutexLocker locker(&m_mutex);
+        return m_blockedByHost.value(host, 0);
+    }
+
+    Q_INVOKABLE void resetBlockedCount(const QString &urlOrHost) {
+        const QString host = normalizeHost(urlOrHost);
+        if (host.isEmpty())
+            return;
+        bool hadCount = false;
+        {
+            QMutexLocker locker(&m_mutex);
+            hadCount = m_blockedByHost.take(host) > 0;
+        }
+        if (hadCount)
+            emit changed();
+    }
+
     void interceptRequest(QWebEngineUrlRequestInfo &info) override {
         if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
             return;
@@ -42,6 +98,28 @@ public:
         const QString pageHost = info.firstPartyUrl().host().toLower();
         if (pageHost == host || pageHost.endsWith("." + host))
             return;
+        {
+            QMutexLocker locker(&m_mutex);
+            if (!pageHost.isEmpty() && m_allowedHosts.contains(pageHost))
+                return;
+            if (!pageHost.isEmpty())
+                m_blockedByHost[pageHost] += 1;
+        }
         info.block(true);
+        if (!pageHost.isEmpty() && !m_notifyPending.exchange(true, std::memory_order_acq_rel)) {
+            QMetaObject::invokeMethod(this, [this]() {
+                m_notifyPending.store(false, std::memory_order_release);
+                emit changed();
+            }, Qt::QueuedConnection);
+        }
     }
+
+signals:
+    void changed();
+
+private:
+    mutable QMutex m_mutex;
+    QSet<QString> m_allowedHosts;
+    QHash<QString, int> m_blockedByHost;
+    std::atomic<bool> m_notifyPending{false};
 };

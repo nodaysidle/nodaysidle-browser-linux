@@ -66,14 +66,25 @@ QColor ensureContrast(const QColor &color, const QList<QColor> &backgrounds, dou
     };
     if (clears(color))
         return color;
-    for (const QColor &target : {QColor(Qt::black), QColor(Qt::white)}) {
-        for (int step = 1; step <= 20; ++step) {
+    double bgLuminance = 0.0;
+    for (const QColor &background : backgrounds)
+        bgLuminance += luminance(background);
+    const bool darkBackground = backgrounds.isEmpty() || (bgLuminance / backgrounds.size()) < .179;
+    const QList<QColor> targets = darkBackground ? QList<QColor>{QColor(Qt::white), QColor(Qt::black)}
+                                                 : QList<QColor>{QColor(Qt::black), QColor(Qt::white)};
+    int bestStep = 21;
+    QColor best = color;
+    for (const QColor &target : targets) {
+        for (int step = 1; step < bestStep; ++step) {
             const QColor candidate = mix(color, target, step / 20.0);
-            if (clears(candidate))
-                return candidate;
+            if (clears(candidate)) {
+                bestStep = step;
+                best = candidate;
+                break;
+            }
         }
     }
-    return color;
+    return best;
 }
 
 }  // namespace
@@ -191,7 +202,7 @@ void Theme::reload() {
         const auto modeMatch = QRegularExpression(R"re(^\s*mode\s*=\s*"(\w+)")re",
                                                   QRegularExpression::MultilineOption)
                                    .match(content);
-        m_dark = modeMatch.hasMatch() ? modeMatch.captured(1) == "dark" : luminance(QColor(m_background)) < .5;
+        m_dark = modeMatch.hasMatch() ? modeMatch.captured(1) == "dark" : luminance(QColor(m_background)) < .179;
     } else {
         m_dark = true;
     }

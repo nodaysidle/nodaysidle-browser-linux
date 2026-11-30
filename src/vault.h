@@ -26,6 +26,7 @@ public:
     // path: the vault file. keyKind: the value of the keyring "kind" attribute,
     // so tests can use a throwaway key instead of the real one.
     explicit Vault(const QString &path, const QString &keyKind = "vault-key", QObject *parent = nullptr);
+    ~Vault() override;
 
     bool available() const { return m_available; }
     QString problem() const { return m_problem; }
@@ -37,10 +38,14 @@ public:
     // JavaScript that fills the page's login form, or empty when nothing matches.
     // fillUsernameOnly is for identifier-first pages that have no password field yet.
     Q_INVOKABLE QString fillScript(const QString &pageUrl, const QString &typedUsername, bool fillUsernameOnly);
+    Q_INVOKABLE QVariantList accountsFor(const QString &pageUrl) const;
+    Q_INVOKABLE QString fillScriptForId(int id, const QString &pageUrl, bool fillUsernameOnly);
     // "new", "update", "same", "never" or "off" for a login the page just submitted.
     Q_INVOKABLE QString offerState(const QString &pageUrl, const QString &username, const QString &password) const;
     Q_INVOKABLE void save(const QString &pageUrl, const QString &username, const QString &password);
     Q_INVOKABLE void never(const QString &pageUrl);
+    Q_INVOKABLE QStringList neverList() const;
+    Q_INVOKABLE void removeNever(const QString &origin);
     Q_INVOKABLE QVariantList list(const QString &query) const;
     Q_INVOKABLE QString reveal(int id) const;
     Q_INVOKABLE void remove(int id);
