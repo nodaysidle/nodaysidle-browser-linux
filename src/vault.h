@@ -35,11 +35,16 @@ public:
     // scheme://host[:port] for http(s) URLs, empty for anything else.
     static QString originOf(const QString &url);
 
+    // True when both are http(s) URLs or origins with the same scheme, host and port.
+    Q_INVOKABLE bool sameOrigin(const QString &a, const QString &b) const;
+
     // JavaScript that fills the page's login form, or empty when nothing matches.
+    // documentOrigin is the asking document's own location.origin. The script compares it
+    // again where it runs, so a fill cannot land in whatever the tab has loaded since.
     // fillUsernameOnly is for identifier-first pages that have no password field yet.
-    Q_INVOKABLE QString fillScript(const QString &pageUrl, const QString &typedUsername, bool fillUsernameOnly);
+    Q_INVOKABLE QString fillScript(const QString &documentOrigin, const QString &typedUsername, bool fillUsernameOnly);
     Q_INVOKABLE QVariantList accountsFor(const QString &pageUrl) const;
-    Q_INVOKABLE QString fillScriptForId(int id, const QString &pageUrl, bool fillUsernameOnly);
+    Q_INVOKABLE QString fillScriptForId(int id, const QString &documentOrigin, bool fillUsernameOnly);
     // "new", "update", "same", "never" or "off" for a login the page just submitted.
     Q_INVOKABLE QString offerState(const QString &pageUrl, const QString &username, const QString &password) const;
     Q_INVOKABLE void save(const QString &pageUrl, const QString &username, const QString &password);

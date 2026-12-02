@@ -4,6 +4,75 @@ Date: 2026-11-17
 Author: Audit-Hawk
 Scope: read-only code + UI/UX audit of `master` @ `2d14e25` (in sync with `origin/master`). Audience: coding agents. Analyzer output: `/tmp/audit-nodaysidle-browser-linux-2026-11-17/` (ephemeral).
 
+## Current session (2026-12-02): second audit, fixes in batches
+Goal: act on a new read-only audit of `master` @ `c963f13` (security H1, H2, M1, M2, L1-L10;
+UI U1-U23), one owner-approved batch at a time. Batches 1 to 3 are one commit on branch
+`audit-fixes-2026-12-02` (cut from `master` @ `c963f13`), not pushed and not merged. The owner
+ran them on the real desktop on 2026-12-02 and all four checks passed: focus, Escape and
+permissions; passwords and autofill; a narrow tile with mouse scrolling; theme contrast, mouse
+menus and bookmark Undo.
+
+- **Done, Batch 1 (H1, H2, M1, M2, L1, U1):** plain text on every page- or vault-supplied
+  string; login messages carry the sending document's origin and the fill script checks it;
+  the account chooser clears on navigation; a password goes only into the clicked, visible
+  field; save detection needs a trusted event; the permission prompt no longer takes focus.
+  `bash scripts/validate.sh` exits 0. Checked headless against an unpatched build.
+- **Done, Batch 2 (U2, U4, U11, U13, U14):** see "Batch 2" below.
+- **Done, Batch 3 (U3, U7, U10, U19, plus the password row fix):** see "Batch 3" below.
+- **Left:** Batch 4 = U5, U6, U9, L4, L5, L7, L8; Batch 5 = L2, L3, L9, L10; Batch 6 = the
+  bigger upgrades. None started, none approved yet.
+- **Key files:** `src/Main.qml`, `src/PasswordsPanel.qml`, `src/login.js`,
+  `src/vault.{h,cpp}`, `src/IconButton.qml`, `src/ThemedMenuItem.qml`.
+- **Open questions:** none for Batches 1 to 3. The vault page and the Supermemory entry were
+  written on 2026-12-02; the stale Supermemory note about `--no-sandbox` was forgotten then.
+- **Not mine:** the `.claude/` changes and `opencode.json` in `git status` predate this session.
+
+### Batch 2 (committed, owner-tested on the desktop)
+- **U2:** `escapeTarget` + `handleEscape()` in `src/Main.qml` replace the eight Escape
+  shortcuts and the inner Escape handlers. Order: page full screen, quit prompt, site-info
+  popup, account chooser, address field with focus, permission prompt, find bar, side panel.
+  With none of these the shortcut is off and the page gets Escape. An open menu still takes
+  Escape first. `PasswordsPanel.handleEscape()` cancels a waiting delete before it closes.
+- **U4:** `focusPage()`, always called through `Qt.callLater`, after a tab switch, tab close,
+  panel close, permission answer, quit cancel, crashed-tab reload and bookmark delete. It
+  leaves a visible text field alone. A tab switch also lets go of the address field.
+- **U11:** `siteInfoPopup` has `focus: true` and `margins: 8`.
+- **U13:** Menu or Shift+F10 opens the tab or bookmark menu under its item, Delete removes a
+  bookmark, folder lists hang under their chip, the page menu opens where the page reports.
+- **U14:** Ctrl+Enter in the history list opens a new tab.
+- **Found on the way:** code in a bookmark chip stops once `backend.removeBookmark` destroys
+  the chip (`ReferenceError: appWindow is not defined`), so the Undo toast never showed.
+  `removeBookmarkWithUndo()` now lives on the window. Same trap for any delegate that removes
+  its own model row: call one window-level function and put nothing after it.
+- **Test harness (scratch, not in the repo):** a private headless `sway` plus `wtype` for real
+  key presses, the page reporting what it received over the DevTools port. `wtype` needs one
+  long-lived instance (`wtype -s 100000000`) or the first key of each call is dropped; the
+  runtime dir must be short (socket paths are capped at 108 bytes); `swaymsg ... cursor`
+  does nothing there, so mouse paths are untested.
+
+### Batch 3 (committed, owner-tested on the desktop)
+- **U3:** Scam and Ask panels are `Math.min(360, parent.width * 0.4)` wide, like History and
+  Passwords; the width animation is gone. Under about 600 px of window their labels get tight.
+- **U7:** `src/theme.cpp` derives `onTintStrong`, `onTintMuted`, `onTintLink`, `onTintRed` and
+  `focusRing`. Rule in the QML: anything pressed is drawn in `onTintStrong`; rows, active
+  buttons and cards use the other three; every focus edge uses `focusRing`. The tint amounts
+  in `theme.cpp` (`tintMin`, `rowTintMax`, `tintMax`, `redTint`) must match the
+  `Qt.alpha(theme.accent, ...)` values in the QML: a stronger tint needs the constant raised.
+- **U10:** new `src/PanelScroller.qml` (in `src/resources.qrc`). Passwords, Scam and Ask scroll
+  as a whole when the window is too short; their lists keep a minimum height; Tab brings a
+  scrolled-out control into view. The layout is attached with `parent: <scroller>.contentItem`
+  so the existing blocks did not have to be re-indented.
+- **U19:** tab mute and close, the site-info badge, the zoom reset, "Copy answer" and the
+  never-saved "Remove" are 24 px; the password row words have a 25 px tall target.
+- **Password row fix:** the row's `tinted` property replaces `ListView.isCurrentItem` read on
+  the inner `Row`, so a row picked with the keyboard shows Show/Copy/Delete and "Sure?".
+- **Contrast check (scratch, not in the repo):** a small program links the real
+  `src/theme.cpp`, prints its tokens for every theme under `/usr/share/omarchy/themes` and
+  `~/.config/omarchy/themes` (100 on 2026-12-02), and a script checks each ink on each tinted
+  ground. 0 pairs under 4.5:1 (3:1 for the focus edge); the old inks had 962. Putting this
+  check into `scripts/validate.sh` is the audit's bigger upgrade B5, not done.
+
+
 ## Implementation pass (2026-11-17, later the same day)
 The audit below was acted on: see **"Work done — 2026-11-17"** at the end of this file for
 what landed, the commit for each finding, the proofs, and what is still open. Branch

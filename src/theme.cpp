@@ -20,6 +20,15 @@ constexpr const char *fallbackForeground = "#F8FAFC";
 constexpr const char *fallbackRed = "#F43F5E";
 constexpr const char *fallbackGreen = "#10B981";
 
+// How much accent the QML mixes into a surface for its tinted states: 12% for a hovered row,
+// up to 22% for a selected row or an active button, up to 34% for a pressed button. Error
+// cards mix in 14% red. Keep these in step with the Qt.alpha(theme.accent, ...) and
+// Qt.alpha(theme.red, ...) values in src/*.qml.
+constexpr double tintMin = 0.12;
+constexpr double rowTintMax = 0.22;
+constexpr double tintMax = 0.34;
+constexpr double redTint = 0.14;
+
 QString defaultThemeDirectory() {
     const QString state = QDir::homePath() + "/.local/state/omarchy/current";
     if (QFileInfo::exists(state + "/theme/colors.toml"))
@@ -227,6 +236,29 @@ void Theme::reload() {
     // The status colours are text too ("Delete", import errors, the scam verdict).
     m_red = ensureContrast(QColor(m_red), surfaceOnly, 4.5).name();
     m_green = ensureContrast(QColor(m_green), surfaceOnly, 4.5).name();
+
+    // Tinted states sit on any of the three surfaces. Only the two ends of the tint range
+    // are checked: every channel moves one way between them, so contrast does too.
+    const QList<QColor> bases{QColor(m_surface), QColor(m_chrome), bg};
+    QList<QColor> tints, rowTints;
+    for (const QColor &base : bases) {
+        for (const double amount : {tintMin, tintMax})
+            tints << mix(base, QColor(m_accent), amount);
+        for (const double amount : {tintMin, rowTintMax})
+            rowTints << mix(base, QColor(m_accent), amount);
+    }
+    // A pressed button is the strongest tint, and everything on it is drawn in the strong
+    // ink. The coloured inks only have to clear the row and active-button range, which lets
+    // them keep more of their own colour.
+    m_onTintStrong = ensureContrast(QColor(foreground), tints, 4.5).name();
+    m_onTintMuted = ensureContrast(QColor(mutedBase), rowTints, 4.5).name();
+    m_onTintLink = ensureContrast(QColor(m_accent), rowTints, 4.5).name();
+    // Red ink is drawn on accent tints ("Delete" on a selected row) and on its own red tint.
+    QList<QColor> redGrounds = rowTints;
+    for (const QColor &base : bases)
+        redGrounds << mix(base, QColor(m_red), redTint);
+    m_onTintRed = ensureContrast(QColor(m_red), redGrounds, 4.5).name();
+    m_focusRing = ensureContrast(QColor(m_accent), bases, 3.0).name();
 
     emit changed();
 }

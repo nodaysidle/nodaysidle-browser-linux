@@ -138,7 +138,9 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+Shift+A` | Scam check (TypeSafe) |
 | `Ctrl+P` | Save the page as a PDF |
 | `F11` | Full screen |
-| `Esc` | Leave full screen, close the find bar or the open side panel |
+| `Esc` | Leave full screen, answer No to a permission prompt, close the find bar or the open side panel |
+| `Menu` or `Shift+F10` | Open the menu of the focused tab or bookmark |
+| `Delete` | Close the focused tab, or delete the focused bookmark (with Undo) |
 | `Ctrl+Q` | Quit (asks first when many tabs are open) |
 
 ## Installation
@@ -220,6 +222,7 @@ Non-blank lines, comment-only lines left out.
 | `src/Main.qml` | Window, tabs, toolbar, find, permission, download and save-login bars; History, Ask this page and Scam check panels |
 | `src/PasswordsPanel.qml` | Saved logins and import panel |
 | `src/IconButton.qml`, `ThemedMenu*.qml` | Toolbar icons drawn on one grid, themed menus |
+| `src/PanelScroller.qml` | Lets a side panel's content scroll when the window is too short for it |
 | `src/login.js`, `src/chrome_app.js` | Login agent, Google sign-in shim |
 | `src/home.html` | Start page |
 | `pkgbuild/`, `bin/install` | Arch package for the Omarchy launcher |

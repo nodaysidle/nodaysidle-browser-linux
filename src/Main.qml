@@ -65,11 +65,22 @@ ApplicationWindow {
             accountChoices = null;
     }
     onCurrentTabIndexChanged: {
+        // The address field showed the tab that was left. Let go of it, so it shows this tab's
+        // address and the keyboard can go to this tab's page.
+        if (urlInput.activeFocus)
+            urlInput.focus = false;
         refreshActiveView();
         // Keep the active pill on screen when the strip is narrower than its contents.
         tabsList.positionViewAtIndex(currentTabIndex, ListView.Contain);
         sessionSaveTimer.restart();
+        Qt.callLater(focusPage);
     }
+    // A panel or prompt that goes away must not leave the keyboard on something hidden.
+    onHistoryVisibleChanged: if (!historyVisible) Qt.callLater(focusPage)
+    onPasswordsVisibleChanged: if (!passwordsVisible) Qt.callLater(focusPage)
+    onScamVisibleChanged: if (!scamVisible) Qt.callLater(focusPage)
+    onAskVisibleChanged: if (!askVisible) Qt.callLater(focusPage)
+    onQuitPromptVisibleChanged: if (!quitPromptVisible) Qt.callLater(focusPage)
     property bool bookmarksBarVisible: true
     property bool scamVisible: false
     property bool scamBusy: false
@@ -123,8 +134,9 @@ ApplicationWindow {
     property int pendingOpenInIndex: -1
     // A permission request belongs to the tab that asked, so the bar only shows the
     // current tab's; webView.permissionRequest holds each one.
+    // The prompt never takes focus: a page can ask while the person is typing, and the
+    // next Space or Enter would then answer Allow. Escape answers No (see handleEscape()).
     readonly property var currentPermission: activeView ? activeView.permissionRequest : null
-    onCurrentPermissionChanged: if (currentPermission) permAllow.forceActiveFocus()
     // Set when QtWebEngine rejected a certificate; the bar below says which host and why.
     property var certificateProblem: null
     // Downloads wait here until the person answers; see requestDownload().
@@ -148,6 +160,14 @@ ApplicationWindow {
         toast.visible = false;
         if (action)
             action();
+    }
+
+    // Lives here and not in the bookmark chip: removing the bookmark destroys the chip, and
+    // code in the chip stops there, before the Undo toast.
+    function removeBookmarkWithUndo(url) {
+        backend.removeBookmark(url);
+        showUndo("Bookmark deleted", function () { backend.undoRemoveBookmark(); });
+        Qt.callLater(focusPage);
     }
 
     function clearHistoryWithUndo() {
@@ -313,10 +333,30 @@ ApplicationWindow {
             Qt.callLater(refreshActiveView);
         }
         sessionSaveTimer.restart();
+        Qt.callLater(focusPage);
     }
 
     function currentView() {
         return webViewRepeater.itemAt(currentTabIndex);
+    }
+
+    // Gives the keyboard back to the page, so Space and the arrow keys scroll again. Call it
+    // through Qt.callLater once a tab, panel or prompt has gone. A text field that is still
+    // on screen and being typed in keeps the keyboard; the field of a panel that just closed
+    // is still the focus item but no longer visible, and does not.
+    function focusPage() {
+        var held = appWindow.activeFocusItem;
+        if (quitPromptVisible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit)))
+            return;
+        var v = currentView();
+        if (!v)
+            return;
+        // qmllint disable missing-property
+        if (v.crashed)
+            crashOverlay.forceActiveFocus();
+        else
+            v.forceActiveFocus();
+        // qmllint enable missing-property
     }
 
     function refreshActiveView() {
@@ -381,15 +421,20 @@ ApplicationWindow {
         try { m = JSON.parse(message.slice(vault.nonce.length)); } catch (e) { return; }
         var pageUrl = view.url.toString();
         var mine = pendingLogin !== null && pendingLogin.view === view;
+        // While a tab loads another site, view.url already names the destination but the old
+        // page still runs. Its fill and save requests are dropped unless the document that
+        // sent them (m.o, its own location.origin) is the site the tab shows.
+        if ((m.t === "need" || m.t === "save") && (typeof m.o !== "string" || !vault.sameOrigin(m.o, pageUrl)))
+            return;
         if (m.t === "need") {
-            let js = vault.fillScript(pageUrl, m.user, !m.pw);
+            let js = vault.fillScript(m.o, m.user, !m.pw);
             if (js) {
                 accountChoices = null;
                 view.runJavaScript(js, WebEngineScript.ApplicationWorld);
             } else {
                 let accounts = vault.accountsFor(pageUrl);
                 if (accounts.length > 1)
-                    accountChoices = { view: view, url: pageUrl, pw: !!m.pw, accounts: accounts };
+                    accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts };
             }
         } else if (m.t === "save") {
             let state = vault.offerState(pageUrl, m.user, m.pass);
@@ -410,7 +455,7 @@ ApplicationWindow {
     function pickAccount(id) {
         if (!accountChoices)
             return;
-        let js = vault.fillScriptForId(id, accountChoices.url, !accountChoices.pw);
+        let js = vault.fillScriptForId(id, accountChoices.origin, !accountChoices.pw);
         if (js && accountChoices.view)
             accountChoices.view.runJavaScript(js, WebEngineScript.ApplicationWorld);
         accountChoices = null;
@@ -554,6 +599,7 @@ ApplicationWindow {
             return;
         v.crashed = false;
         v.reload();
+        Qt.callLater(focusPage);
     }
 
     function formatBytes(bytes) {
@@ -656,6 +702,7 @@ ApplicationWindow {
             permission.reset();
         }
         activeView.permissionRequest = null;
+        Qt.callLater(focusPage);
     }
 
     function cycleTab(step) {
@@ -687,6 +734,7 @@ ApplicationWindow {
                     anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                     verticalAlignment: Text.AlignVCenter
                     text: popupView.url.toString()
+                    textFormat: Text.PlainText
                     color: theme.text
                     font.pixelSize: 12
                     elide: Text.ElideRight
@@ -756,13 +804,54 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+8"; onActivated: jumpToTab(7) }
     Shortcut { sequence: "Alt+9"; onActivated: jumpToTab(-1) }
     Shortcut { sequence: "Ctrl+Q"; onActivated: requestQuit() }
-    Shortcut { sequence: "Escape"; enabled: pageFullScreen; onActivated: { var v = currentView(); if (v) v.fullScreenCancelled(); } }
-    Shortcut { sequence: "Escape"; enabled: accountChoices !== null && !pageFullScreen; onActivated: accountChoices = null }
-    Shortcut { sequence: "Escape"; enabled: findVisible && !pageFullScreen; onActivated: closeFind() }
-    Shortcut { sequence: "Escape"; enabled: passwordsVisible && !pageFullScreen && !findVisible; onActivated: passwordsVisible = false }
-    Shortcut { sequence: "Escape"; enabled: historyVisible && !pageFullScreen && !findVisible; onActivated: historyVisible = false }
-    Shortcut { sequence: "Escape"; enabled: scamVisible && !pageFullScreen && !findVisible; onActivated: scamVisible = false }
-    Shortcut { sequence: "Escape"; enabled: askVisible && !pageFullScreen && !findVisible; onActivated: askVisible = false }
+    // The one Escape handler. Escape goes to the first of these that is open, so two things
+    // never compete for it. With none open the shortcut is off and the page gets the key.
+    readonly property string escapeTarget: pageFullScreen ? "fullscreen"
+        : quitPromptVisible ? "quit"
+        : siteInfoPopup.visible ? "siteInfo"
+        : accountChoices !== null ? "accounts"
+        : urlInput.activeFocus ? "address"
+        : currentPermission !== null ? "permission"
+        : findVisible ? "find"
+        : passwordsVisible ? "passwords"
+        : historyVisible ? "history"
+        : scamVisible ? "scam"
+        : askVisible ? "ask"
+        : ""
+
+    function handleEscape() {
+        var view = currentView();
+        switch (escapeTarget) {
+        case "fullscreen":
+            if (view)
+                view.fullScreenCancelled();
+            break;
+        case "quit": quitPromptVisible = false; break;
+        case "siteInfo": siteInfoPopup.close(); break;
+        case "accounts": accountChoices = null; break;
+        case "address": leaveAddressField(); break;
+        // No, and the page may ask again.
+        case "permission": answerPermission(false); break;
+        case "find": closeFind(); break;
+        // The panel first cancels a delete that is waiting for its second press.
+        case "passwords": passwordsPanel.handleEscape(); break;
+        case "history": historyVisible = false; break;
+        case "scam": scamVisible = false; break;
+        case "ask": askVisible = false; break;
+        }
+    }
+
+    // Drops what was typed in the address field and goes back to the page.
+    function leaveAddressField() {
+        suggestions = [];
+        urlInput.focus = false;
+        syncUrlField();
+        var v = currentView();
+        if (v)
+            v.forceActiveFocus();
+    }
+
+    Shortcut { sequence: "Escape"; enabled: escapeTarget.length > 0; onActivated: handleEscape() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -802,7 +891,7 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         radius: appWindow.cornerRadius
                         color: index === currentTabIndex ? theme.surface : (pillHover.hovered ? Qt.alpha(theme.surface, 0.5) : "transparent")
-                        border.color: activeFocus ? theme.accent : (index === currentTabIndex ? theme.line : "transparent")
+                        border.color: activeFocus ? theme.focusRing : (index === currentTabIndex ? theme.line : "transparent")
 
                         activeFocusOnTab: true
                         Accessible.role: Accessible.PageTab
@@ -814,6 +903,10 @@ ApplicationWindow {
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Delete) {
                                 closeTab(index);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                                // A menu opened from the keyboard hangs under its pill, not at the mouse.
+                                tabMenu.popup(tabPill, 0, tabPill.height);
                                 event.accepted = true;
                             }
                         }
@@ -907,6 +1000,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: !tabPill.compact
                                 text: model.title && model.title.length > 0 ? model.title : "Loading..."
+                                textFormat: Text.PlainText
                                 color: index === currentTabIndex ? theme.textStrong : theme.text
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -915,7 +1009,7 @@ ApplicationWindow {
                             // Audio / Mute button when a tab is audible or muted
                             IconButton {
                                 icon: model.muted ? "muted" : "volume"
-                                buttonSize: 20
+                                buttonSize: 24
                                 cornerRadius: 10
                                 accessibleName: model.muted ? "Unmute tab" : "Mute tab"
                                 visible: (model.audible || model.muted) && !tabPill.compact
@@ -925,7 +1019,7 @@ ApplicationWindow {
                             // Close Button
                             IconButton {
                                 icon: "close"
-                                buttonSize: tabPill.compact ? 20 : 24
+                                buttonSize: 24
                                 cornerRadius: 12
                                 accessibleName: "Close tab"
                                 visible: pillHover.hovered || index === currentTabIndex || activeFocus
@@ -1014,7 +1108,7 @@ ApplicationWindow {
                     Layout.preferredHeight: 32
                     radius: appWindow.cornerRadius
                     color: theme.surface
-                    border.color: urlInput.activeFocus ? theme.accent : theme.inputBorder
+                    border.color: urlInput.activeFocus ? theme.focusRing : theme.inputBorder
                     border.width: 1
 
                     readonly property string activeUrlStr: activeView ? activeView.url.toString() : ""
@@ -1040,12 +1134,12 @@ ApplicationWindow {
                         // Clickable security & tracker info badge
                         Rectangle {
                             id: siteInfoBadge
-                            Layout.preferredWidth: 22
-                            Layout.preferredHeight: 22
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
                             radius: Math.min(appWindow.cornerRadius, 4)
                             color: badgeHover.containsMouse || siteInfoPopup.visible ? Qt.alpha(theme.text, 0.1) : "transparent"
                             border.width: 1
-                            border.color: activeFocus ? theme.accent : "transparent"
+                            border.color: activeFocus ? theme.focusRing : "transparent"
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
                             Accessible.name: addressBar.isHttps ? "Site security and tracker info, secure HTTPS" : "Site security and tracker info"
@@ -1108,13 +1202,6 @@ ApplicationWindow {
                                 background: null
 
                                 onActiveFocusChanged: if (!activeFocus) { suggestions = []; syncUrlField(); }
-                                Keys.onEscapePressed: {
-                                    suggestions = [];
-                                    focus = false;
-                                    syncUrlField();
-                                    var ve = currentView();
-                                    if (ve) ve.forceActiveFocus();
-                                }
                                 Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
                                 Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
                                 onTextEdited: {
@@ -1147,16 +1234,19 @@ ApplicationWindow {
 
                                 Text {
                                     text: addressBar.urlParts.scheme || ""
+                                    textFormat: Text.PlainText
                                     color: theme.mutedText
                                     font.pixelSize: 13
                                 }
                                 Text {
                                     text: addressBar.urlParts.host || ""
+                                    textFormat: Text.PlainText
                                     color: theme.textStrong
                                     font.pixelSize: 13
                                 }
                                 Text {
                                     text: addressBar.urlParts.rest || ""
+                                    textFormat: Text.PlainText
                                     color: theme.mutedText
                                     font.pixelSize: 13
                                     elide: Text.ElideRight
@@ -1169,7 +1259,7 @@ ApplicationWindow {
                         IconButton {
                             visible: activeView !== null && Math.abs(activeView.zoomFactor - 1.0) > 0.01
                             label: activeView ? Math.round(activeView.zoomFactor * 100) + "%" : ""
-                            buttonSize: 22
+                            buttonSize: 24
                             cornerRadius: appWindow.cornerRadius
                             accessibleName: "Reset zoom to 100 percent"
                             onClicked: zoomBy(0)
@@ -1182,7 +1272,7 @@ ApplicationWindow {
                             radius: appWindow.cornerRadius
                             color: starHover.containsMouse ? Qt.alpha(theme.text, 0.1) : "transparent"
                             border.width: 1
-                            border.color: activeFocus ? theme.accent : "transparent"
+                            border.color: activeFocus ? theme.focusRing : "transparent"
 
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
@@ -1242,6 +1332,10 @@ ApplicationWindow {
                         y: addressBar.height + 4
                         width: 280
                         padding: 12
+                        // Takes the keyboard while open, so Tab reaches its button, and stays
+                        // inside a narrow window.
+                        focus: true
+                        margins: 8
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
                         background: Rectangle {
@@ -1267,6 +1361,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: addressBar.urlParts.host && addressBar.urlParts.host.length > 0
                                 text: addressBar.urlParts.host || ""
+                                textFormat: Text.PlainText
                                 color: theme.text
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -1276,6 +1371,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: certificateProblem !== null
                                 text: certificateProblem ? "Certificate error: " + certificateProblem.description : ""
+                                textFormat: Text.PlainText
                                 color: theme.red
                                 font.pixelSize: 11
                                 wrapMode: Text.WordWrap
@@ -1338,12 +1434,14 @@ ApplicationWindow {
                             interactive: false
 
                             delegate: Rectangle {
+                                id: sugRow
                                 required property var modelData
                                 required property int index
                                 width: ListView.view.width
                                 height: 38
                                 radius: Math.min(appWindow.cornerRadius, 6)
-                                color: index === suggestIndex || sugMouse.containsMouse ? Qt.alpha(theme.accent, 0.22) : "transparent"
+                                readonly property bool tinted: index === suggestIndex || sugMouse.containsMouse
+                                color: tinted ? Qt.alpha(theme.accent, 0.22) : "transparent"
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1354,15 +1452,17 @@ ApplicationWindow {
                                     Text {
                                         width: parent.width
                                         text: modelData.title
+                                        textFormat: Text.PlainText
                                         elide: Text.ElideRight
-                                        color: theme.textStrong
+                                        color: sugRow.tinted ? theme.onTintStrong : theme.textStrong
                                         font.pixelSize: 12
                                     }
                                     Text {
                                         width: parent.width
                                         text: modelData.url
+                                        textFormat: Text.PlainText
                                         elide: Text.ElideRight
-                                        color: theme.mutedText
+                                        color: sugRow.tinted ? theme.onTintMuted : theme.mutedText
                                         font.pixelSize: 11
                                     }
                                 }
@@ -1457,18 +1557,32 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     radius: appWindow.cornerRadius
                     color: bmHover.containsMouse ? theme.surface : "transparent"
-                    border.color: activeFocus ? theme.accent : (bmHover.containsMouse ? theme.line : "transparent")
+                    border.color: activeFocus ? theme.focusRing : (bmHover.containsMouse ? theme.line : "transparent")
                     activeFocusOnTab: true
                     Accessible.role: isFolder ? Accessible.Button : Accessible.Link
                     Accessible.name: (isFolder ? "Bookmark folder " : "Bookmark ") + modelData.title
                     Accessible.onPressAction: {
-                        if (isFolder) folderMenu.popup();
+                        if (isFolder) openFolder();
                         else { let v = currentView(); if (v) v.url = modelData.url; }
                     }
+                    // A folder's list hangs under its chip, also when opened from the keyboard.
+                    function openFolder() {
+                        folderMenu.popup(bmItem, 0, bmItem.height);
+                    }
                     Keys.onPressed: function(event) {
-                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                            if (isFolder)
+                                openFolder();
+                            else
+                                bmMenu.popup(bmItem, 0, bmItem.height);
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Delete && !isFolder) {
+                            event.accepted = true;
+                            // Last: this chip is gone once the call returns.
+                            appWindow.removeBookmarkWithUndo(modelData.url);
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                             if (isFolder) {
-                                folderMenu.popup();
+                                openFolder();
                             } else if (event.modifiers & Qt.ControlModifier) {
                                 newTab(modelData.url);
                             } else {
@@ -1483,6 +1597,7 @@ ApplicationWindow {
                         id: bmText
                         anchors.centerIn: parent
                         text: bmItem.isFolder ? bmItem.modelData.title + " ▾" : bmItem.modelData.title
+                        textFormat: Text.PlainText
                         color: bmHover.containsMouse || bmItem.activeFocus ? theme.textStrong : theme.text
                         font.pixelSize: 12
                     }
@@ -1495,7 +1610,7 @@ ApplicationWindow {
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                         onClicked: function(mouse) {
                             if (bmItem.isFolder) {
-                                if (mouse.button === Qt.LeftButton) folderMenu.popup();
+                                if (mouse.button === Qt.LeftButton) bmItem.openFolder();
                             } else if (mouse.button === Qt.MiddleButton || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier))) {
                                 newTab(bmItem.modelData.url);
                             } else if (mouse.button === Qt.LeftButton) {
@@ -1526,10 +1641,7 @@ ApplicationWindow {
                             }
                             ThemedMenuItem {
                                 text: "Delete Bookmark"
-                                onTriggered: {
-                                    backend.removeBookmark(bmItem.modelData.url);
-                                    appWindow.showUndo("Bookmark deleted", function () { backend.undoRemoveBookmark(); });
-                                }
+                                onTriggered: appWindow.removeBookmarkWithUndo(bmItem.modelData.url)
                             }
                         }
                     }
@@ -1571,6 +1683,7 @@ ApplicationWindow {
                             elide: Text.ElideRight
                             font.pixelSize: 12
                             color: theme.textStrong
+                            textFormat: Text.PlainText
                             text: {
                                 const name = dlRow.req.downloadFileName;
                                 if (dlRow.pending)
@@ -1647,6 +1760,7 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     font.pixelSize: 12
                     color: theme.textStrong
+                    textFormat: Text.PlainText
                     text: certificateProblem
                           ? "Not secure: " + certificateProblem.host + " has a certificate problem ("
                             + (certificateProblem.description.length > 0 ? certificateProblem.description : "rejected") + ")."
@@ -1672,9 +1786,6 @@ ApplicationWindow {
             Accessible.role: Accessible.AlertMessage
             Accessible.name: currentPermission ? currentPermission.origin.toString().replace(/\/$/, "") + " wants access to " + permissionLabel(currentPermission.permissionType) : ""
 
-            // Escape answers No, from anywhere inside the bar.
-            Keys.onEscapePressed: answerPermission(false)
-
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                 width: 3
@@ -1693,10 +1804,10 @@ ApplicationWindow {
                     color: theme.textStrong
                     font.pixelSize: 12
                     text: currentPermission ? currentPermission.origin.toString().replace(/\/$/, "") + " wants access to " + permissionLabel(currentPermission.permissionType) : ""
+                    textFormat: Text.PlainText
                 }
 
                 IconButton {
-                    id: permAllow
                     Layout.preferredHeight: 24
                     label: "Allow"
                     accessibleName: "Allow this site the requested access"
@@ -1791,6 +1902,7 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     color: theme.textStrong
                     font.pixelSize: 12
+                    textFormat: Text.PlainText
                     text: pendingLogin
                         ? (pendingLogin.state === "update" ? "Update the saved password for " : "Save the password for ")
                           + (pendingLogin.user.length > 0 ? pendingLogin.user + " on " : "") + pendingLogin.url.replace(/^https?:\/\//, "").split("/")[0] + "?"
@@ -1841,7 +1953,7 @@ ApplicationWindow {
                     background: Rectangle {
                         radius: appWindow.cornerRadius
                         color: theme.surface
-                        border.color: findStatus === "No matches" ? theme.red : (findInput.activeFocus ? theme.accent : theme.inputBorder)
+                        border.color: findStatus === "No matches" ? theme.red : (findInput.activeFocus ? theme.focusRing : theme.inputBorder)
                     }
                     onTextChanged: runFind(false)
                     onAccepted: runFind(false)
@@ -1962,6 +2074,9 @@ ApplicationWindow {
                                     adBlocker.resetBlockedCount(loadRequest.url.toString());
                                     if (pendingLogin && pendingLogin.view === webView)
                                         pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
+                                    // The account chooser belongs to the page that asked; the next page asks again.
+                                    if (accountChoices && accountChoices.view === webView)
+                                        accountChoices = null;
                                 }
                                 if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                                     applyHomeTheme(webView);
@@ -2067,7 +2182,8 @@ ApplicationWindow {
                                 contextMenu.hasSelection = request.selectedText.length > 0;
                                 contextMenu.canCut = (request.editFlags & ContextMenuRequest.CanCut) !== 0;
                                 contextMenu.canPaste = (request.editFlags & ContextMenuRequest.CanPaste) !== 0;
-                                contextMenu.popup();
+                                // The page's own position: right for the Menu key as well as the mouse.
+                                contextMenu.popup(webView, request.position.x, request.position.y);
                             }
 
                             ThemedMenu {
@@ -2129,6 +2245,7 @@ ApplicationWindow {
                     // A dead renderer used to leave a blank tab with no explanation.
                     Rectangle {
                         anchors.fill: parent
+                        id: crashOverlay
                         visible: activeView !== null && activeView.crashed
                         color: theme.background
                         focus: visible
@@ -2241,7 +2358,7 @@ ApplicationWindow {
                             background: Rectangle {
                                 radius: appWindow.cornerRadius
                                 color: theme.chrome
-                                border.color: historySearch.activeFocus ? theme.accent : theme.inputBorder
+                                border.color: historySearch.activeFocus ? theme.focusRing : theme.inputBorder
                             }
                             onTextChanged: refreshHistory()
                             Keys.onDownPressed: {
@@ -2272,23 +2389,18 @@ ApplicationWindow {
                             Accessible.name: "History entries"
                             Keys.onUpPressed: if (currentIndex > 0) currentIndex--
                             Keys.onDownPressed: if (currentIndex < historyItems.length - 1) currentIndex++
-                            Keys.onReturnPressed: openHistory(currentIndex, false)
-                            Keys.onEnterPressed: openHistory(currentIndex, false)
-                            Keys.onPressed: function(event) {
-                                if (event.key === Qt.Key_Return && (event.modifiers & Qt.ControlModifier)) {
-                                    openHistory(currentIndex, true);
-                                    event.accepted = true;
-                                } else if (event.key === Qt.Key_Escape) {
-                                    historyVisible = false;
-                                    event.accepted = true;
-                                }
-                            }
+                            // Ctrl+Enter opens the entry in a new tab. These two handlers run before
+                            // Keys.onPressed, so the modifier has to be read here.
+                            Keys.onReturnPressed: function(event) { openHistory(currentIndex, (event.modifiers & Qt.ControlModifier) !== 0); }
+                            Keys.onEnterPressed: function(event) { openHistory(currentIndex, (event.modifiers & Qt.ControlModifier) !== 0); }
 
                             delegate: Rectangle {
+                                id: histRow
+                                readonly property bool tinted: histHover.containsMouse || ListView.isCurrentItem
                                 width: ListView.view.width
                                 height: 46
                                 radius: Math.min(appWindow.cornerRadius, 6)
-                                color: histHover.containsMouse || ListView.isCurrentItem ? Qt.alpha(theme.accent, 0.18) : "transparent"
+                                color: tinted ? Qt.alpha(theme.accent, 0.18) : "transparent"
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2299,15 +2411,17 @@ ApplicationWindow {
                                     Text {
                                         width: parent.width
                                         text: modelData.title
+                                        textFormat: Text.PlainText
                                         elide: Text.ElideRight
-                                        color: theme.textStrong
+                                        color: histRow.tinted ? theme.onTintStrong : theme.textStrong
                                         font.pixelSize: 12
                                     }
                                     Text {
                                         width: parent.width
                                         text: Qt.formatDateTime(new Date(modelData.time * 1000), "MMM d, HH:mm") + "  " + modelData.url
+                                        textFormat: Text.PlainText
                                         elide: Text.ElideRight
-                                        color: theme.mutedText
+                                        color: histRow.tinted ? theme.onTintMuted : theme.mutedText
                                         font.pixelSize: 11
                                     }
                                 }
@@ -2340,7 +2454,7 @@ ApplicationWindow {
                 // Scam check side panel: TypeSafe Jev.
                 // The badge names the destination, because page text leaves the machine.
                 Rectangle {
-                    Layout.preferredWidth: scamVisible && !pageFullScreen ? 360 : 0
+                    Layout.preferredWidth: Math.min(360, parent.width * 0.4)
                     Layout.fillHeight: true
                     visible: scamVisible && !pageFullScreen
                     color: theme.surface
@@ -2349,13 +2463,19 @@ ApplicationWindow {
                     Accessible.role: Accessible.Pane
                     Accessible.name: "Scam check"
 
-                    Behavior on Layout.preferredWidth {
-                        NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                    // In a short window the content scrolls as a whole.
+                    PanelScroller {
+                        id: scamScroller
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        content: scamContent
                     }
 
                     ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 14
+                        id: scamContent
+                        parent: scamScroller.contentItem
+                        width: scamScroller.width
+                        height: scamScroller.contentHeight
                         spacing: 12
 
                         // Header
@@ -2410,7 +2530,7 @@ ApplicationWindow {
                             color: checkHover.pressed
                                    ? Qt.alpha(theme.accent, 0.3)
                                    : (checkHover.containsMouse ? theme.chrome : Qt.alpha(theme.chrome, 0.6))
-                            border.color: activeFocus ? theme.accent : theme.line
+                            border.color: activeFocus ? theme.focusRing : theme.line
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
                             Accessible.name: scamBusy ? "Cancel scam check" : "Check this page for scam signals"
@@ -2427,7 +2547,7 @@ ApplicationWindow {
                                 text: scamBusy ? "Cancel check" : "Check this page"
                                 font.pixelSize: 12
                                 font.bold: true
-                                color: scamBusy ? theme.red : theme.textStrong
+                                color: checkHover.pressed ? theme.onTintStrong : (scamBusy ? theme.red : theme.textStrong)
                             }
 
                             MouseArea {
@@ -2468,6 +2588,7 @@ ApplicationWindow {
                                     font.pixelSize: 11
                                     color: theme.mutedText
                                     text: scamScores ? scamScores.host : ""
+                                    textFormat: Text.PlainText
                                 }
 
                                 Repeater {
@@ -2521,6 +2642,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            Layout.minimumHeight: 96
                             radius: appWindow.cornerRadius
                             color: theme.chrome
                             border.color: theme.line
@@ -2547,7 +2669,7 @@ ApplicationWindow {
 
                 // Ask this page side panel (DeepSeek)
                 Rectangle {
-                    Layout.preferredWidth: askVisible && !pageFullScreen ? 360 : 0
+                    Layout.preferredWidth: Math.min(360, parent.width * 0.4)
                     Layout.fillHeight: true
                     visible: askVisible && !pageFullScreen
                     color: theme.surface
@@ -2556,13 +2678,19 @@ ApplicationWindow {
                     Accessible.role: Accessible.Pane
                     Accessible.name: "Ask this page"
 
-                    Behavior on Layout.preferredWidth {
-                        NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                    // In a short window the content scrolls as a whole.
+                    PanelScroller {
+                        id: askScroller
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        content: askContent
                     }
 
                     ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 14
+                        id: askContent
+                        parent: askScroller.contentItem
+                        width: askScroller.width
+                        height: askScroller.contentHeight
                         spacing: 12
 
                         // Header
@@ -2656,7 +2784,7 @@ ApplicationWindow {
                                     color: quickHover.pressed && enabled
                                            ? Qt.alpha(theme.accent, 0.3)
                                            : (quickHover.containsMouse && enabled ? theme.chrome : Qt.alpha(theme.chrome, 0.6))
-                                    border.color: activeFocus ? theme.accent : theme.line
+                                    border.color: activeFocus ? theme.focusRing : theme.line
 
                                     activeFocusOnTab: enabled
                                     Accessible.role: Accessible.Button
@@ -2679,7 +2807,7 @@ ApplicationWindow {
                                         text: quickBtn.modelData.label
                                         font.pixelSize: 12
                                         font.bold: true
-                                        color: theme.textStrong
+                                        color: quickHover.pressed && quickBtn.enabled ? theme.onTintStrong : theme.textStrong
                                     }
 
                                     MouseArea {
@@ -2700,6 +2828,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            Layout.minimumHeight: 120
                             radius: appWindow.cornerRadius
                             color: theme.chrome
                             border.color: theme.line
@@ -2738,15 +2867,17 @@ ApplicationWindow {
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: turnCard.role === "user" ? "You" : (turnCard.role === "error" ? "Error" : "DeepSeek")
-                                                color: turnCard.role === "error" ? theme.red : theme.mutedText
-                                                font.pixelSize: 10
+                                                // The question and the error card are tinted; the answer card is not.
+                                                color: turnCard.role === "error" ? theme.onTintRed
+                                                       : (turnCard.role === "user" ? theme.onTintMuted : theme.mutedText)
+                                                font.pixelSize: 11
                                                 font.bold: true
                                             }
 
                                             IconButton {
                                                 visible: turnCard.role === "assistant" && turnCard.content.length > 0 && turnCard.content !== "…"
                                                 icon: "copy"
-                                                buttonSize: 20
+                                                buttonSize: 24
                                                 cornerRadius: appWindow.cornerRadius
                                                 accessibleName: "Copy answer"
                                                 onClicked: {
@@ -2762,7 +2893,8 @@ ApplicationWindow {
                                             selectByMouse: true
                                             wrapMode: TextEdit.Wrap
                                             textFormat: TextEdit.PlainText
-                                            color: turnCard.role === "error" ? theme.red : theme.textStrong
+                                            color: turnCard.role === "error" ? theme.onTintRed
+                                                   : (turnCard.role === "user" ? theme.onTintStrong : theme.textStrong)
                                             selectionColor: theme.accent
                                             selectedTextColor: theme.accentForeground
                                             font.pixelSize: 12
@@ -2795,7 +2927,7 @@ ApplicationWindow {
                                 background: Rectangle {
                                     radius: appWindow.cornerRadius
                                     color: theme.chrome
-                                    border.color: askInput.activeFocus ? theme.accent : theme.inputBorder
+                                    border.color: askInput.activeFocus ? theme.focusRing : theme.inputBorder
                                 }
                                 onAccepted: {
                                     if (askAboutPage(text))
@@ -2849,7 +2981,6 @@ ApplicationWindow {
         anchors.fill: parent
         visible: quitPromptVisible
         focus: quitPromptVisible
-        Keys.onEscapePressed: quitPromptVisible = false
 
         Rectangle {
             anchors.fill: parent
@@ -2930,6 +3061,8 @@ ApplicationWindow {
 
             Text {
                 id: toastText
+                // Carries page titles, file names and service error text.
+                textFormat: Text.PlainText
                 color: theme.textStrong
                 font.pixelSize: 12
             }

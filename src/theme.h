@@ -19,6 +19,16 @@ class Theme : public QObject {
     Q_PROPERTY(QString mutedText READ mutedText NOTIFY changed)
     Q_PROPERTY(QString linkText READ linkText NOTIFY changed)
     Q_PROPERTY(QString inputBorder READ inputBorder NOTIFY changed)
+    // Ink for tinted states: a hovered or selected row, an active or pressed button, an error
+    // card. The tint moves the background towards the accent or red, so ink that clears
+    // 4.5:1 on the plain panel can fall under it there (U7). Anything pressed uses
+    // onTintStrong; the other three are for rows, active buttons and cards.
+    Q_PROPERTY(QString onTintStrong READ onTintStrong NOTIFY changed)
+    Q_PROPERTY(QString onTintMuted READ onTintMuted NOTIFY changed)
+    Q_PROPERTY(QString onTintLink READ onTintLink NOTIFY changed)
+    Q_PROPERTY(QString onTintRed READ onTintRed NOTIFY changed)
+    // The keyboard focus edge: the accent, moved until it clears 3:1 on every surface.
+    Q_PROPERTY(QString focusRing READ focusRing NOTIFY changed)
     Q_PROPERTY(QString red READ red NOTIFY changed)
     Q_PROPERTY(QString green READ green NOTIFY changed)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
@@ -39,6 +49,11 @@ public:
     QString mutedText() const { return m_mutedText; }
     QString linkText() const { return m_linkText; }
     QString inputBorder() const { return m_inputBorder; }
+    QString onTintStrong() const { return m_onTintStrong; }
+    QString onTintMuted() const { return m_onTintMuted; }
+    QString onTintLink() const { return m_onTintLink; }
+    QString onTintRed() const { return m_onTintRed; }
+    QString focusRing() const { return m_focusRing; }
     QString red() const { return m_red; }
     QString green() const { return m_green; }
     bool dark() const { return m_dark; }
@@ -66,6 +81,11 @@ private:
     QString m_mutedText;
     QString m_linkText;
     QString m_inputBorder;
+    QString m_onTintStrong;
+    QString m_onTintMuted;
+    QString m_onTintLink;
+    QString m_onTintRed;
+    QString m_focusRing;
     QString m_red;
     QString m_green;
     bool m_dark = true;

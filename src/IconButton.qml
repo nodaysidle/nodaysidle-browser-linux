@@ -14,6 +14,9 @@ Rectangle {
     property int cornerRadius: 4
     property int buttonSize: 28
     signal clicked()
+    // An active or pressed button sits on an accent tint, which needs its own ink.
+    readonly property color inkColor: area.pressed && enabled ? theme.onTintStrong
+                                                              : (active ? theme.onTintLink : theme.textStrong)
 
     width: label.length > 0 ? labelText.implicitWidth + 24 : buttonSize
     height: buttonSize
@@ -23,7 +26,7 @@ Rectangle {
            : (active ? Qt.alpha(theme.accent, 0.22)
                      : (area.containsMouse && root.enabled ? theme.surface : "transparent"))
     border.width: 1
-    border.color: activeFocus ? theme.accent : (active ? theme.linkText : "transparent")
+    border.color: activeFocus ? theme.focusRing : (active ? theme.linkText : "transparent")
 
     activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button
@@ -42,7 +45,7 @@ Rectangle {
         width: 16
         height: 16
         visible: root.label.length === 0
-        property color ink: root.active ? theme.linkText : theme.textStrong
+        property color ink: root.inkColor
         property string glyph: root.icon
         onInkChanged: requestPaint()
         onGlyphChanged: requestPaint()
@@ -131,10 +134,12 @@ Rectangle {
         id: labelText
         anchors.centerIn: parent
         visible: root.label.length > 0
+        // Some labels are saved usernames.
+        textFormat: Text.PlainText
         text: root.label
         font.pixelSize: 12
         font.bold: true
-        color: root.active ? theme.linkText : theme.textStrong
+        color: root.inkColor
     }
 
     MouseArea {
@@ -154,4 +159,10 @@ Rectangle {
     ToolTip.visible: area.containsMouse && root.accessibleName.length > 0
     ToolTip.delay: 600
     ToolTip.text: root.accessibleName
+    // All tooltips share one item, and some names carry a saved username or a site.
+    Component.onCompleted: {
+        const tipText = ToolTip.toolTip.contentItem as Text;
+        if (tipText)
+            tipText.textFormat = Text.PlainText;
+    }
 }

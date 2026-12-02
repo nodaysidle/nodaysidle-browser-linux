@@ -8,9 +8,11 @@ MenuItem {
     font.pixelSize: 12
 
     contentItem: Text {
+        // Bookmark menus show page titles.
+        textFormat: Text.PlainText
         text: root.text
         font: root.font
-        color: root.enabled ? theme.textStrong : theme.mutedText
+        color: !root.enabled ? theme.mutedText : (root.highlighted ? theme.onTintStrong : theme.textStrong)
         verticalAlignment: Text.AlignVCenter
         leftPadding: 6
     }

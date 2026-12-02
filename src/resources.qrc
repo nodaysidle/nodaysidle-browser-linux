@@ -5,6 +5,7 @@
         <file>chrome_app.js</file>
         <file>login.js</file>
         <file>PasswordsPanel.qml</file>
+        <file>PanelScroller.qml</file>
         <file>IconButton.qml</file>
         <file>ThemedMenu.qml</file>
         <file>ThemedMenuItem.qml</file>

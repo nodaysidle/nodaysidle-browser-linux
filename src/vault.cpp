@@ -48,9 +48,13 @@ void cleanse(QByteArray &bytes) {
         OPENSSL_cleanse(bytes.data(), static_cast<size_t>(bytes.size()));
 }
 
-QString makeFillScript(const Vault::Login &login, bool fillUsernameOnly) {
-    const QJsonArray args{login.username, fillUsernameOnly ? QJsonValue(QJsonValue::Null) : QJsonValue(login.password)};
-    return "__ndFill.apply(null, " + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)).replace("</", "<\\/") + ")";
+// The script checks the origin of the document it runs in. A tab can start loading
+// another site between the request and this answer, and the login must not reach that one.
+QString makeFillScript(const Vault::Login &login, bool fillUsernameOnly, const QString &documentOrigin) {
+    const QJsonArray args{documentOrigin, login.username,
+                          fillUsernameOnly ? QJsonValue(QJsonValue::Null) : QJsonValue(login.password)};
+    return "(function (origin, user, pass) { if (location.origin === origin) __ndFill(user, pass); }).apply(null, "
+           + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)).replace("</", "<\\/") + ")";
 }
 
 // File layout: magic, 12-byte IV, 16-byte GCM tag, ciphertext. The magic is authenticated too.
@@ -263,8 +267,13 @@ int Vault::nextId() const {
     return id + 1;
 }
 
-QString Vault::fillScript(const QString &pageUrl, const QString &typedUsername, bool fillUsernameOnly) {
-    const QString origin = originOf(pageUrl);
+bool Vault::sameOrigin(const QString &a, const QString &b) const {
+    const QString origin = originOf(a);
+    return !origin.isEmpty() && origin == originOf(b);
+}
+
+QString Vault::fillScript(const QString &documentOrigin, const QString &typedUsername, bool fillUsernameOnly) {
+    const QString origin = originOf(documentOrigin);
     if (!m_available || origin.isEmpty())
         return QString();
     // Nothing secret goes into a page QtWebEngine would not call secure.
@@ -296,7 +305,7 @@ QString Vault::fillScript(const QString &pageUrl, const QString &typedUsername, 
         if (!persist())
             entry.used = previousUsed;
     }
-    return makeFillScript(entry.login, fillUsernameOnly);
+    return makeFillScript(entry.login, fillUsernameOnly, documentOrigin);
 }
 
 QVariantList Vault::accountsFor(const QString &pageUrl) const {
@@ -316,8 +325,8 @@ QVariantList Vault::accountsFor(const QString &pageUrl) const {
     return result;
 }
 
-QString Vault::fillScriptForId(int id, const QString &pageUrl, bool fillUsernameOnly) {
-    const QString origin = originOf(pageUrl);
+QString Vault::fillScriptForId(int id, const QString &documentOrigin, bool fillUsernameOnly) {
+    const QString origin = originOf(documentOrigin);
     if (!m_available || origin.isEmpty())
         return QString();
     if (!fillUsernameOnly && !passwordFillAllowed(origin))
@@ -333,7 +342,7 @@ QString Vault::fillScriptForId(int id, const QString &pageUrl, bool fillUsername
             if (!persist())
                 entry.used = previousUsed;
         }
-        return makeFillScript(entry.login, fillUsernameOnly);
+        return makeFillScript(entry.login, fillUsernameOnly, documentOrigin);
     }
     return QString();
 }

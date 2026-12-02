@@ -84,6 +84,17 @@ Rectangle {
         backend.notice("Password copied");
     }
 
+    // Escape, sent on by the window's one Escape handler: a delete waiting for its second
+    // press is cancelled first, and only the next Escape closes the panel.
+    function handleEscape() {
+        if (confirmDelete !== -1) {
+            confirmDelete = -1;
+            confirmResetTimer.stop();
+        } else {
+            closeRequested();
+        }
+    }
+
     function deleteCurrent() {
         if (loginsList.currentIndex < 0 || loginsList.currentIndex >= logins.length)
             return;
@@ -108,9 +119,20 @@ Rectangle {
         onAccepted: importer.importPasswordsCsv(selectedFile.toString())
     }
 
-    ColumnLayout {
+    // In a short window the content scrolls as a whole, so the login list keeps a usable
+    // height and the import section stays reachable.
+    PanelScroller {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 14
+        content: panelContent
+    }
+
+    ColumnLayout {
+        id: panelContent
+        parent: scroller.contentItem
+        width: scroller.width
+        height: scroller.contentHeight
         spacing: 10
 
         RowLayout {
@@ -138,6 +160,7 @@ Rectangle {
             visible: !vault.available
             wrapMode: Text.WordWrap
             text: vault.problem
+            textFormat: Text.PlainText
             color: theme.red
             font.pixelSize: 12
         }
@@ -163,7 +186,7 @@ Rectangle {
             background: Rectangle {
                 radius: root.cornerRadius
                 color: theme.chrome
-                border.color: search.activeFocus ? theme.accent : theme.inputBorder
+                border.color: search.activeFocus ? theme.focusRing : theme.inputBorder
             }
             onTextChanged: root.refresh()
             Keys.onDownPressed: {
@@ -187,6 +210,8 @@ Rectangle {
             id: loginsList
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // Two rows at least; below that the whole panel scrolls instead.
+            Layout.minimumHeight: 98
             clip: true
             model: root.logins
             spacing: 2
@@ -207,9 +232,6 @@ Rectangle {
                 } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
                     root.deleteCurrent();
                     event.accepted = true;
-                } else if (event.key === Qt.Key_Escape && root.confirmDelete !== -1) {
-                    root.confirmDelete = -1;
-                    event.accepted = true;
                 }
             }
 
@@ -220,7 +242,9 @@ Rectangle {
                 width: ListView.view.width
                 height: 48
                 radius: Math.min(root.cornerRadius, 6)
-                color: rowHover.hovered || ListView.isCurrentItem ? Qt.alpha(theme.accent, 0.12) : "transparent"
+                // Hovered or picked with the keyboard: tinted, with the inks made for a tint.
+                readonly property bool tinted: rowHover.hovered || ListView.isCurrentItem
+                color: tinted ? Qt.alpha(theme.accent, 0.12) : "transparent"
 
                 HoverHandler {
                     id: rowHover
@@ -240,16 +264,19 @@ Rectangle {
                     Text {
                         width: parent.width
                         text: row.modelData.origin.replace(/^https?:\/\//, "")
+                        textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: theme.textStrong
+                        color: row.tinted ? theme.onTintStrong : theme.textStrong
                         font.pixelSize: 12
                     }
                     Text {
                         width: parent.width
+                        textFormat: Text.PlainText
                         text: row.shown ? row.modelData.username + "   " + root.revealed[row.modelData.id]
                                         : (row.modelData.username.length > 0 ? row.modelData.username : "no username")
                         elide: Text.ElideRight
-                        color: row.shown ? theme.linkText : theme.mutedText
+                        color: row.shown ? (row.tinted ? theme.onTintLink : theme.linkText)
+                                         : (row.tinted ? theme.onTintMuted : theme.mutedText)
                         font.pixelSize: 11
                     }
                 }
@@ -260,7 +287,7 @@ Rectangle {
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 10
-                    visible: rowHover.hovered || ListView.isCurrentItem
+                    visible: row.tinted
 
                     Repeater {
                         model: [
@@ -276,11 +303,17 @@ Rectangle {
                             Accessible.name: modelData.label + " the password for " + row.modelData.origin.replace(/^https?:\/\//, "")
                             font.pixelSize: 11
                             font.bold: true
-                            color: modelData.act === "delete" ? theme.red : theme.linkText
+                            // Only shown on a tinted row.
+                            color: modelData.act === "delete" ? theme.onTintRed : theme.onTintLink
 
                             MouseArea {
+                                // An 11 px word is about 13 px tall: grow the target to 25 px,
+                                // and sideways up to half the gap to the next word.
                                 anchors.fill: parent
-                                anchors.margins: -4
+                                anchors.topMargin: -6
+                                anchors.bottomMargin: -6
+                                anchors.leftMargin: -5
+                                anchors.rightMargin: -5
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     const id = row.modelData.id;
@@ -315,7 +348,7 @@ Rectangle {
                 Layout.preferredHeight: 24
                 radius: Math.min(root.cornerRadius, 6)
                 color: neverToggleHover.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent"
-                border.color: activeFocus ? theme.accent : "transparent"
+                border.color: activeFocus ? theme.focusRing : "transparent"
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.name: (root.neverExpanded ? "Hide" : "Show") + " never saved sites"
@@ -332,7 +365,7 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.leftMargin: 4
                     text: "Never saved (" + root.neverSites.length + ") " + (root.neverExpanded ? "▴" : "▾")
-                    color: theme.mutedText
+                    color: neverToggleHover.containsMouse ? theme.onTintMuted : theme.mutedText
                     font.pixelSize: 12
                     font.bold: true
                 }
@@ -371,6 +404,7 @@ Rectangle {
                             Text {
                                 Layout.fillWidth: true
                                 text: neverRow.modelData.replace(/^https?:\/\//, "")
+                                textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 color: theme.text
                                 font.pixelSize: 11
@@ -378,7 +412,7 @@ Rectangle {
 
                             IconButton {
                                 label: "Remove"
-                                buttonSize: 22
+                                buttonSize: 24
                                 cornerRadius: root.cornerRadius
                                 accessibleName: "Allow saving passwords again for " + neverRow.modelData.replace(/^https?:\/\//, "")
                                 onClicked: vault.removeNever(neverRow.modelData)
@@ -432,7 +466,7 @@ Rectangle {
                         color: sourceHover.pressed && !importer.importing
                                ? Qt.alpha(theme.accent, 0.28)
                                : (sourceHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent")
-                        border.color: activeFocus ? theme.accent : theme.line
+                        border.color: activeFocus ? theme.focusRing : theme.line
                         activeFocusOnTab: !importer.importing
                         Accessible.role: Accessible.Button
                         Accessible.name: "Import passwords from " + source.modelData.label
@@ -452,7 +486,8 @@ Rectangle {
                             anchors.rightMargin: 8
                             elide: Text.ElideRight
                             text: source.modelData.label
-                            color: theme.textStrong
+                            textFormat: Text.PlainText
+                            color: sourceHover.containsMouse ? theme.onTintStrong : theme.textStrong
                             font.pixelSize: 12
                         }
                         Text {
@@ -461,7 +496,9 @@ Rectangle {
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             text: importer.importing ? "Importing…" : "Import"
-                            color: importer.importing ? theme.mutedText : theme.linkText
+                            color: importer.importing ? (sourceHover.containsMouse ? theme.onTintMuted : theme.mutedText)
+                                   : (sourceHover.pressed ? theme.onTintStrong
+                                      : (sourceHover.containsMouse ? theme.onTintLink : theme.linkText))
                             font.pixelSize: 12
                             font.bold: true
                         }
@@ -487,7 +524,7 @@ Rectangle {
             color: csvHover.pressed && !importer.importing
                    ? Qt.alpha(theme.accent, 0.28)
                    : (csvHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent")
-            border.color: activeFocus ? theme.accent : theme.line
+            border.color: activeFocus ? theme.focusRing : theme.line
             activeFocusOnTab: !importer.importing
             Accessible.role: Accessible.Button
             Accessible.name: "Import a passwords CSV file"
@@ -502,7 +539,8 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: importer.importing ? "Importing…" : "Import a passwords CSV file"
-                color: importer.importing ? theme.mutedText : theme.textStrong
+                color: importer.importing ? (csvHover.containsMouse ? theme.onTintMuted : theme.mutedText)
+                                          : (csvHover.containsMouse ? theme.onTintStrong : theme.textStrong)
                 font.pixelSize: 12
             }
             MouseArea {
@@ -521,6 +559,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.importResult.length > 0
             text: root.importResult
+            textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: root.importFailed ? theme.red : theme.green
             font.pixelSize: 11

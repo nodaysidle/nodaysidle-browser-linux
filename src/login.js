@@ -2,7 +2,9 @@
 // It finds login forms, reports a submitted login and fills a saved one. Messages reach the
 // browser as console lines that start with the per-run nonce (__ndNonce, set by the host).
 (function () {
-    const send = (message) => console.log(__ndNonce + JSON.stringify(message));
+    // Every message names the document that sent it (o), so the browser never has to guess
+    // from the tab's address, which already shows the next site while this page still runs.
+    const send = (message) => console.log(__ndNonce + JSON.stringify(Object.assign({ o: location.origin }, message)));
     // Kept in this isolated world only: page scripts cannot read or write it.
     let rememberedUser = '';
     const textTypes = new Set(['text', 'email', 'tel', '']);
@@ -15,6 +17,25 @@
             return false;
         const style = getComputedStyle(el);
         return style.visibility !== 'hidden' && style.display !== 'none';
+    }
+
+    // Stricter than visible(), for the one field a saved password may go into: the person
+    // has to be able to see it. A page script can stretch a transparent field over the page
+    // to catch a click, or focus one that sits off screen and wait for a key press.
+    function seen(el) {
+        if (!visible(el))
+            return false;
+        if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }))
+            return false;
+        let opacity = 1;
+        for (let node = el; node; node = node.parentElement)
+            opacity *= parseFloat(getComputedStyle(node).opacity);
+        if (!(opacity >= 0.2))
+            return false;
+        // In the window and on top at its own centre; a label lying over its field counts.
+        const box = el.getBoundingClientRect();
+        const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return top === el || (top !== null && Array.from(el.labels || []).some((label) => label.contains(top)));
     }
 
     const passwordFields = () => Array.from(document.querySelectorAll('input[type=password]')).filter(visible);
@@ -62,13 +83,27 @@
         field.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+    // The fields the person last clicked or typed in. A password goes into that field and
+    // no other: without one in this document, nothing is filled.
+    let passwordTarget = null;
+    let userTarget = null;
+
     window.__ndFill = function (user, pass) {
-        const pw = pass === null ? null : passwordFields().find((f) => f.autocomplete !== 'new-password' && !f.value);
+        if (pass === null) {
+            const field = userTarget && userTarget.isConnected && visible(userTarget) ? userTarget : usernameField(null);
+            userTarget = null;
+            if (user && field && !field.value)
+                setValue(field, user);
+            return;
+        }
+        const pw = passwordTarget;
+        passwordTarget = null;
+        if (!pw || !pw.isConnected || pw.type !== 'password' || pw.value || !seen(pw))
+            return;
         const userField = usernameField(pw);
         if (user && userField && !userField.value)
             setValue(userField, user);
-        if (pw)
-            setValue(pw, pass);
+        setValue(pw, pass);
     };
 
     const asked = new WeakSet();
@@ -85,6 +120,10 @@
         if (isPassword && field.autocomplete === 'new-password')
             return;
         asked.add(field);
+        if (isPassword)
+            passwordTarget = field;
+        else
+            userTarget = field;
         const userField = isPassword ? usernameField(field) : field;
         send({ t: 'need', pw: isPassword, user: (userField && userField.value) || lastTypedUser() });
     }
@@ -93,10 +132,10 @@
         if (!e.isTrusted)
             return;
         const field = e.target;
-        if (!(field instanceof HTMLInputElement) || !visible(field))
+        if (!(field instanceof HTMLInputElement))
             return;
         const type = (field.getAttribute('type') || '').toLowerCase();
-        if (type === 'password' || (textTypes.has(type) && looksLikeUser(field)))
+        if (type === 'password' ? seen(field) : (textTypes.has(type) && looksLikeUser(field) && visible(field)))
             requestFill(field);
     }
     document.addEventListener('click', onGesture, true);
@@ -147,16 +186,32 @@
         }, 400);
     }
 
+    // Only the person's own key press or click reports a login, so a page script cannot
+    // raise the save prompt with a name and password of its choosing. A submit event is
+    // trusted even when a script asked for it (requestSubmit), so it also needs a recent
+    // gesture: 5 s, the time the web platform itself lets one click vouch for what follows.
+    let lastGestureAt = 0;
+    const markGesture = (e) => {
+        if (e.isTrusted)
+            lastGestureAt = Date.now();
+    };
+    document.addEventListener('keydown', markGesture, true);
+    document.addEventListener('click', markGesture, true);
+
     document.addEventListener('submit', (e) => {
+        if (!e.isTrusted || Date.now() - lastGestureAt > 5000)
+            return;
         const pw = e.target.querySelector && e.target.querySelector('input[type=password]');
         if (pw)
             report(pw);
     }, true);
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'password')
+        if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'password')
             report(e.target);
     }, true);
     document.addEventListener('click', (e) => {
+        if (!e.isTrusted)
+            return;
         const button = e.target instanceof Element ? e.target.closest('button, input[type=submit], input[type=button], [role=button], a') : null;
         if (!button || button.tagName === 'A')
             return;
