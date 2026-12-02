@@ -137,8 +137,8 @@ ApplicationWindow {
     // The prompt never takes focus: a page can ask while the person is typing, and the
     // next Space or Enter would then answer Allow. Escape answers No (see handleEscape()).
     readonly property var currentPermission: activeView ? activeView.permissionRequest : null
-    // Set when QtWebEngine rejected a certificate; the bar below says which host and why.
-    property var certificateProblem: null
+    // The current tab's rejected certificate, if any; the bar below says which host and why.
+    readonly property var certificateProblem: activeView ? activeView.certificateProblem : null
     // Downloads wait here until the person answers; see requestDownload().
     property var downloads: []
     // While the saved tabs are being rebuilt, do not write the half-built list back.
@@ -587,10 +587,20 @@ ApplicationWindow {
         return true;
     }
 
+    // Ctrl+D and the star. Says what happened, and a removal can be undone from the toast.
     function toggleCurrentBookmark() {
         var v = activeView;
-        if (v)
-            backend.toggleBookmark(v.title, v.url.toString());
+        if (!v)
+            return;
+        var url = v.url.toString();
+        if (backend.isBookmarked(url)) {
+            backend.removeBookmark(url);
+            showUndo("Bookmark removed", function () { backend.undoRemoveBookmark(); });
+            return;
+        }
+        backend.toggleBookmark(v.title, url);
+        if (backend.isBookmarked(url))
+            backend.notice("Bookmark added");
     }
 
     function reloadCrashedTab() {
@@ -783,10 +793,7 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; enabled: !pageFullScreen; onActivated: appWindow.visibility = appWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
     Shortcut { sequence: "Alt+D"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
-    Shortcut { sequence: "Ctrl+D"; onActivated: {
-        var v = currentView();
-        if (v) backend.toggleBookmark(v.title, v.url.toString());
-    }}
+    Shortcut { sequence: "Ctrl+D"; onActivated: toggleCurrentBookmark() }
     Shortcut { sequence: "Ctrl+B"; onActivated: bookmarksBarVisible = !bookmarksBarVisible }
     Shortcut { sequence: "Ctrl+Shift+A"; onActivated: { scamVisible = !scamVisible; if (scamVisible) { askVisible = false; historyVisible = false; passwordsVisible = false; } } }
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: toggleAsk() }
@@ -1114,6 +1121,9 @@ ApplicationWindow {
                     readonly property string activeUrlStr: activeView ? activeView.url.toString() : ""
                     readonly property bool isHttps: activeUrlStr.startsWith("https://")
                     readonly property bool isHttp: activeUrlStr.startsWith("http://")
+                    // An https address whose certificate was rejected is not a secure connection.
+                    readonly property bool secure: isHttps && certificateProblem === null
+                    readonly property bool insecure: isHttp || certificateProblem !== null
                     readonly property var urlParts: backend.splitUrl(urlInput.text)
                     readonly property int blockedHere: {
                         // Reference adBlockTick so QML refreshes when trackers are blocked or toggled.
@@ -1142,7 +1152,9 @@ ApplicationWindow {
                             border.color: activeFocus ? theme.focusRing : "transparent"
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
-                            Accessible.name: addressBar.isHttps ? "Site security and tracker info, secure HTTPS" : "Site security and tracker info"
+                            Accessible.name: addressBar.secure ? "Site security and tracker info, secure HTTPS"
+                                             : (certificateProblem ? "Site security and tracker info, certificate problem"
+                                                                   : "Site security and tracker info")
                             Accessible.onPressAction: siteInfoPopup.visible ? siteInfoPopup.close() : siteInfoPopup.open()
                             Keys.onPressed: function(event) {
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
@@ -1157,7 +1169,7 @@ ApplicationWindow {
                                 height: 14
                                 radius: 3
                                 color: "transparent"
-                                border.color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.mutedText)
+                                border.color: addressBar.secure ? theme.green : (addressBar.insecure ? theme.red : theme.mutedText)
                                 border.width: 1
 
                                 Rectangle {
@@ -1165,7 +1177,7 @@ ApplicationWindow {
                                     width: 6
                                     height: 6
                                     radius: 1
-                                    color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.mutedText)
+                                    color: addressBar.secure ? theme.green : (addressBar.insecure ? theme.red : theme.mutedText)
                                 }
                             }
 
@@ -1179,7 +1191,9 @@ ApplicationWindow {
 
                             ToolTip.visible: badgeHover.containsMouse && !siteInfoPopup.visible
                             ToolTip.delay: 500
-                            ToolTip.text: (addressBar.isHttps ? "Secure connection (HTTPS)" : (addressBar.isHttp ? "Not secure (HTTP)" : "Internal page"))
+                            ToolTip.text: (addressBar.secure ? "Secure connection (HTTPS)"
+                                           : (certificateProblem ? "Not secure (certificate problem)"
+                                              : (addressBar.isHttp ? "Not secure (HTTP)" : "Internal page")))
                                           + (addressBar.blockedHere > 0 ? " · " + addressBar.blockedHere + " blocked" : "")
                         }
 
@@ -1276,7 +1290,9 @@ ApplicationWindow {
 
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
-                            Accessible.name: (activeView && backend.isBookmarked(activeView.url.toString())) ? "Remove bookmark" : "Bookmark this page"
+                            // Reads backend.bookmarks so it is worked out again when the list changes.
+                            readonly property bool starred: (activeView && backend.bookmarks) ? backend.isBookmarked(activeView.url.toString()) : false
+                            Accessible.name: starred ? "Remove bookmark" : "Bookmark this page"
                             Accessible.onPressAction: toggleCurrentBookmark()
                             Keys.onPressed: function(event) {
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
@@ -1289,7 +1305,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 14
                                 height: 14
-                                property color starColor: (activeView && backend.bookmarks && backend.isBookmarked(activeView.url.toString())) ? theme.linkText : theme.mutedText
+                                property color starColor: parent.starred ? theme.linkText : theme.mutedText
                                 onStarColorChanged: requestPaint()
                                 onPaint: {
                                     var ctx = getContext("2d");
@@ -1349,9 +1365,10 @@ ApplicationWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: addressBar.isHttps ? "Connection is secure (HTTPS)"
-                                      : (addressBar.isHttp ? "Connection is not secure (HTTP)" : "Internal page")
-                                color: addressBar.isHttps ? theme.green : (addressBar.isHttp ? theme.red : theme.textStrong)
+                                text: addressBar.secure ? "Connection is secure (HTTPS)"
+                                      : (certificateProblem ? "Connection is not secure (certificate problem)"
+                                         : (addressBar.isHttp ? "Connection is not secure (HTTP)" : "Internal page"))
+                                color: addressBar.secure ? theme.green : (addressBar.insecure ? theme.red : theme.textStrong)
                                 font.pixelSize: 12
                                 font.bold: true
                                 wrapMode: Text.WordWrap
@@ -1440,8 +1457,11 @@ ApplicationWindow {
                                 width: ListView.view.width
                                 height: 38
                                 radius: Math.min(appWindow.cornerRadius, 6)
+                                // The row Enter opens is the one picked with Up or Down. The pointer only
+                                // marks a row more lightly: it can rest there by accident while typing.
                                 readonly property bool tinted: index === suggestIndex || sugMouse.containsMouse
-                                color: tinted ? Qt.alpha(theme.accent, 0.22) : "transparent"
+                                color: index === suggestIndex ? Qt.alpha(theme.accent, 0.22)
+                                                              : (sugMouse.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent")
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1472,7 +1492,6 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: suggestIndex = index
                                     onClicked: {
                                         var v = currentView();
                                         if (v) {
@@ -1772,7 +1791,7 @@ ApplicationWindow {
                     buttonSize: 24
                     accessibleName: "Dismiss the certificate warning"
                     cornerRadius: appWindow.cornerRadius
-                    onClicked: certificateProblem = null
+                    onClicked: if (activeView) activeView.certificateProblem = null
                 }
             }
         }
@@ -2026,6 +2045,8 @@ ApplicationWindow {
                             visible: index === currentTabIndex
                             // This tab's own permission request, if the page is asking.
                             property var permissionRequest: null
+                            // Set when QtWebEngine rejected a certificate while this tab was loading.
+                            property var certificateProblem: null
                             // Set when the renderer died; the overlay below explains it.
                             property bool crashed: false
                             property int crashStatus: 0
@@ -2070,7 +2091,7 @@ ApplicationWindow {
 
                             onLoadingChanged: function(loadRequest) {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
-                                    certificateProblem = null;
+                                    webView.certificateProblem = null;
                                     adBlocker.resetBlockedCount(loadRequest.url.toString());
                                     if (pendingLogin && pendingLogin.view === webView)
                                         pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
@@ -2126,7 +2147,9 @@ ApplicationWindow {
                             // Keep rejecting a bad certificate, but say so instead of failing silently.
                             onCertificateError: function(error) {
                                 error.rejectCertificate();
-                                certificateProblem = { host: error.url.toString(), description: error.description };
+                                var failedUrl = error.url.toString();
+                                webView.certificateProblem = { host: backend.splitUrl(failedUrl).host || failedUrl,
+                                                               description: error.description };
                             }
 
                             onRenderProcessTerminated: function(status, exitCode) {

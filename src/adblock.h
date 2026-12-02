@@ -12,7 +12,7 @@
 #include <atomic>
 
 // Blocks sub-resource requests to well-known ad and tracking hosts.
-// Page navigations are never blocked, and a site's own requests to itself pass.
+// Page navigations are never blocked, and a listed company's own site may load from itself.
 class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_OBJECT
 public:
@@ -25,7 +25,9 @@ public:
         return trimmed.toLower();
     }
 
-    static bool isBlockedHost(const QString &host) {
+    // The blocklist entry that covers this host ("static.hotjar.com" gives "hotjar.com"), or
+    // nothing when the host is not listed.
+    static QString blockedDomain(const QString &host) {
         static const QSet<QString> domains = {
             "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
             "googletagmanager.com", "google-analytics.com", "adservice.google.com", "2mdn.net",
@@ -41,8 +43,8 @@ public:
         };
         for (QString candidate = host; candidate.contains('.'); candidate = candidate.mid(candidate.indexOf('.') + 1))
             if (domains.contains(candidate))
-                return true;
-        return false;
+                return candidate;
+        return {};
     }
 
     Q_INVOKABLE bool isHostAllowed(const QString &urlOrHost) const {
@@ -93,10 +95,13 @@ public:
         if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
             return;
         const QString host = info.requestUrl().host().toLower();
-        if (!isBlockedHost(host))
+        const QString listed = blockedDomain(host);
+        if (listed.isEmpty())
             return;
+        // First party: the page is on the listed domain itself, so insights.hotjar.com can
+        // load static.hotjar.com. Comparing the two hosts alone misses that.
         const QString pageHost = info.firstPartyUrl().host().toLower();
-        if (pageHost == host || pageHost.endsWith("." + host))
+        if (pageHost == listed || pageHost.endsWith("." + listed))
             return;
         {
             QMutexLocker locker(&m_mutex);

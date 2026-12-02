@@ -98,10 +98,16 @@ QList<Profile> firefoxProfiles(const QString &root) {
 }
 
 // Browsers keep their databases locked while they run, so read a private copy (with its journal).
-QList<QVariantList> readRows(const QString &dbFile, const QString &sql, int columns) {
+// A profile without the file has nothing of that kind, which is not a failure; a file that is
+// there but cannot be copied, opened or queried sets *failed, so "0 found" is never reported
+// for data that was not read.
+QList<QVariantList> readRows(const QString &dbFile, const QString &sql, int columns, bool *failed) {
     QList<QVariantList> rows;
+    if (!QFileInfo::exists(dbFile))
+        return rows;
+    *failed = true;
     QTemporaryDir temp;
-    if (!temp.isValid() || !QFileInfo::exists(dbFile))
+    if (!temp.isValid())
         return rows;
     const QString copy = temp.filePath("db.sqlite");
     if (!QFile::copy(dbFile, copy))
@@ -124,6 +130,7 @@ QList<QVariantList> readRows(const QString &dbFile, const QString &sql, int colu
                         row.append(query.value(i));
                     rows.append(row);
                 }
+                *failed = false;
             }
             db.close();
         }
@@ -162,6 +169,9 @@ bool decryptChromium(const QByteArray &key, const QByteArray &cipher, QString *p
     ok = ok && EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char *>(out.data()) + total, &len) == 1;
     total += len;
     EVP_CIPHER_CTX_free(ctx);
+    // A wrong key still ends in valid padding about once in 256 tries. What comes out then is
+    // noise, not text, and must not be stored as a password.
+    ok = ok && QByteArrayView(out.constData(), total).isValidUtf8();
     if (ok)
         *plain = QString::fromUtf8(out.constData(), total);
     return ok;
@@ -239,43 +249,69 @@ struct Gathered {
     QList<Vault::Login> logins;
     int undecryptable = 0;
     bool firefox = false;
+    // Kinds of data ("bookmarks", "history", "passwords") that were there but could not be read.
+    QStringList unreadable;
 };
+
+// "history", "bookmarks and history", "bookmarks, history and passwords".
+QString listWords(const QStringList &words) {
+    if (words.size() < 2)
+        return words.join(QString());
+    return words.mid(0, words.size() - 1).join(", ") + " and " + words.last();
+}
 
 Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
     Gathered g;
     g.name = kind.name;
     g.firefox = kind.firefox;
 
+    bool failed = false;
     if (kind.firefox) {
         for (const auto &row : readRows(dir + "/places.sqlite",
                  "SELECT p.url, b.title FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk "
-                 "WHERE b.type = 1 AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')", 2))
+                 "WHERE b.type = 1 AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')", 2, &failed))
             g.bookmarks.append(QVariantMap{{"url", row[0].toString()}, {"title", row[1].toString()}});
+        if (failed)
+            g.unreadable.append("bookmarks");
+        failed = false;
         for (const auto &row : readRows(dir + "/places.sqlite",
                  QString("SELECT url, title, last_visit_date FROM moz_places WHERE last_visit_date IS NOT NULL "
-                         "AND (url LIKE 'http://%' OR url LIKE 'https://%') ORDER BY last_visit_date DESC LIMIT %1").arg(maxHistory), 3))
+                         "AND (url LIKE 'http://%' OR url LIKE 'https://%') ORDER BY last_visit_date DESC LIMIT %1").arg(maxHistory), 3, &failed))
             g.history.append(QVariantMap{{"url", row[0].toString()}, {"title", row[1].toString()},
                                          {"time", row[2].toLongLong() / 1000000}});
+        if (failed)
+            g.unreadable.append("history");
         return g;
     }
 
     QFile file(dir + "/Bookmarks");
-    if (file.open(QIODevice::ReadOnly)) {
-        const QJsonObject roots = QJsonDocument::fromJson(file.readAll()).object().value("roots").toObject();
-        for (const auto &root : roots)
-            if (root.isObject())
-                collectChromiumBookmarks(root.toObject(), &g.bookmarks);
+    if (file.exists()) {
+        const QJsonDocument doc = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll())
+                                                                 : QJsonDocument();
+        if (doc.isObject()) {
+            const QJsonObject roots = doc.object().value("roots").toObject();
+            for (const auto &root : roots)
+                if (root.isObject())
+                    collectChromiumBookmarks(root.toObject(), &g.bookmarks);
+        } else {
+            g.unreadable.append("bookmarks");
+        }
     }
     // Chromium counts microseconds from 1601-01-01.
     for (const auto &row : readRows(dir + "/History",
              QString("SELECT url, title, last_visit_time FROM urls WHERE last_visit_time > 0 "
-                     "AND (url LIKE 'http://%' OR url LIKE 'https://%') ORDER BY last_visit_time DESC LIMIT %1").arg(maxHistory), 3))
+                     "AND (url LIKE 'http://%' OR url LIKE 'https://%') ORDER BY last_visit_time DESC LIMIT %1").arg(maxHistory), 3, &failed))
         g.history.append(QVariantMap{{"url", row[0].toString()}, {"title", row[1].toString()},
                                      {"time", row[2].toLongLong() / 1000000 - 11644473600LL}});
+    if (failed)
+        g.unreadable.append("history");
 
+    failed = false;
     const auto rows = readRows(dir + "/Login Data",
         "SELECT origin_url, username_value, password_value FROM logins "
-        "WHERE blacklisted_by_user = 0 AND length(password_value) > 0", 3);
+        "WHERE blacklisted_by_user = 0 AND length(password_value) > 0", 3, &failed);
+    if (failed)
+        g.unreadable.append("passwords");
     QByteArray keyringKey;
     bool keyringTried = false;
     for (const auto &row : rows) {
@@ -403,14 +439,28 @@ void Importer::importSource(const QString &id) {
             finish({{"ok", false}, {"message", g.error}});
             return;
         }
+        if (!g.unreadable.isEmpty() && g.bookmarks.isEmpty() && g.history.isEmpty() && g.logins.isEmpty()
+            && g.undecryptable == 0) {
+            finish({{"ok", false}, {"message", "Nothing was imported from " + g.name + ": its "
+                                                   + listWords(g.unreadable) + " could not be read."}});
+            return;
+        }
         const int bookmarkCount = m_backend->addImportedBookmarks("Imported from " + g.name, g.bookmarks);
         const int historyCount = m_backend->addImportedHistory(g.history);
         const int passwordCount = m_vault->addImported(g.logins);
 
-        QStringList parts{count(bookmarkCount, "bookmark", "bookmarks"), count(historyCount, "history entry", "history entries")};
+        // A count is only given for what was read: "0 history entries" would be untrue for a
+        // history file that could not be opened.
+        QStringList parts;
+        if (!g.unreadable.contains("bookmarks"))
+            parts.append(count(bookmarkCount, "bookmark", "bookmarks"));
+        if (!g.unreadable.contains("history"))
+            parts.append(count(historyCount, "history entry", "history entries"));
         if (!g.logins.isEmpty() || g.undecryptable > 0)
             parts.append(count(passwordCount, "password", "passwords"));
-        QString message = "Imported from " + g.name + ": " + parts.join(", ") + ".";
+        QString message = "Imported from " + g.name + (parts.isEmpty() ? QString() : ": " + parts.join(", ")) + ".";
+        if (!g.unreadable.isEmpty())
+            message += " Its " + listWords(g.unreadable) + " could not be read.";
         if (!g.logins.isEmpty() && !m_vault->available())
             message += " Passwords were skipped: " + m_vault->problem();
         if (g.undecryptable > 0)

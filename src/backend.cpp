@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -29,11 +30,43 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_historySave.setSingleShot(true);
     m_historySave.setInterval(2000);
     connect(&m_historySave, &QTimer::timeout, this, &Backend::flushHistory);
+    if (!m_setAside.isEmpty()) {
+        // The window is not listening yet; say it once the event loop runs.
+        const QString text = (m_setAside.size() == 1 ? "A damaged file was kept as " : "Damaged files were kept as ")
+            + m_setAside.join(" and ");
+        QTimer::singleShot(0, this, [this, text]() { emit notice(text); });
+    }
 }
 
 static void ensurePrivateDir(const QString &dirPath) {
     QDir().mkpath(dirPath);
     QFile::setPermissions(dirPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+}
+
+constexpr int maxHistoryEntries = 5000;
+
+// Reads a file that holds one JSON array. A file with anything else in it is moved aside
+// first: it would load as an empty list, and the next save would then replace it for good.
+static QJsonArray readArrayFile(const QString &path, QStringList *setAside) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray bytes = file.readAll();
+    file.close();
+    if (bytes.trimmed().isEmpty())
+        return {};
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
+    if (error.error == QJsonParseError::NoError && doc.isArray())
+        return doc.array();
+    const QString kept = path + ".corrupt-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+    if (QFile::rename(path, kept)) {
+        qWarning("nodaysidle: %s is not readable as a list; kept as %s", qPrintable(path), qPrintable(kept));
+        setAside->append(QFileInfo(kept).fileName());
+    } else {
+        qWarning("nodaysidle: %s is not readable as a list and could not be moved aside", qPrintable(path));
+    }
+    return {};
 }
 
 static QString historyPath() {
@@ -73,11 +106,7 @@ void Backend::saveSession(const QVariantList &urls, int current) {
 }
 
 void Backend::loadHistory() {
-    QFile file(historyPath());
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    const auto doc = QJsonDocument::fromJson(file.readAll());
-    for (const auto &entry : doc.array())
+    for (const auto &entry : readArrayFile(historyPath(), &m_setAside))
         m_history.append(entry.toObject().toVariantMap());
 }
 
@@ -117,9 +146,8 @@ void Backend::recordVisit(const QString &url, const QString &title) {
     entry["title"] = title.isEmpty() ? url : title;
     entry["time"] = now;
     m_history.append(entry);
-    constexpr int maxEntries = 5000;
-    if (m_history.size() > maxEntries)
-        m_history = m_history.mid(m_history.size() - maxEntries);
+    if (m_history.size() > maxHistoryEntries)
+        m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     m_historySave.start();
 }
 
@@ -146,9 +174,8 @@ int Backend::addImportedHistory(const QVariantList &items) {
     std::stable_sort(m_history.begin(), m_history.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap()["time"].toLongLong() < b.toMap()["time"].toLongLong();
     });
-    constexpr int maxEntries = 5000;
-    if (m_history.size() > maxEntries)
-        m_history = m_history.mid(m_history.size() - maxEntries);
+    if (m_history.size() > maxHistoryEntries)
+        m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     flushHistory();
     return added;
 }
@@ -224,8 +251,11 @@ void Backend::clearHistory() {
 void Backend::undoClearHistory() {
     if (m_historyBackup.isEmpty())
         return;
-    m_history = m_historyBackup;
+    // Pages visited since the clear are newer than anything in the backup: keep them after it.
+    m_history = m_historyBackup + m_history;
     m_historyBackup.clear();
+    if (m_history.size() > maxHistoryEntries)
+        m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     flushHistory();
 }
 
@@ -322,12 +352,9 @@ void Backend::loadBookmarks() {
     m_bookmarks.clear();
     m_bookmarkUrls.clear();
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QFile file(dataPath + "/bookmarks.json");
-    if (file.open(QIODevice::ReadOnly)) {
-        for (const auto &val : QJsonDocument::fromJson(file.readAll()).array())
-            m_bookmarks.append(val.toObject().toVariantMap());
-        reindexBookmarks();
-    }
+    for (const auto &val : readArrayFile(dataPath + "/bookmarks.json", &m_setAside))
+        m_bookmarks.append(val.toObject().toVariantMap());
+    reindexBookmarks();
 
     const QString markerPath = dataPath + "/.bookmarks_unseeded";
     if (QFileInfo::exists(markerPath))

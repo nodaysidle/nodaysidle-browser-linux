@@ -91,6 +91,8 @@ private:
     QVariantList m_bookmarks;
     QVariantList m_history;
     QVariantList m_historyBackup;
+    // Names of damaged data files that were moved aside while loading.
+    QStringList m_setAside;
     QVariantMap m_bookmarkBackup;
     bool m_bookmarkBackupValid = false;
     QVariantList m_sessionTabs;

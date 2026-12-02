@@ -6,11 +6,13 @@ Scope: read-only code + UI/UX audit of `master` @ `2d14e25` (in sync with `origi
 
 ## Current session (2026-12-02): second audit, fixes in batches
 Goal: act on a new read-only audit of `master` @ `c963f13` (security H1, H2, M1, M2, L1-L10;
-UI U1-U23), one owner-approved batch at a time. Batches 1 to 3 are one commit on branch
-`audit-fixes-2026-12-02` (cut from `master` @ `c963f13`), not pushed and not merged. The owner
-ran them on the real desktop on 2026-12-02 and all four checks passed: focus, Escape and
-permissions; passwords and autofill; a narrow tile with mouse scrolling; theme contrast, mouse
-menus and bookmark Undo.
+UI U1-U23), one owner-approved batch at a time. Batches 1 to 4 are two commits on branch
+`audit-fixes-2026-12-02` (cut from `master` @ `c963f13`), merged into local `master` by
+fast-forward on 2026-12-02. Not pushed: the owner confirms before a push, and there is no
+release with these changes (the latest is `v0.4.0`). The owner ran every batch on the real
+desktop on 2026-12-02: focus, Escape and permissions; passwords and autofill; a narrow tile
+with mouse scrolling; theme contrast, mouse menus and bookmark Undo; and for Batch 4 the
+suggestion hover with Enter, and the Ctrl+D toast with Undo.
 
 - **Done, Batch 1 (H1, H2, M1, M2, L1, U1):** plain text on every page- or vault-supplied
   string; login messages carry the sending document's origin and the fill script checks it;
@@ -19,13 +21,41 @@ menus and bookmark Undo.
   `bash scripts/validate.sh` exits 0. Checked headless against an unpatched build.
 - **Done, Batch 2 (U2, U4, U11, U13, U14):** see "Batch 2" below.
 - **Done, Batch 3 (U3, U7, U10, U19, plus the password row fix):** see "Batch 3" below.
-- **Left:** Batch 4 = U5, U6, U9, L4, L5, L7, L8; Batch 5 = L2, L3, L9, L10; Batch 6 = the
-  bigger upgrades. None started, none approved yet.
+- **Done, Batch 4 (U5, U6, U9, L4, L5, L7, L8):** see "Batch 4" below.
+- **Left:** Batch 5 = L2, L3, L9, L10; Batch 6 = the bigger upgrades. Neither started or
+  approved.
 - **Key files:** `src/Main.qml`, `src/PasswordsPanel.qml`, `src/login.js`,
   `src/vault.{h,cpp}`, `src/IconButton.qml`, `src/ThemedMenuItem.qml`.
-- **Open questions:** none for Batches 1 to 3. The vault page and the Supermemory entry were
-  written on 2026-12-02; the stale Supermemory note about `--no-sandbox` was forgotten then.
+- **Open questions:** when to push `master` and whether to cut a release. `README.md`
+  describes `master` and lists what the `v0.4.0` downloads lack under "Since v0.4.0"; move
+  that list into release notes when a release is cut. The README now states two unfixed
+  Batch 5 behaviours as they are (L9: Ask sends the full address; L10: a copied password
+  stays on the clipboard); L2 and L3 are not mentioned there.
 - **Not mine:** the `.claude/` changes and `opencode.json` in `git status` predate this session.
+
+### Batch 4 (committed, owner-tested on the desktop)
+- **U5:** the pointer only tints a suggestion row lightly; Enter opens the row picked with
+  Up or Down, or else what was typed (`src/Main.qml`, suggestion delegate).
+- **U6:** `certificateProblem` is a property of each tab's view; the window property reads the
+  current tab's. The badge and the site-info popup say "not secure" for an https page whose
+  certificate was rejected. The bar names the host, not the whole URL.
+- **U9:** `toggleCurrentBookmark()` serves Ctrl+D and the star: "Bookmark added", or "Bookmark
+  removed" with Undo.
+- **L4:** `AdBlocker::blockedDomain()` returns the list entry that matched; a page on that
+  domain may load from it (`insights.hotjar.com` loading `static.hotjar.com`). Two different
+  domains of one company (`analytics.google.com` loading `google-analytics.com`) are still
+  blocked: the list has no notion of an owner.
+- **L5:** `readRows()` reports a file that is there but unreadable; the import says which of
+  bookmarks, history and passwords could not be read, and fails when nothing was read.
+  Decrypted Chromium passwords that are not valid UTF-8 count as not decrypted.
+- **L7:** Undo after "Clear history" keeps the visits made since the clear.
+- **L8:** a `history.json` or `bookmarks.json` that is not a JSON list is renamed to
+  `<name>.corrupt-<date>-<time>` before anything is saved, and a toast says so at startup.
+- **Tests (scratch, not in the repo):** a small program linking `backend.cpp`, `vault.cpp` and
+  `importer.cpp` ran L5, L7 and L8 against the committed and the new sources; the browser
+  harness ran L4, U6 and U9 on both builds. A host can be pointed at the test server with
+  `QTWEBENGINE_CHROMIUM_FLAGS='--host-resolver-rules="MAP *.hotjar.com 127.0.0.1"'`; the same
+  flag as a program argument is ignored, because `main.cpp` always sets that variable.
 
 ### Batch 2 (committed, owner-tested on the desktop)
 - **U2:** `escapeTarget` + `handleEscape()` in `src/Main.qml` replace the eight Escape
