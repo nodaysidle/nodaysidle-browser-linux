@@ -8,8 +8,8 @@ Scope: read-only code + UI/UX audit of `master` @ `2d14e25` (in sync with `origi
 Goal: act on a new read-only audit of `master` @ `c963f13` (security H1, H2, M1, M2, L1-L10;
 UI U1-U23), one owner-approved batch at a time. Batches 1 to 4 are two commits on branch
 `audit-fixes-2026-12-02` (cut from `master` @ `c963f13`), merged into local `master` by
-fast-forward on 2026-12-02. Not pushed: the owner confirms before a push, and there is no
-release with these changes (the latest is `v0.4.0`). The owner ran every batch on the real
+fast-forward on 2026-12-02 and pushed to GitHub the same day on the owner's yes (`master` =
+`origin/master` = `3a48a1b`). There is no release with these changes (the latest is `v0.4.0`). The owner ran every batch on the real
 desktop on 2026-12-02: focus, Escape and permissions; passwords and autofill; a narrow tile
 with mouse scrolling; theme contrast, mouse menus and bookmark Undo; and for Batch 4 the
 suggestion hover with Enter, and the Ctrl+D toast with Undo.
@@ -26,7 +26,7 @@ suggestion hover with Enter, and the Ctrl+D toast with Undo.
   approved.
 - **Key files:** `src/Main.qml`, `src/PasswordsPanel.qml`, `src/login.js`,
   `src/vault.{h,cpp}`, `src/IconButton.qml`, `src/ThemedMenuItem.qml`.
-- **Open questions:** when to push `master` and whether to cut a release. `README.md`
+- **Open questions:** whether to cut a release. `README.md`
   describes `master` and lists what the `v0.4.0` downloads lack under "Since v0.4.0"; move
   that list into release notes when a release is cut. The README now states two unfixed
   Batch 5 behaviours as they are (L9: Ask sends the full address; L10: a copied password
