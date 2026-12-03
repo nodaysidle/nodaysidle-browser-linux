@@ -9,7 +9,7 @@ Goal: act on a new read-only audit of `master` @ `c963f13` (security H1, H2, M1,
 UI U1-U23), one owner-approved batch at a time. Batches 1 to 4 are two commits on branch
 `audit-fixes-2026-12-02` (cut from `master` @ `c963f13`), merged into local `master` by
 fast-forward on 2026-12-02 and pushed to GitHub the same day on the owner's yes (`master` =
-`origin/master` = `3a48a1b`). There is no release with these changes (the latest is `v0.4.0`). The owner ran every batch on the real
+`origin/master` = `3a48a1b`). They shipped in `v0.5.0` on 2026-12-03 (see "Released" below). The owner ran every batch on the real
 desktop on 2026-12-02: focus, Escape and permissions; passwords and autofill; a narrow tile
 with mouse scrolling; theme contrast, mouse menus and bookmark Undo; and for Batch 4 the
 suggestion hover with Enter, and the Ctrl+D toast with Undo.
@@ -26,9 +26,10 @@ suggestion hover with Enter, and the Ctrl+D toast with Undo.
   approved.
 - **Key files:** `src/Main.qml`, `src/PasswordsPanel.qml`, `src/login.js`,
   `src/vault.{h,cpp}`, `src/IconButton.qml`, `src/ThemedMenuItem.qml`.
-- **Open questions:** whether to cut a release. `README.md`
-  describes `master` and lists what the `v0.4.0` downloads lack under "Since v0.4.0"; move
-  that list into release notes when a release is cut. The README now states two unfixed
+- **Released (2026-12-03):** on the owner's yes, everything above plus the `c963f13`
+  browsing changes shipped as `v0.5.0` (notes in `docs/releases/v0.5.0.md`, the README's
+  "Since v0.4.0" became "New in v0.5.0"). The profile ledger and the apps site read the GitHub
+  release, so a push alone never moves their dates. The README now states two unfixed
   Batch 5 behaviours as they are (L9: Ask sends the full address; L10: a copied password
   stays on the clipboard); L2 and L3 are not mentioned there.
 - **Not mine:** the `.claude/` changes and `opencode.json` in `git status` predate this session.

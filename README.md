@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release v0.4.0" src="https://img.shields.io/badge/release-v0.4.0-FFD60A?style=flat-square&labelColor=1f2328">
+  <img alt="Release v0.5.0" src="https://img.shields.io/badge/release-v0.5.0-FFD60A?style=flat-square&labelColor=1f2328">
   <img alt="Arch, Wayland, Hyprland" src="https://img.shields.io/badge/Arch%20%2F%20Wayland%20%2F%20Hyprland-native-1f2328?style=flat-square&logo=archlinux&logoColor=1793d1">
   <img alt="C++17, QML, Qt 6" src="https://img.shields.io/badge/C%2B%2B17%20%2F%20QML%20%2F%20Qt%206-engine-41CD52?style=flat-square&logo=qt&logoColor=white">
   <img alt="Zero telemetry" src="https://img.shields.io/badge/telemetry-none-4c8c6b?style=flat-square">
@@ -20,9 +20,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.4.0/nodaysidle-browser-0.4.0-1-x86_64.pkg.tar.zst"><strong>Download Arch package (181 KiB)</strong></a>
+  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.5.0/nodaysidle-browser-0.5.0-1-x86_64.pkg.tar.zst"><strong>Download Arch package (211 KiB)</strong></a>
   ·
-  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.4.0/nodaysidle-browser-0.4.0-linux-x86_64.tar.gz"><strong>Download tarball (162 KiB)</strong></a>
+  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.5.0/nodaysidle-browser-0.5.0-linux-x86_64.tar.gz"><strong>Download tarball (192 KiB)</strong></a>
   ·
   <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases">All Releases</a>
 </p>
@@ -30,7 +30,7 @@
 <p align="center">
   <a href="#what-it-is">What it is</a> ·
   <a href="#core-capabilities">Features</a> ·
-  <a href="#since-v040">Since v0.4.0</a> ·
+  <a href="#new-in-v050">New in v0.5.0</a> ·
   <a href="#ai-only-when-you-ask">AI</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#installation">Install</a> ·
@@ -38,9 +38,7 @@
   <a href="#privacy-model">Privacy</a>
 </p>
 
-> **New in v0.4.0:** the **Ask this page** assistant (DeepSeek), click-to-fill passwords that never fill over plain `http`, your tabs restored after a restart, a download shelf that asks before saving, keyboard and screen-reader access to every control, and the Chromium renderer sandbox back on. [Release notes](docs/releases/v0.4.0.md).
->
-> This page describes `master`, which is ahead of that release. What the downloads do not have yet is listed under [Since v0.4.0](#since-v040); to get it now, [build from source](#build-from-source).
+> **New in v0.5.0:** a tab menu with mute, site info with a per-site ad-blocker switch, an account chooser for sites with several saved logins, and two audit passes that keep saved passwords to the site and field you are using. [Release notes](docs/releases/v0.5.0.md).
 
 ---
 
@@ -84,9 +82,9 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - Installs as an Arch package, so it shows up in the Omarchy launcher (`Super + Space`)
 - A second launch hands its URLs to the running window, so links from other apps open as tabs
 
-## Since v0.4.0
+## New in v0.5.0
 
-On `master`, not in a release yet. These are the fixes from two audit passes and a set of browsing improvements.
+Released 2026-12-03: two audit passes and a set of browsing improvements. The full list is in the [release notes](docs/releases/v0.5.0.md).
 
 **Browsing and panels**
 - Tabs gained a context menu (duplicate, mute/unmute, close other tabs, close tabs to the right, reopen closed tab), a mute button on audible tabs, and `Alt+1` to `Alt+9` shortcuts
@@ -153,7 +151,7 @@ or once, as universal variables: `set -Ux DEEPSEEK_API_KEY sk-...`. Restart the 
 
 ## Measured performance
 
-Start time, CPU, memory and frame rate were measured on `v0.3.0` and not re-measured for `v0.4.0`; the sizes are `v0.4.0`. Reference machine: Intel Core Ultra 7 155H, Intel Arc iGPU, Mesa 26.2.5, 2560x1440 at 165 Hz, Hyprland 0.56.2, QtWebEngine 6.11.2 (Chromium 140). Release build, fresh profile, start page.
+Start time, CPU, memory and frame rate were measured on `v0.3.0` and not re-measured since; the sizes are `v0.5.0`. Reference machine: Intel Core Ultra 7 155H, Intel Arc iGPU, Mesa 26.2.5, 2560x1440 at 165 Hz, Hyprland 0.56.2, QtWebEngine 6.11.2 (Chromium 140). Release build, fresh profile, start page.
 
 | Metric | Result |
 |---|---|
@@ -161,10 +159,10 @@ Start time, CPU, memory and frame rate were measured on `v0.3.0` and not re-meas
 | CPU at idle (10 s, all four processes) | 0.00 % |
 | Memory, one tab (proportional, all processes) | 273 MB |
 | Page animation, 300 moving sprites | steady 60 fps, no dropped frames |
-| Arch package (download) | 181 KiB (185,164 bytes) |
-| Tarball (download) | 162 KiB (166,155 bytes) |
-| Installed size of the package | 350 KiB |
-| Stripped binary | 347 KiB |
+| Arch package (download) | 211 KiB (216,196 bytes) |
+| Tarball (download) | 192 KiB (197,021 bytes) |
+| Installed size of the package | 410 KiB |
+| Stripped binary | 407 KiB |
 
 The release is small because the engine is not bundled: it uses the Qt and QtWebEngine you already have (`qt6-webengine` is about 283 MiB, shared with other Qt apps). QtWebEngine paces pages at 60 fps even on a faster display; disabling its frame limit removes vsync entirely, so it is left as is.
 
@@ -198,15 +196,13 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 
 ## Installation
 
-The packages below are `v0.4.0`. For what is on `master` [since then](#since-v040), build from source.
-
 ### Arch package
 
-Download `nodaysidle-browser-0.4.0-1-x86_64.pkg.tar.zst` and `SHA256SUMS` from the [releases page](https://github.com/nodaysidle/nodaysidle-browser-linux/releases), check it, and install:
+Download `nodaysidle-browser-0.5.0-1-x86_64.pkg.tar.zst` and `SHA256SUMS` from the [releases page](https://github.com/nodaysidle/nodaysidle-browser-linux/releases), check it, and install:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-sudo pacman -U nodaysidle-browser-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U nodaysidle-browser-0.5.0-1-x86_64.pkg.tar.zst
 ```
 
 It depends on `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`, `openssl` and `libsecret`. For saved passwords you also need a Secret Service keyring such as `gnome-keyring`. Without one the Passwords panel tells you so and nothing is saved.
@@ -216,8 +212,8 @@ It depends on `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`, `op
 The tarball holds the binary, the launcher entry, the icon and fish completions. It needs the same Qt packages as above.
 
 ```sh
-tar xzf nodaysidle-browser-0.4.0-linux-x86_64.tar.gz
-cd nodaysidle-browser-0.4.0-linux-x86_64
+tar xzf nodaysidle-browser-0.5.0-linux-x86_64.tar.gz
+cd nodaysidle-browser-0.5.0-linux-x86_64
 install -Dm755 nodaysidle-browser ~/.local/bin/nodaysidle-browser
 install -Dm644 com.nodaysidle.Browser.desktop ~/.local/share/applications/com.nodaysidle.Browser.desktop
 install -Dm644 nodaysidle-browser.svg ~/.local/share/icons/hicolor/scalable/apps/nodaysidle-browser.svg
