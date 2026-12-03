@@ -55,20 +55,20 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 ## Core capabilities
 
 **Browsing**
-- Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, reopen closed tab, and your tabs restored after a restart
-- Omnibox: URL or DuckDuckGo search, local hosts over http, suggestions from bookmarks and history, star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
-- A security badge beside the address: green for https, red for plain http or a rejected certificate. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
-- Find in page with match count, zoom, full screen, print to PDF
-- Downloads ask first in a shelf that shows where the file comes from and its size, then land in the XDG Downloads folder without overwriting
+- Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, `Alt+1` to `Alt+9` tab jumping, audio mute button on audible tabs, right-click tab menu (duplicate, mute, close other or right tabs, reopen closed tab), and your tabs restored after a restart
+- Omnibox: URL or DuckDuckGo search (the start page search box also opens addresses), local hosts over http, highlighted domain when not editing, suggestions from bookmarks and history, a zoom reset button when not at 100%, a thin load progress bar, and star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
+- A clickable security badge beside the address: green for https, red for plain http or a rejected certificate. Clicking it opens site info with connection status, any certificate error, the count of blocked requests and a pause/resume toggle for the ad blocker on that site. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
+- Find in page with match count, previous/next buttons and a red no-match indicator, zoom, full screen, print to PDF
+- Downloads ask first in a shelf that shows where the file comes from and its size, then land in the XDG Downloads folder without overwriting; dismissing a pending or active download cancels it
 - Popups for sign-in flows open in their own window and close themselves
 - Permission requests (camera, microphone, notifications, clipboard, screen) ask first through a bar; Allow lasts for the session and Deny is never stored. The bar never takes the keyboard, so a key meant for the page cannot answer it, and `Esc` answers No. Location requests are refused because QtWebEngine has no location service
-- Ad and tracker blocker built in (`src/adblock.h`): requests to a fixed list of ad and analytics hosts are dropped before they leave the machine; your own navigations are never blocked, and a listed company's own site can still load from itself
+- Ad and tracker blocker built in (`src/adblock.h`): requests to a fixed list of ad and analytics hosts are dropped before they leave the machine; your own navigations are never blocked, a listed company's own site can still load from itself, and you can pause it per site for the session from the security badge
 
 **Your data**
-- **Passwords:** after a sign-in the browser offers to save, update or never save the login. Back on the site, one click on the password field fills it in, including two-step sign-ins that ask for the account first. A login is filled only on the exact site it was saved for, only into the field you clicked or typed in, and only if that field is visible; nothing is filled over plain `http` except on your own machine. `Ctrl+Shift+K` lists, shows, copies and deletes logins
+- **Passwords:** after a sign-in the browser offers to save, update or never save the login. Back on the site, clicking or typing in a login field fills it in, including two-step sign-ins that ask for the account first; if more than one login matches the site, a bar lets you pick which account to fill. A login is filled only on the exact site it was saved for, only into the field you clicked or typed in, and only if that field is visible; nothing is filled over plain `http` except on your own machine. `Ctrl+Shift+K` lists, shows, copies and deletes logins (with a second press to confirm), and lets you remove sites from the "Never saved" list
 - **Import:** bookmarks and history from Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, Zen, LibreWolf, Floorp and Waterfox profiles; passwords straight from the Chromium family; any browser's passwords CSV export. If part of a profile cannot be read, the result says which part
-- **Bookmarks bar** starts empty and shows only what you add or import; each import becomes its own folder. Removing a bookmark, from the star, `Ctrl+D`, the bar or its menu, offers Undo
-- **History** in a searchable panel (`Ctrl+H`), the last 5,000 visits, stored with mode 0600. Clear all offers Undo
+- **Bookmarks bar** starts empty and shows only what you add or import; each import becomes its own folder. Middle-click, `Ctrl+Click` or `Ctrl+Enter` opens a bookmark in a new tab. Removing a bookmark, from the star, `Ctrl+D`, the bar or its menu, offers Undo
+- **History** in a searchable panel (`Ctrl+H`), the last 5,000 visits, stored with mode 0600. Middle-click, `Ctrl+Click` or `Ctrl+Enter` opens an entry in a new tab. Clear all offers Undo
 - A history or bookmarks file that can no longer be read is set aside as `<name>.corrupt-<date>-<time>`, and the browser says so at startup, instead of overwriting it
 - Cookies, cache and site data persist, so you stay signed in
 
@@ -79,14 +79,22 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - The small controls (tab close and mute, the site badge, zoom reset, the row actions in panels) have click targets of at least 24 px
 
 **Omarchy**
-- Colors follow `~/.local/state/omarchy/current/theme/colors.toml` live, start page included, and corner radius follows Hyprland's `decoration:rounding`
+- Colors follow `~/.local/state/omarchy/current/theme/colors.toml` (falling back to `~/.config/omarchy/current/theme/colors.toml`) live, start page included, and corner radius follows Hyprland's `decoration:rounding`
 - Text keeps WCAG AA contrast (4.5:1), also on highlighted rows and pressed buttons, and focus outlines keep 3:1. Computed for 100 themes: the 24 that ship with Omarchy and 76 others
 - Installs as an Arch package, so it shows up in the Omarchy launcher (`Super + Space`)
 - A second launch hands its URLs to the running window, so links from other apps open as tabs
 
 ## Since v0.4.0
 
-On `master`, not in a release yet. These are the fixes from a code and interface audit of the browser.
+On `master`, not in a release yet. These are the fixes from two audit passes and a set of browsing improvements.
+
+**Browsing and panels**
+- Tabs gained a context menu (duplicate, mute/unmute, close other tabs, close tabs to the right, reopen closed tab), a mute button on audible tabs, and `Alt+1` to `Alt+9` shortcuts
+- Clicking the security badge opens site info with connection status, blocked request count, and a per-site ad-blocker pause/resume toggle
+- The address bar highlights the domain when not editing, shows a clickable zoom percentage pill when not at 100%, and sits over a 2 px page load progress bar; the start page box now opens URLs too
+- The find bar gained previous/next match buttons and highlights no matches in red
+- Multiple saved logins for one site show an account-chooser bar; the Passwords panel gained a "Never saved" list with Remove, keyboard actions (`Enter`/`Space`, `C`, `Delete`), and a 4-second timeout on the delete confirmation
+- Ask this page gained a **Selection** prompt for highlighted text and a **Copy** button on each answer card; Scam check gained a **Cancel check** button, a 30 s timeout and visual risk meter bars
 
 **Passwords and browser text**
 - Page titles, addresses, user names and file names are shown as plain text everywhere in the browser's own interface. Before, markup in a page title was rendered there and could make the browser fetch an image
@@ -98,7 +106,7 @@ On `master`, not in a release yet. These are the fixes from a code and interface
 **Keyboard**
 - `Esc` closes one thing at a time in a fixed order (see [Keyboard shortcuts](#keyboard-shortcuts)), and reaches the page when nothing of the browser's is open
 - The keyboard returns to the page after a tab switch, a tab close, a panel close and a permission answer
-- `Menu` or `Shift+F10` opens the tab and bookmark menus, `Delete` removes the focused bookmark, `Ctrl+Enter` in the history list opens a new tab
+- `Menu` or `Shift+F10` opens the tab and bookmark menus, `Delete` removes the focused bookmark, `Ctrl+Enter` (and middle-click or `Ctrl+Click`) opens a history entry or bookmark in a new tab
 - Hovering a suggestion no longer changes what Enter opens
 
 **Layout and contrast**
@@ -119,17 +127,17 @@ Two optional side panels use a remote model. Each needs its own API key, sends n
 
 ### Ask this page (DeepSeek)
 
-`Ctrl+Shift+E` or the chat button in the toolbar. Ask anything about the page you are reading, or press **Summarize** or **Key points**.
+`Ctrl+Shift+E` or the chat button in the toolbar. Ask anything about the page you are reading, or press **Summarize**, **Key points** or **Selection** (explains up to 4,000 characters of selected text).
 
 - Answers stream in from DeepSeek `deepseek-flash` (`api.deepseek.com`), with its thinking mode off so the first words arrive quickly
 - Follow-up questions keep the conversation; **New chat** starts over, and switching to another page or tab starts a fresh conversation, so answers never mix two pages
-- **Send** turns into **Stop** while an answer is coming; `Esc` closes the panel
+- Each answer appears in its own card with a **Copy** button; **Send** turns into **Stop** while an answer is coming; `Esc` closes the panel
 - Answers are shown as plain text, so a reply can never load a remote image
 - Sent per question: the page title, its URL, the first 50,000 characters of its visible text, and the conversation so far
 
 ### Scam check (TypeSafe)
 
-`Ctrl+Shift+A` or the shield button. **Check this page** sends the page title, host and up to 12,000 characters of its text to TypeSafe Jev (`api.typesafe.ai`, model `jev-latest`), which scores three risks: brand impersonation, requests for passwords or payment details, and pressure tactics.
+`Ctrl+Shift+A` or the shield button. **Check this page** sends the page title, host and up to 12,000 characters of its text to TypeSafe Jev (`api.typesafe.ai`, model `jev-latest`), which scores three risks: brand impersonation, requests for passwords or payment details, and pressure tactics, shown as percentage bars and a summary. While a check runs the button becomes **Cancel check**; requests time out after 30 s.
 
 ### Setting the keys
 
@@ -167,12 +175,13 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Alt+1` to `Alt+8` / `Alt+9` | Jump to tab 1 to 8 / last tab |
 | `Ctrl+L`, `Alt+D`, `F6` | Focus the address bar |
 | `Alt+Left` / `Alt+Right` | Back / forward |
-| `Ctrl+R`, `F5` / `Ctrl+Shift+R` | Reload / reload ignoring cache |
+| `Ctrl+R`, `F5` / `Ctrl+Shift+R`, `Ctrl+F5` | Reload / reload ignoring cache |
 | `Ctrl+D` / `Ctrl+B` | Bookmark this page, or remove its bookmark (with Undo) / show or hide the bookmarks bar |
-| `Ctrl+F`, `Ctrl+G` / `Shift+F3` | Find, next match / previous match |
-| `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset |
+| `Ctrl+F`, `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` | Find, next match / previous match (`Shift+Enter` in the find field also goes to previous match) |
+| `Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset |
 | `Ctrl+H` | History panel |
 | `Ctrl+Shift+K` | Passwords panel |
 | `Ctrl+Shift+E` | Ask this page (DeepSeek) |
@@ -180,8 +189,9 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+P` | Save the page as a PDF |
 | `F11` | Full screen |
 | `Up` / `Down` in the address bar | Pick a suggestion; `Enter` opens it |
-| `Enter` / `Ctrl+Enter` in the history list | Open the entry in this tab / in a new tab |
-| `Esc` | Closes the first of these that is open: page full screen, quit prompt, site info, account chooser, address bar editing, permission prompt (answers No), find bar, side panel. With none open it goes to the page |
+| `Enter` / `Ctrl+Enter` in the history list or on a bookmark | Open in this tab / in a new tab |
+| `Enter` or `Space` / `C` / `Delete` or `Backspace` in the passwords list | Show or hide password / copy password / delete (press twice to confirm) |
+| `Esc` | Closes the first of these that is open: page full screen, quit prompt, site info, account chooser, address bar editing, permission prompt (answers No), find bar, side panel (cancels a pending password delete first). With none open it goes to the page |
 | `Menu` or `Shift+F10` | Open the menu of the focused tab or bookmark |
 | `Delete` | Close the focused tab, or delete the focused bookmark (with Undo) |
 | `Ctrl+Q` | Quit (asks first when many tabs are open) |
@@ -231,17 +241,17 @@ Set it as your default browser with `xdg-settings set default-web-browser com.no
 
 ## How it works
 
-- **Platform.** `main.cpp` forces `QT_QPA_PLATFORM=wayland` and starts QtWebEngine with GPU rasterization and zero-copy. `--use-gl=egl` is deliberately not set: it forces GLES2 and crashes the in-process GPU thread on Wayland. The Chromium renderer sandbox stays on.
+- **Platform.** `main.cpp` sets `QT_QPA_PLATFORM=wayland` when it is unset (leaving caller overrides such as `offscreen` or `xcb` intact) and starts QtWebEngine with GPU rasterization and zero-copy. `--use-gl=egl` is deliberately not set: it forces GLES2 and crashes the in-process GPU thread on Wayland. The Chromium renderer sandbox stays on.
 - **Profile.** A named, non-off-the-record profile with its own storage path keeps cookies and site data on disk; the default QtWebEngine profile is off the record and would forget every sign-in.
 - **Google sign-in.** Google rejects QtWebEngine ("This browser or app may not be secure"). The profile sends a plain Chrome user agent that matches the engine's major version, and `src/chrome_app.js` defines `window.chrome.app`, which QtWebEngine never provides. Both are needed.
 - **Passwords.** A login agent (`src/login.js`) runs in an isolated page world, so page scripts cannot see or forge it. It finds password fields, reports a submitted login and fills a saved one after your click, and speaks to the browser through console lines that carry a random per-run nonce and the sending document's own origin. The browser drops a fill or save whose origin is not the site the tab shows, and the fill script compares `location.origin` again before it writes anything; this matters because a tab already reports its next address while the old page is still running. Only trusted input events count: a click or key press for a fill, and a recent one for a save. `Vault` stores the logins in `passwords.vault` encrypted with AES-256-GCM; the key is a random 32 bytes held in the desktop keyring through `secret-tool`, so no readable secret is ever written to disk.
 - **Import.** `Importer` reads other browsers' profile folders directly. Their databases are copied first because they are locked while those browsers run. Chromium passwords are decrypted with the Safe Storage key from the keyring, and a result that is not valid text is treated as not decrypted; Firefox-family passwords come in through the CSV export, since Firefox keeps them under its own key store.
-- **Theme.** `Theme` watches Omarchy's `colors.toml` (re-arming the watcher when a theme switch replaces files) and polls `hyprctl` for the corner radius. Text colors are adjusted until they reach WCAG AA contrast on the theme's panels. Tinted states (a hovered or selected row, an active or pressed button, an error card) get their own derived inks, and the focus outline its own color, because a tint moves the background towards the accent.
-- **Ad blocker.** A `QWebEngineUrlRequestInterceptor` drops sub-resource requests whose host, or a parent domain, is on the list, off the UI thread. A page on the listed domain itself is exempt for that entry.
+- **Theme.** `Theme` watches Omarchy's `colors.toml` (falling back to `~/.config/omarchy/current/theme/colors.toml` and re-arming the watcher when a theme switch replaces files) and reads Hyprland's corner radius through `hyprctl` at startup and on theme reload. Text colors are adjusted until they reach WCAG AA contrast on the theme's panels. Tinted states (a hovered or selected row, an active or pressed button, an error card) get their own derived inks, and the focus outline its own color, because a tint moves the background towards the accent.
+- **Ad blocker.** A `QWebEngineUrlRequestInterceptor` drops sub-resource requests whose host, or a parent domain, is on the list, off the UI thread. A page on the listed domain itself is exempt for that entry, and the site-info popover tracks blocked counts and lets you pause blocking per host for the session.
 - **Browser text.** Every string that comes from a page, the vault or a file is drawn with `Text.PlainText`, so it is never parsed as markup.
 - **Escape and focus.** One window shortcut decides what `Esc` closes, and one function (`focusPage`) hands the keyboard back to the page.
 - **Ask this page.** `Backend::askPage` posts the conversation to `https://api.deepseek.com/chat/completions` as a stream and emits each piece of the answer as it arrives (`askChunk`, then `askDone` or `askError`); `Backend::cancelAsk` stops it. A stream that stalls for 60 s fails with a message instead of hanging.
-- **Scam check.** The backend posts the page's title, host and text to TypeSafe Jev and reads the three `noul` answers back.
+- **Scam check.** The backend posts the page's title, host and text to TypeSafe Jev (with a 30 s timeout and `Backend::cancelScam` to stop it) and reads the three `noul` answers back.
 - **AI errors.** HTTP and JSON failures from either service are mapped to plain wording (key rejected, out of credits or balance, rate limited, server busy) followed by the service's own message, instead of Qt's generic network error.
 
 ## Languages and size
@@ -250,10 +260,10 @@ Non-blank lines, comment-only lines left out.
 
 | Language | Where | Lines |
 |---|---|---|
-| C++17 | backend, vault, importer, theme, ad blocker, startup | 2,349 |
+| C++17 | backend, vault, importer, theme, ad blocker, startup | 2,354 |
 | QML | window, panels, bars, menus, icons | 3,491 |
 | JavaScript | login agent, `window.chrome.app` shim | 200 |
-| HTML / CSS | start page | 91 |
+| HTML / CSS | start page | 92 |
 
 ## Repository architecture
 
@@ -265,7 +275,7 @@ Non-blank lines, comment-only lines left out.
 | `src/vault.{h,cpp}` | Encrypted saved logins and the keyring-held key |
 | `src/importer.{h,cpp}` | Imports from Chromium and Firefox family profiles and passwords CSV |
 | `src/theme.{h,cpp}` | Omarchy `colors.toml` watcher, contrast adjustment, Hyprland rounding |
-| `src/adblock.h` | Hardcoded ad and tracker request blocker |
+| `src/adblock.h` | Hardcoded ad and tracker request blocker with per-site pause and blocked counter |
 | `src/Main.qml` | Window, tabs, toolbar, find, permission, download and save-login bars; History, Ask this page and Scam check panels |
 | `src/PasswordsPanel.qml` | Saved logins and import panel |
 | `src/IconButton.qml`, `ThemedMenu*.qml` | Toolbar icons drawn on one grid, themed menus |
@@ -287,7 +297,7 @@ Non-blank lines, comment-only lines left out.
 - A copied password stays on the clipboard until you copy something else
 - The Chromium renderer sandbox is always on
 - Text from pages is never rendered as markup in the browser's own interface
-- History, bookmarks and the vault are local files under `~/.local/share/nodaysidle-browser/`; history and the vault are mode 0600
+- History, bookmarks, session and the vault are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600
 - A passwords CSV export is plain text. Delete it after importing
 
 ## License
