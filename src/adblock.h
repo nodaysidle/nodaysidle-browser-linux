@@ -22,12 +22,16 @@ struct BlockRules {
     QSet<QByteArray> blocked;
     // "@@||host^" rules from a list: never blocked, also not their subdomains.
     QSet<QByteArray> exceptions;
+    // "@@||host^$domain=site.com|other.org": not blocked on pages of those sites. Lists use
+    // these to keep a site working that needs one of its trackers (a sign-in check, say).
+    QHash<QByteArray, QList<QByteArray>> scopedExceptions;
     int listDomains = 0;  // domains that came from list files, not the built-in core
     int listFiles = 0;
     int skippedRules = 0;  // rules the domain matcher cannot express (paths, cosmetic, options)
 
-    // The rule that covers this host ("static.hotjar.com" gives "hotjar.com"), or nothing.
-    QByteArray match(const QByteArray &host) const;
+    // The rule that covers this host ("static.hotjar.com" gives "hotjar.com") when loaded by a
+    // page on pageHost, or nothing.
+    QByteArray match(const QByteArray &host, const QByteArray &pageHost = {}) const;
 
     static const QSet<QByteArray> &builtIn();
     // Reads hosts files ("0.0.0.0 host"), plain domain lists and the "||host^" network rules
@@ -52,7 +56,7 @@ public:
     // The built-in core's entry for this host; kept for callers that need no list state.
     static QString blockedDomain(const QString &host);
     // The entry, built-in or from a list, that blocks this host; empty when it is allowed.
-    QString matchedDomain(const QString &host) const;
+    QString matchedDomain(const QString &host, const QString &pageHost = {}) const;
 
     int listDomains() const;
     int listFiles() const;

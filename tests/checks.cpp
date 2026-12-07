@@ -204,6 +204,24 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(abp.match("deep.ok.ads.four")), "", "@@ exception covers its subdomains");
     check(abp.skippedRules >= 2, QString("unsupported rules are counted, got %1").arg(abp.skippedRules));
 
+    // Site-scoped exceptions, as EasyPrivacy writes them to keep a site's sign-in or player working.
+    BlockRules scoped;
+    scoped.parseList("[Adblock Plus 2.0]\n||nr-data.net^\n@@||bam.nr-data.net^$xmlhttprequest,domain=abema.tv|~x.abema.tv\n"
+                     "||amplitude.com^\n@@||analytics.amplitude.com^$~third-party\n"
+                     "||clearbit.com^\n@@||autocomplete.clearbit.com^$xmlhttprequest\n"
+                     "||redirected.example^\n@@||redirected.example^$redirect=noop.js\n");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "abema.tv")), "", "scoped exception on its site");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "www.abema.tv")), "", "scoped exception on a subdomain of its site");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "other.example")), "nr-data.net", "scoped exception elsewhere still blocks");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "notabema.tv")), "nr-data.net", "site match needs a dot boundary");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net")), "nr-data.net", "scoped exception without a page");
+    checkEq(QString::fromLatin1(scoped.match("analytics.amplitude.com", "x.example")), "amplitude.com",
+            "a first-party-only exception does not allow third-party loads");
+    checkEq(QString::fromLatin1(scoped.match("autocomplete.clearbit.com", "x.example")), "",
+            "an exception limited to request types applies to every type");
+    checkEq(QString::fromLatin1(scoped.match("redirected.example", "x.example")), "redirected.example",
+            "an exception with an option this blocker cannot honour is skipped");
+
     BlockRules plain;
     plain.parseList("six.example\nseven.example\nnot a domain\n");
     checkEq(QString::fromLatin1(plain.match("six.example")), "six.example", "plain domain list");

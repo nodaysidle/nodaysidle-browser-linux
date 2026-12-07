@@ -36,7 +36,7 @@ dependency without the owner's yes, renderer sandbox on, zero telemetry.
     (and the user is told); short writes cancelled; a `QLockFile` decides profile ownership, so
     two launches at once give one process; `SIGTERM`/`SIGINT`/`SIGHUP` close the window cleanly;
     a link that starts the browser opens in front of the restored session instead of replacing it;
-    keyring calls time out after 30 s; importer waits for its thread at exit; vault save/import
+    keyring calls give up after 2 minutes (time to type a keyring password); importer waits for its thread at exit; vault save/import
     failures reported instead of "saved"/"0 imported".
   - Speed: history written only when changed; suggest/search stop at the limit without
     lower-cased copies; session not re-written when unchanged; vault "last used" debounced (no
@@ -51,11 +51,42 @@ dependency without the owner's yes, renderer sandbox on, zero telemetry.
     shown passwords when closed and its actions are pressable by assistive tech.
 - **Filter lists** (`src/adblock.{h,cpp}`): built-in 55 hosts plus every hosts, domain or
   `||host^` Adblock Plus list in `~/.local/share/nodaysidle-browser/blocklists/`, parsed off the
-  GUI thread and reloaded when the folder changes; `@@` exceptions; trailing-dot hosts handled.
-  Site info shows the count and opens the folder. The browser never downloads a list itself.
+  GUI thread and reloaded when the folder changes; `@@` exceptions, also site-scoped ones
+  (`$domain=`); trailing-dot hosts handled. Site info shows the count and opens the folder. The
+  browser never downloads a list itself. Measured with the real EasyList + EasyPrivacy +
+  StevenBlack: 174k domains in 150 ms off-thread, 100k lookups in 62 ms, no false hits on 13
+  common first-party hosts (google, github, youtube, reddit, CDNs).
 - **Checks:** 4946 pass, including the list parser, the unreadable-file guard and address
   filtering. Smoke run of the real binary (offscreen, scratch profile): forwarding, filtering,
   SIGTERM save, concurrent launch and session restore all verified.
+
+- **Runtime check of the QML fixes** (real build, scratch profile, offscreen, driven over
+  `QTWEBENGINE_REMOTE_DEBUGGING` with Node's WebSocket: `Input.dispatchMouseEvent` gives real
+  user-gesture clicks): `target=_blank` and `window.open` open a tab with the right address,
+  `window.open` keeps its opener and `postMessage` arrives; `requestFullscreen` succeeds and
+  exits; `__ndTheme` exists on `qrc:/home.html` and is `undefined` on a site; SIGTERM saves the
+  session with the new tabs. A second launch 42 s after the first (past `QLockFile`'s default
+  30 s stale age; the lock now has `setStaleLockTime(0)`) forwards its URL to the owner.
+- **Fix-up after the advisor's review:** Ask's conversation resets on a real page load only, not
+  on `pushState`; a new-window request with no view removes its tab instead of leaving a blank
+  one.
+
+## Changed, not exercised at runtime (owner checklist)
+Driving QML controls needs a real seat, so these were built and linted but not clicked:
+1. Download a file: the shelf shows it, Save writes it to Downloads, the progress and "done"
+   states change, Dismiss on a running download cancels it.
+2. Dismiss a certificate warning (`https://self-signed.badssl.com/`): the lock stays red.
+3. A camera or location prompt, then navigate away: the prompt goes.
+4. Find (Ctrl+F) with text, switch tab: the count follows the new tab.
+5. Address bar: type, arrow down, type more: no stale highlighted suggestion.
+6. Passwords panel: Show a password, close and reopen: it is hidden again.
+
+## Finish line for this branch
+1. The ranked features below, one commit each, each with validate plus a runtime check.
+2. Release notes for the next version in `docs/releases/`.
+3. One review pass over the whole branch diff.
+4. The checklist above handed to the owner.
+Push, release and install wait for the owner's yes.
 
 ## Left
 - Features from the competitor gap (`/tmp/swarm.EyZu/features.out.md`, ranked): per-site zoom,

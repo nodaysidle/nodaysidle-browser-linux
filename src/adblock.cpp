@@ -72,6 +72,41 @@ bool parseNetworkRule(const QByteArray &rule, QByteArray *host) {
     return true;
 }
 
+// The page domains an "@@" rule's options limit it to. Returns false for an option this
+// blocker has no way to honour (a redirect, a CSP, "document"), so the rule is skipped.
+// Request-type options are read as "any type": letting a little more through on the sites
+// the list names is better than breaking them.
+bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDomains) {
+    static const QSet<QByteArray> types = {"script", "image", "stylesheet", "object", "xmlhttprequest",
+                                           "subdocument", "ping", "media", "font", "websocket", "other",
+                                           "webrtc", "fetch", "xhr", "css", "frame", "third-party", "3p",
+                                           "match-case", "important", "all"};
+    for (const QByteArray &raw : options.split(',')) {
+        const QByteArray option = raw.trimmed();
+        if (option.startsWith("domain=")) {
+            for (const QByteArray &domain : option.mid(7).split('|')) {
+                // "~site" excludes a site; only the sites it names matter here.
+                if (!domain.startsWith('~') && validHost(domain.toLower()))
+                    pageDomains->append(domain.toLower());
+            }
+            continue;
+        }
+        // A first-party-only exception changes nothing: first-party requests are never blocked.
+        // Skipping it keeps it from turning into "allowed everywhere".
+        if (option == "~third-party" || option == "1p" || option == "first-party")
+            return false;
+        const QByteArray bare = option.startsWith('~') ? option.mid(1) : option;
+        if (!types.contains(bare))
+            return false;
+    }
+    return true;
+}
+
+bool onDomain(const QByteArray &host, const QByteArray &domain) {
+    return host == domain
+        || (host.size() > domain.size() && host.endsWith(domain) && host.at(host.size() - domain.size() - 1) == '.');
+}
+
 }  // namespace
 
 const QSet<QByteArray> &BlockRules::builtIn() {
@@ -91,7 +126,7 @@ const QSet<QByteArray> &BlockRules::builtIn() {
     return domains;
 }
 
-QByteArray BlockRules::match(const QByteArray &host) const {
+QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost) const {
     if (host.isEmpty())
         return {};
     QByteArray found;
@@ -103,6 +138,13 @@ QByteArray BlockRules::match(const QByteArray &host) const {
             break;
         if (exceptions.contains(suffix))
             return {};
+        if (!pageHost.isEmpty() && !scopedExceptions.isEmpty()) {
+            const auto scoped = scopedExceptions.constFind(suffix);
+            if (scoped != scopedExceptions.constEnd())
+                for (const QByteArray &domain : *scoped)
+                    if (onDomain(pageHost, domain))
+                        return {};
+        }
         if (found.isEmpty() && blocked.contains(suffix))
             found = QByteArray(suffix.constData(), suffix.size());
         const qsizetype dot = host.indexOf('.', start);
@@ -135,10 +177,25 @@ void BlockRules::parseList(const QByteArray &content) {
         }
         QByteArray host;
         if (line.startsWith("@@")) {
-            if (parseNetworkRule(line.mid(2), &host))
+            if (parseNetworkRule(line.mid(2), &host)) {
                 exceptions.insert(host);
-            else
+                continue;
+            }
+            // "@@||host^$options": kept when its options only name sites and request types.
+            const QByteArray rule = line.mid(2);
+            const qsizetype caret = rule.indexOf('^');
+            QList<QByteArray> pageDomains;
+            if (rule.startsWith("||") && caret > 2 && rule.mid(caret + 1).startsWith('$')
+                && validHost(rule.mid(2, caret - 2).toLower())
+                && parseExceptionOptions(rule.mid(caret + 2), &pageDomains)) {
+                const QByteArray excepted = rule.mid(2, caret - 2).toLower();
+                if (pageDomains.isEmpty())
+                    exceptions.insert(excepted);
+                else
+                    scopedExceptions[excepted] += pageDomains;
+            } else {
                 ++skippedRules;
+            }
             continue;
         }
         if (line.startsWith("||")) {
@@ -238,8 +295,9 @@ QString AdBlocker::blockedDomain(const QString &host) {
     return QString::fromLatin1(core.match(normalizeHost(host).toLatin1()));
 }
 
-QString AdBlocker::matchedDomain(const QString &host) const {
-    return QString::fromLatin1(rules()->match(QUrl::toAce(normalizeHost(host))));
+QString AdBlocker::matchedDomain(const QString &host, const QString &pageHost) const {
+    return QString::fromLatin1(rules()->match(QUrl::toAce(normalizeHost(host)),
+                                              pageHost.isEmpty() ? QByteArray() : QUrl::toAce(normalizeHost(pageHost))));
 }
 
 std::shared_ptr<const BlockRules> AdBlocker::rules() const {
@@ -335,12 +393,12 @@ void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
     if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
         return;
     const QByteArray host = requestHost(info.requestUrl());
-    const QByteArray listed = rules()->match(host);
+    const QByteArray pageHostAce = requestHost(info.firstPartyUrl());
+    const QByteArray listed = rules()->match(host, pageHostAce);
     if (listed.isEmpty())
         return;
     // First party: the page is on the listed domain itself, so insights.hotjar.com can
     // load static.hotjar.com. Comparing the two hosts alone misses that.
-    const QByteArray pageHostAce = requestHost(info.firstPartyUrl());
     if (pageHostAce == listed || pageHostAce.endsWith("." + listed))
         return;
     const QString pageHost = normalizeHost(info.firstPartyUrl().host());

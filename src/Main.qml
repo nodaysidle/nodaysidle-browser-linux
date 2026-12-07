@@ -328,8 +328,13 @@ ApplicationWindow {
             muted: false
         });
         var view = webViewRepeater.itemAt(newIndex);
-        if (view)
-            request.openIn(view);
+        if (!view) {
+            // Should not happen (the Repeater builds the view inside append): do not leave an empty tab.
+            console.warn("nodaysidle: no view for a new-window request; dropped");
+            tabsModel.remove(newIndex);
+            return;
+        }
+        request.openIn(view);
         if (!inBackground)
             currentTabIndex = newIndex;
     }
@@ -2218,12 +2223,8 @@ ApplicationWindow {
                             onUrlChanged: {
                                 if (index < tabsModel.count)
                                     tabsModel.setProperty(index, "url", url.toString());
-                                if (index === currentTabIndex) {
+                                if (index === currentTabIndex)
                                     syncUrlField();
-                                    // A conversation is about one page: following a link starts over.
-                                    if (askUrl.length > 0 && url.toString().split("#")[0] !== askUrl.split("#")[0])
-                                        resetAskConversation();
-                                }
                                 sessionSaveTimer.restart();
                             }
 
@@ -2245,6 +2246,11 @@ ApplicationWindow {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
                                     // A reload by any route brings a crashed tab back: drop its overlay.
                                     webView.crashed = false;
+                                    // A conversation is about one page: loading another starts over. Only
+                                    // a real load counts; pushState and #anchors do not come through here.
+                                    if (index === currentTabIndex && askUrl.length > 0
+                                            && loadRequest.url.toString().split("#")[0] !== askUrl.split("#")[0])
+                                        resetAskConversation();
                                     webView.certificateProblem = null;
                                     webView.certificateDismissed = false;
                                     // A question the last page asked must not be answered for the next one.

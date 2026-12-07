@@ -104,7 +104,7 @@ bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
 
 Vault::Vault(const QString &path, const QString &keyKind, QObject *parent)
     : QObject(parent), m_path(path), m_keyKind(keyKind), m_nonce(QString::fromLatin1(randomBytes(16).toHex())) {
-    // The keyring can sit locked behind its own prompt for up to 30 s, so it is opened
+    // The keyring can sit locked behind its own password prompt, so it is opened
     // from the event loop: the window is on screen before secret-tool is even started.
     m_problem = "Unlocking the keyring…";
     m_usedFlush.setSingleShot(true);
@@ -123,10 +123,11 @@ Vault::~Vault() {
 }
 
 // A keyring that never answers (no Secret Service on D-Bus, a prompt nobody sees) would
-// leave "Unlocking the keyring…" up for good: give it the 30 s a prompt needs, then stop.
+// leave "Unlocking the keyring…" up for good. Two minutes leaves time to type a keyring
+// password at its prompt; after that the vault says it is off instead of waiting forever.
 void Vault::watchKeyring(QProcess *process) {
     m_keyring = process;
-    QTimer::singleShot(30000, process, [process]() {
+    QTimer::singleShot(120000, process, [process]() {
         if (process->state() != QProcess::NotRunning)
             process->kill();
     });

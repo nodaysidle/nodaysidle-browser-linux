@@ -75,7 +75,9 @@ int main(int argc, char *argv[]) {
     QDir().mkpath(dataPath);
     QFile::setPermissions(dataPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     QLockFile instanceLock(dataPath + "/instance.lock");
-    // A crashed owner leaves its lock behind: QLockFile sees its PID is gone and takes it over.
+    // Held for the whole run, so it never goes stale by age (the default is 30 s). A crashed
+    // owner's lock is still taken over: QLockFile sees that its PID is gone.
+    instanceLock.setStaleLockTime(0);
     if (!instanceLock.tryLock(0)) {
         // The owner may still be starting up and not listening yet: give it a few seconds.
         for (int attempt = 0; attempt < 30; ++attempt) {
