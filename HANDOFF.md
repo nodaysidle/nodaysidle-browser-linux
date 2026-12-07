@@ -130,13 +130,26 @@ The headless seat can now run these. Until they are run, they stay on the owner'
 Push, release and install wait for the owner's yes.
 
 ## Left
-- Evaluations of F07 (repair 1), F08, F09 and F10; repairs if they fail (at most 2 rounds each).
-- A whole-branch code review is running; apply verified findings.
+- Round results so far (evidence in `artifacts/`):
+  - F07: evaluation of repair 1 passed C01–C09 but found sessionStorage kept by a tab that had
+    left the site and lost by a page redirecting while it parses; the branch review found http
+    origins never cleared. Repair 2 (`0a736d4`, the last allowed round) fixes all three; its
+    evaluation is running. If it fails, stop and hand F07 to the owner.
+  - F08: round 1 passed C01–C08; repair 1 (`c84f73b`) makes the custom-search refusal readable
+    by screen readers. The "missing focus ring" was a seat artifact (see the contract).
+  - F09: round 1 reproduced C01–C11 but found the overlay can be removed by the page, covered
+    links past 400 got labels, keyup of the last letter reaches the page, the click point can
+    be raced, iframe covers are not checked (review), and Alt+F→Alt+Shift+F cancels. A builder
+    agent is repairing in its own worktree from `0a736d4`.
+  - F10: round 1 passed C01–C08; repair 1 (`3635dd5`, `13a4c03`) keeps QML and Mesa caches off
+    disk and names `~/.pki/nssdb` as the one shared file. Evaluation of the F08 and F10 repairs
+    is running.
+- The owner checklist below is being run on a seat by a test agent.
 - Every `wtype`/`grim` call must set the seat's absolute `WAYLAND_DISPLAY` in that same command;
-  the default one is the owner's desktop.
+  the default one is the owner's desktop. The headless window loses activation when a wtype
+  call ends: take focus screenshots while a wtype call is still running.
 - F05 has no tests for PageUp/PageDown, Tab/Shift+Tab or the width clamp (evaluator note).
-- Run the owner checklist above in the headless seat.
-- Release notes for the next version; push/release/install need the owner's yes.
+- Release notes `docs/releases/v0.6.0.md`; push/release/install need the owner's yes.
 
 ## Lost record
 The 2026-12-02 audit's own text (its L2, L3 and Batch 6 list) was never committed and is not in
