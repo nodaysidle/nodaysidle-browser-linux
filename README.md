@@ -56,7 +56,8 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, `Alt+1` to `Alt+9` tab jumping, audio mute button on audible tabs, right-click tab menu (duplicate, mute, close other or right tabs, reopen closed tab), a tab switcher (`Ctrl+K`) that finds an open tab by title or address, and your tabs restored after a restart
 - Omnibox: URL or DuckDuckGo search (the start page search box also opens addresses), local hosts over http, highlighted domain when not editing, suggestions from bookmarks and history, a zoom reset button when not at 100%, a thin load progress bar, and star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
 - HTTPS-only by default: a page asked for over http is loaded over https instead. Local names, IP addresses and non-standard ports are left alone. If a site has no working https (or sends you straight back to http), a bar says so and **Continue over HTTP** loads it and allows http for that site until you quit
-- A clickable security badge beside the address: green for https, red for plain http or a rejected certificate, neutral when the page did not load. Clicking it opens site info with connection status, any certificate error, the count of blocked requests and a pause/resume toggle for the ad blocker on that site. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
+- A clickable security badge beside the address: green for https, red for plain http or a rejected certificate, neutral when the page did not load. Clicking it opens site info with connection status, any certificate error, the count of blocked requests, a pause/resume toggle for the ad blocker on that site and **Clear cookies and site data**. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
+- Clear cookies and site data, from site info, for the whole site (the registrable domain, so `mail.example.co.uk` clears `example.co.uk` and every subdomain, and `you.github.io` never touches another `github.io` site). It asks once more, because it signs you out. It removes the site's cookies, its granted permissions, its "Continue over HTTP" pass, and the localStorage, IndexedDB, Cache Storage and file-system storage of the site, its `www` and every host it has cookies on. Service workers are removed for the site's pages open in a tab. The site's tabs are discarded first, so a page cannot write anything back as it closes, and reload afterwards. The shared HTTP cache is kept
 - Find in page with match count, previous/next buttons and a red no-match indicator, full screen, print to PDF
 - Zoom is remembered per site: zooming a page zooms every open tab on that site, and the next visit opens at the same zoom. `Ctrl+0` forgets it
 - Downloads ask first in a shelf that shows where the file comes from and its size, then land in the XDG Downloads folder without overwriting; dismissing a pending or active download cancels it
@@ -279,6 +280,7 @@ Non-blank lines, comment-only lines left out.
 | `src/theme.{h,cpp}` | Omarchy `colors.toml` watcher, contrast adjustment, Hyprland rounding |
 | `src/adblock.{h,cpp}` | The request interceptor: ad and tracker blocking (built-in list plus filter-list folder, per-site pause, blocked counter) and the HTTPS-only upgrade |
 | `src/prefs.{h,cpp}` | Settings store (`settings.json`): per-site zoom, HTTPS-only |
+| `src/sitedata.{h,cpp}` | What a site has stored: its registrable domain (Qt's copy of the Public Suffix List), cookie count, and the clear of its cookies and permissions |
 | `src/Main.qml` | Window, tabs, toolbar, find, permission, download and save-login bars; History, Ask this page and Scam check panels |
 | `src/PasswordsPanel.qml` | Saved logins and import panel |
 | `src/TabSwitcher.qml` | `Ctrl+K` tab switcher |
@@ -302,6 +304,7 @@ Non-blank lines, comment-only lines left out.
 - The Chromium renderer sandbox is always on
 - Text from pages is never rendered as markup in the browser's own interface
 - History, bookmarks, session, settings, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over
+- Clearing a site sends nothing to it: storage is emptied from a blank page made at each of its origins, with no request and none of the site's scripts
 - A page cannot read the desktop theme: the start page's colours are given to the start page only
 - A passwords CSV export is plain text. Delete it after importing
 

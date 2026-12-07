@@ -5,6 +5,9 @@
 #   scripts/ui-seat.sh start     prints WAYLAND_DISPLAY=... and SWAYSOCK=... to export
 #   scripts/ui-seat.sh stop
 #
+# NDS_UI_SEAT=<name> picks a separate seat, so two test runs never type into each other's
+# windows (keys go to whichever window has focus).
+#
 # With the seat up, run the build with QT_QPA_PLATFORM=wayland and a scratch XDG_DATA_HOME,
 # then:
 #   keys:        wtype -s 600 -M ctrl -k k -m ctrl -s 600
@@ -16,7 +19,7 @@
 # Background tabs are frozen: read a tab's page state after switching to it.
 set -euo pipefail
 
-state="${XDG_RUNTIME_DIR:?}/nds-ui-seat"
+state="${XDG_RUNTIME_DIR:?}/${NDS_UI_SEAT:-nds-ui-seat}"
 
 case "${1:-}" in
 start)
@@ -34,7 +37,8 @@ start)
         display="$(comm -13 <(printf '%s\n' "$before") <(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | sort) | head -1)"
         sock="$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*."$(cat "$state/pid")".sock 2>/dev/null | head -1 || true)"
         if [ -n "$display" ] && [ -n "$sock" ]; then
-            printf 'WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n' "$display" "$sock" | tee "$state/env"
+            # Absolute, so a test that points XDG_RUNTIME_DIR elsewhere still finds the seat.
+            printf 'WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n' "$XDG_RUNTIME_DIR/$display" "$sock" | tee "$state/env"
             exit 0
         fi
         sleep 0.1

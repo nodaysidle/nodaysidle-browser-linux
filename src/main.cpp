@@ -26,6 +26,7 @@
 #include "backend.h"
 #include "importer.h"
 #include "prefs.h"
+#include "sitedata.h"
 #include "theme.h"
 #include "vault.h"
 
@@ -186,6 +187,7 @@ int main(int argc, char *argv[]) {
     profile->setUrlRequestInterceptor(adBlocker);
     adBlocker->setHttpsOnly(prefs.httpsOnly());
     QObject::connect(&prefs, &Preferences::changed, adBlocker, [adBlocker, &prefs] { adBlocker->setHttpsOnly(prefs.httpsOnly()); });
+    auto *siteData = new SiteData(profile, profile);
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written
     // to disk until the person presses Save in the shelf.
@@ -228,6 +230,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("prefs", &prefs);
     engine.rootContext()->setContextProperty("appProfile", profile);
     engine.rootContext()->setContextProperty("adBlocker", adBlocker);
+    engine.rootContext()->setContextProperty("siteData", siteData);
     engine.rootContext()->setContextProperty("vault", &vault);
     engine.rootContext()->setContextProperty("importer", &importer);
 

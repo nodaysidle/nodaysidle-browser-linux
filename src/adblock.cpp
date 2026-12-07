@@ -458,6 +458,18 @@ void AdBlocker::allowHttp(const QString &urlOrHost) {
     m_upgrades.remove(host);
 }
 
+QStringList AdBlocker::httpAllowedHosts() const {
+    QMutexLocker locker(&m_mutex);
+    return QStringList(m_httpAllowed.cbegin(), m_httpAllowed.cend());
+}
+
+void AdBlocker::forgetHttp(const QString &host) {
+    const QString normalized = normalizeHost(host);
+    QMutexLocker locker(&m_mutex);
+    m_httpAllowed.remove(normalized);
+    m_upgrades.remove(normalized);
+}
+
 bool AdBlocker::isHttpAllowed(const QString &urlOrHost) const {
     QMutexLocker locker(&m_mutex);
     return m_httpAllowed.contains(normalizeHost(urlOrHost));

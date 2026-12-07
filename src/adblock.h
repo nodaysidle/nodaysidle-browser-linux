@@ -86,6 +86,9 @@ public:
     // Lets the host load over http until the browser quits.
     Q_INVOKABLE void allowHttp(const QString &urlOrHost);
     Q_INVOKABLE bool isHttpAllowed(const QString &urlOrHost) const;
+    // Hosts given "Continue over HTTP" this session, and the way to take one back.
+    Q_INVOKABLE QStringList httpAllowedHosts() const;
+    Q_INVOKABLE void forgetHttp(const QString &host);
     // Decides what happens to a page request over http, without a request object, so it can be
     // tested: Upgrade (to the returned https address), Allow, or Block (the https address sent
     // the browser back to http: a loop).

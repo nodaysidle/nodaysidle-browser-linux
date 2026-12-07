@@ -71,8 +71,28 @@ dependency without the owner's yes, renderer sandbox on, zero telemetry.
   on `pushState`; a new-window request with no view removes its tab instead of leaving a blank
   one.
 
+- **Features (harness `dev/`, contracts in `dev/contracts/`):**
+  - F04 per-site zoom on a new settings store (`src/prefs.{h,cpp}`, `settings.json`, 0600,
+    debounced, corrupt file set aside, unreadable file never overwritten). Repair round 1
+    after evaluation (IPv6 hosts, three weak checks). Ctrl+=/Ctrl+0 run with real keys.
+  - F05 Ctrl+K tab switcher (`src/TabSwitcher.qml`) with QtQuickTest tests in `tests/qml/`.
+  - F06 HTTPS-only, on by default: upgrade in the interceptor, local names and IPs exempt,
+    loop stop, a bar with "Continue over HTTP" (session allow per host), no green badge
+    for a failed load.
+  - F04 (after repair round 1), F05 and F06 passed independent evaluation on `5f6ff9a`
+    (`artifacts/20261207_204022_5b21b49/eval/`).
+  - F07 clear cookies and site data (`src/sitedata.{h,cpp}`, site info). A site is its
+    registrable domain (Qt's Public Suffix List plus the implicit `*` rule). Order: unregister
+    service workers in the site's tabs, discard the tabs, clear each origin's storage from an
+    empty page made there, delete cookies and permissions, reload. An adversarial TLS fixture
+    proves it, including a `pagehide` write-back and a restart (contract `dev/CONTRACT.md`).
+- **Headless UI seat** (`scripts/ui-seat.sh`, `NDS_UI_SEAT=<name>` for a separate one): a private
+  headless sway. Two runs on one seat type into each other's windows. Keys come from
+  `wtype -s 400 … -s 400`, screenshots from `grim`, and buttons are pressed over AT-SPI. The
+  real QML runs without touching the desktop. The trail learning says why.
+
 ## Changed, not exercised at runtime (owner checklist)
-Driving QML controls needs a real seat, so these were built and linted but not clicked:
+The headless seat can now run these. Until they are run, they stay on the owner's list:
 1. Download a file: the shelf shows it, Save writes it to Downloads, the progress and "done"
    states change, Dismiss on a running download cancels it.
 2. Dismiss a certificate warning (`https://self-signed.badssl.com/`): the lock stays red.
@@ -89,9 +109,10 @@ Driving QML controls needs a real seat, so these were built and linted but not c
 Push, release and install wait for the owner's yes.
 
 ## Left
-- Features from the competitor gap (`/tmp/swarm.EyZu/features.out.md`, ranked): per-site zoom,
-  tab switcher, clear site data, HTTPS-only, settings panel with privacy toggles, private window,
-  link hints.
+- F07 needs its independent evaluation. Then F08 settings panel, F09 link hints and F10
+  private window; their order and scope are in `dev/FEATURES.json`.
+- F05 has no tests for PageUp/PageDown, Tab/Shift+Tab or the width clamp (evaluator note).
+- Run the owner checklist above in the headless seat.
 - Release notes for the next version; push/release/install need the owner's yes.
 
 ## Lost record
@@ -101,7 +122,11 @@ audit this session instead of being guessed.
 
 ## Key files
 `src/Main.qml` (3.2k lines: window, tabs, panels), `src/backend.{h,cpp}`, `src/vault.{h,cpp}`,
-`src/adblock.{h,cpp}`, `src/login.js`, `src/theme.cpp`, `tests/checks.cpp`, `scripts/validate.sh`.
+`src/adblock.{h,cpp}` (request interceptor: blocking + HTTPS-only), `src/prefs.{h,cpp}`,
+`src/TabSwitcher.qml`, `src/sitedata.{h,cpp}`, `scripts/ui-seat.sh`, `src/login.js`, `src/theme.cpp`, `tests/checks.cpp`, `scripts/validate.sh`.
+
+## Open questions
+- None blocking. Push, release and install need the owner's yes.
 
 ## Pitfalls (carried over, still true)
 - The app is single-instance per profile: `instance.lock` in the data dir owns it, and the socket
@@ -111,4 +136,6 @@ audit this session instead of being guessed.
   Never `pkill -f` on the binary name; it matches your own shell.
 - QML is compiled into the binary: run the fresh build, not the installed one.
 - `WebEngineView` has `recentlyAudible`, no `audible`. Check `plugins.qmltypes` before binding.
+- Background tabs are frozen: DevTools reads stale state until the tab is shown. In the
+  headless seat `document.hasFocus()` is always false, so use a keydown listener instead.
 - SIGSEGV on a renderer is swallowed by Chromium's handler; test crash handling with SIGKILL.

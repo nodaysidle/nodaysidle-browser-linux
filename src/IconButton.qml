@@ -9,6 +9,8 @@ Rectangle {
     property string icon: "back"
     property string label: ""
     property string accessibleName: ""
+    // What pressing it will do, when the name alone does not say (read after the name).
+    property string accessibleDescription: ""
     property bool active: false
     property bool stealFocusOnClick: false
     property int cornerRadius: 4
@@ -33,6 +35,7 @@ Rectangle {
     activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button
     Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : (root.label.length > 0 ? root.label : root.icon)
+    Accessible.description: root.accessibleDescription
     Accessible.onPressAction: if (root.enabled) root.clicked()
 
     Keys.onPressed: function(event) {

@@ -5,6 +5,7 @@
 #include "adblock.h"
 #include "backend.h"
 #include "prefs.h"
+#include "sitedata.h"
 #include "theme.h"
 
 #include <QClipboard>
@@ -346,6 +347,53 @@ void adblockChecks() {
     check(blocker.listFiles() == 1, QString("one list file counted, got %1").arg(blocker.listFiles()));
 }
 
+// --- Clear site data: what one "site" covers -------------------------------------------
+
+void siteDataChecks() {
+    SiteData sites(nullptr);
+    const QList<QPair<const char *, const char *>> siteOf = {
+        {"https://mail.example.com/inbox", "example.com"},
+        {"https://a.b.example.co.uk/", "example.co.uk"},
+        {"https://Example.COM./", "example.com"},
+        {"https://foo.github.io/page", "foo.github.io"},  // a public suffix's subdomain is its own site
+        {"https://github.io/", "github.io"},              // a suffix opened directly is only itself
+        {"https://x.vercel.app/", "x.vercel.app"},
+        {"http://localhost:3000/", "localhost"},
+        {"http://nas.lan/", "nas.lan"},                   // an unlisted ending is still a suffix
+        {"https://a.b.corp.internal/", "corp.internal"},
+        {"https://site.example/", "site.example"},
+        {"http://192.168.1.1/", "192.168.1.1"},
+        {"http://[::1]:8080/", "::1"},
+        {"file:///etc/passwd", ""},
+        {"qrc:/home.html", ""},
+        {"about:blank", ""},
+    };
+    for (const auto &[url, site] : siteOf)
+        checkEq(sites.siteFor(url), site, QString("site of %1").arg(url));
+
+    check(sites.inSite("https://a.b.example.com/x", "example.com"), "a deep subdomain is in the site");
+    check(sites.inSite("example.com", "example.com"), "a bare host is in its own site");
+    check(!sites.inSite("https://notexample.com/", "example.com"), "a name that only ends the same is not");
+    check(!sites.inSite("https://bar.github.io/", "foo.github.io"), "a sibling on a shared suffix is not");
+    check(!sites.inSite("https://foo.github.io/", "github.io"), "a suffix site does not take its subdomains");
+    check(!sites.inSite("http://10.1.1.1/", "1.1.1"), "an IP address has no subdomains");
+    check(!sites.inSite("http://printer.lan/", "nas.lan"), "two names under an unlisted ending are two sites");
+    check(!sites.inSite("file:///home/example.com", "example.com"), "a file address is in no site");
+
+    const QStringList origins = sites.storageOrigins(
+        "example.com", {"https://mail.example.com/inbox?x=1#y", "http://user:pw@www.example.com:8080/a", "https://other.com/"});
+    for (const char *want : {"https://mail.example.com", "http://www.example.com:8080", "https://example.com",
+                             "https://www.example.com"})
+        check(origins.contains(want), QString("storage origin %1 listed (got %2)").arg(want, origins.join(' ')));
+    check(origins.size() == 4, QString("no other origin listed, got %1").arg(origins.join(' ')));
+    const QStringList local = sites.storageOrigins("localhost", {"http://localhost:3000/app"});
+    check(local == QStringList({"http://localhost:3000", "https://localhost"}),
+          QString("a dotless site gets no www, got %1").arg(local.join(' ')));
+    check(sites.storageOrigins("", {"https://example.com/"}).isEmpty(), "no site, no origins");
+    check(sites.cookieCount("example.com") == 0 && sites.clearSite("example.com") == 0,
+          "without a profile nothing is counted or cleared");
+}
+
 // --- HTTPS-only ----------------------------------------------------------------------
 
 void httpsOnlyChecks() {
@@ -482,6 +530,7 @@ int main(int argc, char **argv) {
     prefsChecks(dataDir);
     adblockChecks();
     httpsOnlyChecks();
+    siteDataChecks();
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)

@@ -187,6 +187,127 @@ ApplicationWindow {
     // Set by showUndo(); the toast then carries an Undo button.
     property var undoAction: null
 
+    // Clear site data. The site's tabs are discarded first, so nothing of theirs runs; then each
+    // origin's page storage is cleared from an empty page made at that origin (no request is
+    // sent and none of the site's scripts run), then the cookies go and the tabs reload.
+    property var siteClear: null
+    property int siteDataTick: 0
+
+    // Repeater items and the Loader item are typed QQuickItem/QObject to the linter.
+    // qmllint disable missing-property
+    function clearSiteData(site) {
+        if (siteClear || !site)
+            return;
+        const open = [];
+        const views = [];
+        for (let i = 0; i < tabsModel.count; ++i) {
+            const view = webViewRepeater.itemAt(i);
+            if (view && siteData.inSite(view.url.toString(), site)) {
+                open.push(view.url.toString());
+                views.push(view);
+                // A frozen page runs no script: wake it for the service worker step.
+                view.unregistering = true;
+                view.runJavaScript(swUnregisterScript, WebEngineScript.ApplicationWorld);
+            }
+        }
+        siteClear = { site: site, origins: siteData.storageOrigins(site, open), next: 0, views: views,
+                      waiting: views.slice(), started: Date.now() };
+        if (views.length > 0)
+            swUnregisterPoll.start();
+        else
+            discardSiteTabs();
+    }
+
+    // Only a page loaded from the network can reach its origin's service workers (the empty
+    // clearing page cannot), so the site's open pages unregister them, out of the page's reach.
+    // The registration is gone once the discard leaves it no page.
+    readonly property string swUnregisterScript: "(async () => { try {"
+        + " for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();"
+        + " } catch (e) {} self.__ndWorkersGone = true; })(); true"
+
+    function pollSiteWorkers() {
+        const job = siteClear;
+        if (!job)
+            return;
+        if (job.waiting.length === 0 || Date.now() - job.started > 3000) {
+            swUnregisterPoll.stop();
+            discardSiteTabs();
+            return;
+        }
+        for (const view of job.waiting.slice()) {
+            if (!view || view.unregistering === undefined) {
+                job.waiting.splice(job.waiting.indexOf(view), 1);
+                continue;
+            }
+            view.runJavaScript("self.__ndWorkersGone === true", WebEngineScript.ApplicationWorld, function(done) {
+                const at = job.waiting.indexOf(view);
+                if (done && at >= 0)
+                    job.waiting.splice(at, 1);
+            });
+        }
+    }
+
+    function discardSiteTabs() {
+        const job = siteClear;
+        for (const view of job.views) {
+            if (!view || view.unregistering === undefined)
+                continue;
+            view.clearing = true;
+            view.unregistering = false;
+        }
+        siteClearer.active = true;
+    }
+
+    function nextSiteClearOrigin() {
+        const job = siteClear;
+        const clearer = siteClearer.item;
+        if (!job || !clearer)
+            return;
+        if (job.next >= job.origins.length) {
+            finishSiteClear();
+            return;
+        }
+        const token = "nd-cleared-" + job.next;
+        clearer.loadHtml(siteClearScript.replace("TOKEN", token), job.origins[job.next] + "/");
+        job.next++;
+        clearer.waitingFor = token;
+        siteClearWatchdog.restart();
+    }
+
+    function finishSiteClear() {
+        const job = siteClear;
+        siteClearWatchdog.stop();
+        const cookies = siteData.clearSite(job.site);
+        const allowed = adBlocker.httpAllowedHosts();
+        for (let i = 0; i < allowed.length; ++i)
+            if (siteData.inSite(allowed[i], job.site))
+                adBlocker.forgetHttp(allowed[i]);
+        for (let j = 0; j < job.views.length; ++j) {
+            const view = job.views[j];
+            // A tab closed meanwhile is already gone.
+            if (!view || view.clearing === undefined)
+                continue;
+            view.discarded = true;
+            view.clearing = false;
+        }
+        siteClear = null;
+        siteClearer.active = false;
+        showUndo("Cleared " + job.site + ": " + cookies + (cookies === 1 ? " cookie" : " cookies")
+                 + " and the storage of " + job.origins.length + (job.origins.length === 1 ? " origin." : " origins."), null);
+    }
+    // qmllint enable missing-property
+
+    // The empty icon stops the page asking the site for /favicon.ico (with its cookies).
+    readonly property string siteClearScript: "<!doctype html><title></title><link rel=icon href='data:,'><script>(async () => {"
+        + "try { localStorage.clear(); } catch (e) {}"
+        + "try { sessionStorage.clear(); } catch (e) {}"
+        + "try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}"
+        + "try { for (const d of await indexedDB.databases()) await new Promise(done => {"
+        + " const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = done; }); } catch (e) {}"
+        + "try { const root = await navigator.storage.getDirectory();"
+        + " for await (const name of root.keys()) await root.removeEntry(name, { recursive: true }); } catch (e) {}"
+        + "document.title = 'TOKEN'; })();</script>"
+
     function showUndo(message, action) {
         undoAction = action;
         toastText.text = message;
@@ -1511,6 +1632,12 @@ ApplicationWindow {
                         focus: true
                         margins: 8
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                        // The registrable domain (mail.example.co.uk -> example.co.uk) a clear covers.
+                        readonly property string site: siteData.siteFor(addressBar.activeUrlStr)
+                        readonly property int cookies: site.length > 0 && visible ? siteData.cookieCount(site) + appWindow.siteDataTick * 0 : 0
+                        // Clearing signs the person out: the first press only says so.
+                        property bool clearConfirm: false
+                        onClosed: clearConfirm = false
 
                         background: Rectangle {
                             color: theme.surface
@@ -1611,6 +1738,56 @@ ApplicationWindow {
                                     siteInfoPopup.close();
                                     backend.openPath(adBlocker.listsDirectory);
                                 }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: theme.line
+                                visible: siteInfoPopup.site.length > 0
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: siteInfoPopup.site.length > 0
+                                text: siteInfoPopup.clearConfirm
+                                      ? "Signs you out of " + siteInfoPopup.site + " and its subdomains, and closes their open pages' unsaved state. The browser cache is kept."
+                                      : siteInfoPopup.cookies + (siteInfoPopup.cookies === 1 ? " cookie" : " cookies") + " stored by " + siteInfoPopup.site + "."
+                                textFormat: Text.PlainText
+                                color: siteInfoPopup.clearConfirm ? theme.textStrong : theme.mutedText
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+
+                            IconButton {
+                                visible: siteInfoPopup.site.length > 0
+                                Layout.fillWidth: true
+                                label: siteInfoPopup.clearConfirm ? "Press again to clear" : "Clear cookies and site data"
+                                accessibleName: siteInfoPopup.clearConfirm
+                                                ? "Confirm: clear cookies and site data for " + siteInfoPopup.site
+                                                : "Clear cookies and site data for " + siteInfoPopup.site
+                                accessibleDescription: siteInfoPopup.clearConfirm
+                                                       ? "Signs you out of " + siteInfoPopup.site + " and its subdomains and reloads their open pages."
+                                                       : siteInfoPopup.cookies + " cookies stored. Asks once more before clearing."
+                                active: siteInfoPopup.clearConfirm
+                                enabled: appWindow.siteClear === null
+                                cornerRadius: appWindow.cornerRadius
+                                onClicked: {
+                                    if (!siteInfoPopup.clearConfirm) {
+                                        siteInfoPopup.clearConfirm = true;
+                                        clearConfirmTimer.restart();
+                                        return;
+                                    }
+                                    var site = siteInfoPopup.site;
+                                    siteInfoPopup.close();
+                                    appWindow.clearSiteData(site);
+                                }
+                            }
+
+                            Timer {
+                                id: clearConfirmTimer
+                                interval: 5000
+                                onTriggered: siteInfoPopup.clearConfirm = false
                             }
                         }
                     }
@@ -2293,7 +2470,15 @@ ApplicationWindow {
                         WebEngineView {
                             id: webView
                             anchors.fill: parent
-                            visible: index === currentTabIndex
+                            visible: index === currentTabIndex && !clearing
+                            // Clear site data discards the tab (no unload handler runs, so the
+                            // page cannot write its data back) while its site is cleared.
+                            property bool clearing: false
+                            // Kept running (even hidden) while its service workers are removed.
+                            property bool unregistering: false
+                            // Discarded by a clear while in the background: it reloads when shown.
+                            property bool discarded: false
+                            onVisibleChanged: if (visible) discarded = false
                             // This tab's own permission request, if the page is asking.
                             property var permissionRequest: null
                             // Set when QtWebEngine rejected a certificate while this tab was loading.
@@ -2311,8 +2496,11 @@ ApplicationWindow {
                             property int crashExitCode: 0
                             // Hidden tabs freeze so memory and CPU do not grow with tab count,
                             // but a tab that has been making sound keeps running.
-                            lifecycleState: visible || recentlyAudible ? WebEngineView.LifecycleState.Active
-                                                                      : WebEngineView.LifecycleState.Frozen
+                            // QtWebEngine refuses to discard a page that is still shown, so the
+                            // discard waits on `visible` itself, not on the flag that hides it.
+                            lifecycleState: (clearing || discarded) && !visible ? WebEngineView.LifecycleState.Discarded
+                                            : visible || recentlyAudible || unregistering ? WebEngineView.LifecycleState.Active
+                                            : WebEngineView.LifecycleState.Frozen
                             // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
                             Component.onCompleted: url = model.url
                             profile: appProfile
@@ -3423,6 +3611,45 @@ ApplicationWindow {
                 appWindow.undoAction = null;
             }
         }
+    }
+
+    Timer {
+        id: swUnregisterPoll
+        interval: 100
+        repeat: true
+        onTriggered: appWindow.pollSiteWorkers()
+    }
+
+    Loader {
+        id: siteClearer
+        active: false
+        sourceComponent: WebEngineView {
+            property string waitingFor: ""
+            visible: false
+            width: 1
+            height: 1
+            profile: appProfile
+            settings.javascriptCanOpenWindows: false
+            onTitleChanged: {
+                if (waitingFor.length > 0 && title === waitingFor) {
+                    waitingFor = "";
+                    appWindow.nextSiteClearOrigin();
+                }
+            }
+        }
+        onLoaded: appWindow.nextSiteClearOrigin()
+    }
+
+    // An origin whose page never answers does not hold the rest up.
+    Timer {
+        id: siteClearWatchdog
+        interval: 5000
+        onTriggered: appWindow.nextSiteClearOrigin()
+    }
+
+    Connections {
+        target: siteData
+        function onChanged() { appWindow.siteDataTick++; }
     }
 
     // Connect Backend Signals to UI

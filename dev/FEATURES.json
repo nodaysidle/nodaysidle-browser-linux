@@ -81,8 +81,8 @@
     {
       "id": "F07",
       "title": "Clear site data",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "CONTRACT.md",
       "code_revision": null,
       "evidence": [],
       "note": "Delete this site's cookies, permissions and open-tab storage from site info."

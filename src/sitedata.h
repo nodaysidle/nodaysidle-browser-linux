@@ -1,0 +1,61 @@
+#pragma once
+
+#include <QHash>
+#include <QNetworkCookie>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <memory>
+
+class QQuickWebEngineProfile;
+class QWebEngineCookieStore;
+class SuffixProbe;
+
+// What a site has stored in the profile, and the way to remove it. A site is the registrable
+// domain of an address (mail.example.co.uk -> example.co.uk), as in Chrome's and Firefox's
+// "site data": it covers the domain and all of its subdomains, and never a public suffix
+// (github.io, co.uk), so one site's clear cannot reach another's data.
+//
+// Cookies and permissions are removed here. Page storage (localStorage, IndexedDB, Cache
+// Storage, service workers, OPFS) has no per-site API in QtWebEngine: the window clears it per
+// origin from a page that runs none of the site's scripts, for the origins storageOrigins()
+// lists.
+class SiteData : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SiteData(QQuickWebEngineProfile *profile, QObject *parent = nullptr);
+    ~SiteData() override;
+
+    // The site an http(s) address belongs to; empty for any other address.
+    Q_INVOKABLE QString siteFor(const QString &url) const;
+    // Whether an address (or a bare host) is the site or one of its subdomains.
+    Q_INVOKABLE bool inSite(const QString &urlOrHost, const QString &site) const;
+    // Cookies stored for the site, counting every subdomain.
+    Q_INVOKABLE int cookieCount(const QString &site) const;
+    // Origins whose page storage a clear should reach: the site and www, the hosts its cookies
+    // name, and the origins of the given open addresses that are in the site.
+    Q_INVOKABLE QStringList storageOrigins(const QString &site, const QStringList &openUrls) const;
+    // Deletes the site's cookies and resets the permissions given to it; returns the cookies
+    // deleted.
+    Q_INVOKABLE int clearSite(const QString &site);
+
+    QString registrableDomain(const QString &host) const;
+    static QString hostOf(const QString &urlOrHost);
+
+signals:
+    void changed();
+
+private:
+    static QString key(const QNetworkCookie &cookie);
+    static QString cookieHost(const QNetworkCookie &cookie);
+    static bool hostInSite(const QString &host, const QString &site, bool subdomains);
+    bool hasSubdomains(const QString &site) const;
+
+    QQuickWebEngineProfile *m_profile;
+    QWebEngineCookieStore *m_store;
+    std::unique_ptr<SuffixProbe> m_suffixes;
+    QHash<QString, QNetworkCookie> m_cookies;
+    QTimer m_notify;
+};
