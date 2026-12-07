@@ -135,16 +135,20 @@ Push, release and install wait for the owner's yes.
     left the site and lost by a page redirecting while it parses; the branch review found http
     origins never cleared. Repair 2 (`0a736d4`, the last allowed round) fixes all three; its
     evaluation is running. If it fails, stop and hand F07 to the owner.
-  - F08: round 1 passed C01–C08; repair 1 (`c84f73b`) makes the custom-search refusal readable
-    by screen readers. The "missing focus ring" was a seat artifact (see the contract).
+  - F08: PASS (evaluated on `13a4c03`, `artifacts/eval-r1-13a4c03/`).
   - F09: round 1 reproduced C01–C11 but found the overlay can be removed by the page, covered
     links past 400 got labels, keyup of the last letter reaches the page, the click point can
     be raced, iframe covers are not checked (review), and Alt+F→Alt+Shift+F cancels. A builder
     agent is repairing in its own worktree from `0a736d4`.
-  - F10: round 1 passed C01–C08; repair 1 (`3635dd5`, `13a4c03`) keeps QML and Mesa caches off
-    disk and names `~/.pki/nssdb` as the one shared file. Evaluation of the F08 and F10 repairs
-    is running.
-- The owner checklist below is being run on a seat by a test agent.
+  - F10: PASS (evaluated on `13a4c03`).
+- Owner checklist run on `3635dd5` (`artifacts/checklist-3635dd5/`): 5 of 6 passed. Download
+  Dismiss never removed the row, and find moved to the next match on every tab switch; both
+  fixed in `6a6c02a` and re-checked on the seat.
+- **Owner action:** the checklist agent's first keyring probe wrote one item (label `probe`,
+  attribute `k`=`v`) into the owner's real login keyring, because its private bus had no HOME.
+  It was left alone; `secret-tool search k v` shows it, `secret-tool clear k v` removes it.
+  Report: `artifacts/checklist-3635dd5/INCIDENT-keyring-probe.txt`. Test runs must set HOME and
+  every XDG dir on `dbus-run-session` itself, not inside it.
 - Every `wtype`/`grim` call must set the seat's absolute `WAYLAND_DISPLAY` in that same command;
   the default one is the owner's desktop. The headless window loses activation when a wtype
   call ends: take focus screenshots while a wtype call is still running.
