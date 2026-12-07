@@ -1040,20 +1040,21 @@ static QQuickItem *pageInputItem(QQuickItem *view) {
     return nullptr;
 }
 
-bool Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
+QString Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
+    const QString refused = QStringLiteral("refused");
     if (!item || !item->isVisible() || !item->window())
-        return false;
+        return refused;
     if (!(x >= 0 && y >= 0 && x < item->width() && y < item->height()))
-        return false;
+        return refused;
     // Delivered to the page's own input item, not through the window: whatever the browser
     // draws over the page there (a permission prompt, a bar) cannot receive this click.
     QQuickItem *input = pageInputItem(item);
     if (!input)
-        return false;
+        return QStringLiteral("noinput");
     QQuickWindow *window = item->window();
     const QPointF local = input->mapFromItem(item, QPointF(x, y));
     if (!input->contains(local))
-        return false;
+        return refused;
     const QPointF scene = item->mapToScene(QPointF(x, y));
     const QPointF global = window->mapToGlobal(scene);
     // A fresh timestamp per event, so two hint clicks on one spot are never read as a double click.
@@ -1065,7 +1066,7 @@ bool Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
     send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
     send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
     send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
-    return true;
+    return QStringLiteral("clicked");
 }
 
 bool Backend::openPrivateWindow(const QString &url) {

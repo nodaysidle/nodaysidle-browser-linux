@@ -156,6 +156,13 @@ ApplicationWindow {
     property var hintsView: null
     property int hintsSeq: 0
     property var hintsPendingKeys: []
+    // A complete label waits for its key's release before it is committed.
+    property bool hintsChosen: false
+    property int hintsCommitSeq: -1
+    // Hints are over, but the catcher holds the keyboard until the keys pressed on it are up.
+    property bool hintsDraining: false
+    // Keys pressed on the catcher and not yet released, by key code.
+    property var hintsHeld: ({})
     property bool historyVisible: false
     property bool passwordsVisible: false
     property bool settingsVisible: false
@@ -623,6 +630,9 @@ ApplicationWindow {
     // on screen and being typed in keeps the keyboard; the field of a panel that just closed
     // is still the focus item but no longer visible, and does not.
     function focusPage() {
+        // Link hints hold the keyboard; a focusPage queued before they started must not take it.
+        if (hintsActive || hintsDraining)
+            return;
         var held = appWindow.activeFocusItem;
         var inSettings = false;
         for (let node = held; node; node = node.parent) {
@@ -724,8 +734,17 @@ ApplicationWindow {
             return;
         var m;
         try { m = JSON.parse(message.slice(vault.nonce.length)); } catch (e) { return; }
+        // The hints script: the page removed its overlay twice, so hints are off and the
+        // keyboard goes back. Only for the session that started it (its seq).
+        if (m && m.t === "hints") {
+            if (hintsActive && view === hintsView && m.seq === hintsSeq) {
+                closeHints(true);
+                backend.notice("This page removed the link hints");
+            }
+            return;
+        }
         var pageUrl = view.url.toString();
-        var mine = pendingLogin !== null && pendingLogin.view === view;
+        var mine =pendingLogin !== null && pendingLogin.view === view;
         // While a tab loads another site, view.url already names the destination but the old
         // page still runs. Its fill and save requests are dropped unless the document that
         // sent them (m.o, its own location.origin) is the site the tab shows.
@@ -1094,11 +1113,16 @@ ApplicationWindow {
         if (siteInfoPopup.visible)
             siteInfoPopup.close();
         if (hintsActive && hintsView === v && hintsNewTab === inNewTab) {
-            closeHints(true);
+            // The F of this Alt+F is still down: its release must not reach the page.
+            closeHints(true, Qt.Key_F);
             return;
         }
+        // Switching mode (Alt+F, then Alt+Shift+F) or starting again while the last hints wait
+        // for a key's release: the keyboard stays with the catcher, the page is never focused
+        // in between (a queued focusPage would take it and cancel the new hints).
         if (hintsActive)
-            closeHints(false);
+            resetHints(true);
+        endHintDrain(false);
         var seq = ++hintsSeq;
         hintsView = v;
         hintsNewTab = inNewTab;
@@ -1112,7 +1136,8 @@ ApplicationWindow {
             return;
         }
         hintsActive = true;
-        var opts = JSON.stringify({ newTab: inNewTab });
+        // The nonce and seq come back on the console channel if the page takes the overlay away.
+        var opts = JSON.stringify({ newTab: inNewTab, nonce: vault.nonce, seq: seq });
         var script = "if (!window.__ndHints) {\n" + hintsSource + "\n}\nwindow.__ndHints.start(" + opts + ");";
         v.runJavaScript(script, WebEngineScript.ApplicationWorld, function(res) {
             if (seq !== hintsSeq || !hintsActive || hintsView !== v)
@@ -1141,7 +1166,7 @@ ApplicationWindow {
     }
 
     function hintKey(ch) {
-        if (!hintsActive || !hintsView)
+        if (!hintsActive || !hintsView || hintsChosen)
             return;
         if (!hintsReady) {
             hintsPendingKeys = hintsPendingKeys.concat([ch]);
@@ -1156,7 +1181,7 @@ ApplicationWindow {
     }
 
     function hintBackspace() {
-        if (!hintsActive || !hintsView)
+        if (!hintsActive || !hintsView || hintsChosen)
             return;
         if (!hintsReady) {
             hintsPendingKeys = hintsPendingKeys.concat(["BACKSPACE"]);
@@ -1171,7 +1196,7 @@ ApplicationWindow {
     }
 
     function hintConfirm() {
-        if (!hintsActive || !hintsView)
+        if (!hintsActive || !hintsView || hintsChosen)
             return;
         if (!hintsReady) {
             hintsPendingKeys = hintsPendingKeys.concat(["ENTER"]);
@@ -1185,6 +1210,9 @@ ApplicationWindow {
         });
     }
 
+    // Results of a letter, Backspace or Enter. A complete label is only chosen here; it is
+    // committed (clicked, focused, opened) once every key held on the catcher is released, so no
+    // key-up of the label letter or Enter reaches the page.
     function handleHintResult(seq, view, res) {
         if (seq !== hintsSeq || !hintsActive || hintsView !== view)
             return;
@@ -1192,49 +1220,131 @@ ApplicationWindow {
             closeHints(true);
             return;
         }
+        if (res.status === "busy")
+            return;
         if (res.status === "filter") {
             hintsPrefix = res.typed || "";
             hintsCount = res.remaining || 0;
             return;
         }
-        var pageUrl = view.url.toString();
-        var targetUrl = res.url || "";
-        hintsSeq++;
-        hintsActive = false;
-        hintsReady = false;
-        hintsCount = 0;
-        hintsPrefix = "";
-        hintsPendingKeys = [];
-        hintsView = null;
-        if (res.status === "openNewTab") {
-            if (canOpenHintUrl(targetUrl, pageUrl)) {
-                newTab(targetUrl);
-                return;
-            }
+        if (res.status === "chosen") {
+            hintsChosen = true;
+            hintsPendingKeys = [];
+            if (Object.keys(hintsHeld).length === 0)
+                commitHint();
+            else
+                hintReleaseTimer.restart();
         }
-        if (view !== activeView)
-            return;
-        view.forceActiveFocus();
-        // Zoom scales CSS pixels to the view's own; clickAt refuses a point outside the view.
-        if (res.status === "activated" && res.kind === "point"
-                && !backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor))
-            view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
     }
 
-    function closeHints(refocusPage) {
+    function commitHint() {
+        if (!hintsActive || !hintsChosen || !hintsView || hintsCommitSeq === hintsSeq)
+            return;
+        hintReleaseTimer.stop();
+        hintsCommitSeq = hintsSeq;
+        var seq = hintsSeq;
+        var v = hintsView;
+        v.runJavaScript("window.__ndHints ? window.__ndHints.commit() : null",
+                        WebEngineScript.ApplicationWorld, function(res) {
+            finishHint(seq, v, res);
+        });
+    }
+
+    function hintRefusal(reason) {
+        if (reason === "covered")
+            return "That link is covered";
+        if (reason === "offscreen")
+            return "That link is out of view";
+        return "That link is gone";
+    }
+
+    function finishHint(seq, view, res) {
+        if (seq !== hintsSeq || !hintsActive || hintsView !== view)
+            return;
+        var status = res ? res.status : "inactive";
+        var pageUrl = view.url.toString();
+        var targetUrl = (res && res.url) || "";
+        // The page script cleared its overlay itself, or clears it once the click below arrives.
+        resetHints(false);
+        if (status === "openNewTab" && canOpenHintUrl(targetUrl, pageUrl)) {
+            endHintDrain(false);
+            newTab(targetUrl);
+            return;
+        }
+        if (status === "refused") {
+            backend.notice(hintRefusal(res.reason));
+            drainThenFocusPage();
+            return;
+        }
+        if (status !== "activated" || view !== activeView) {
+            if (!view.crashed)
+                view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
+            drainThenFocusPage();
+            return;
+        }
+        endHintDrain(false);
+        view.forceActiveFocus();
+        if (res.kind !== "point")
+            return;
+        // Zoom scales CSS pixels to the view's own. Only a missing input item falls back to a
+        // script click; a point clickAt refuses (outside the view) is not clicked at all.
+        var sent = backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
+        if (sent === "noinput") {
+            view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
+        } else if (sent !== "clicked") {
+            view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
+            backend.notice(hintRefusal("offscreen"));
+        }
+    }
+
+    // Ends the hints session without touching the keyboard focus.
+    function resetHints(clearPage) {
         var v = hintsView;
         var wasActive = hintsActive;
-        var hadFocus = hintKeyCatcher.activeFocus;
         hintsSeq++;
         hintsActive = false;
         hintsReady = false;
+        hintsChosen = false;
         hintsCount = 0;
         hintsPrefix = "";
         hintsPendingKeys = [];
         hintsView = null;
-        if (v && wasActive && !v.crashed)
+        hintReleaseTimer.stop();
+        if (clearPage && v && wasActive && !v.crashed)
             v.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
-        if (refocusPage || hadFocus)
+    }
+
+    // heldKey: a key whose press ended hints through a Shortcut (Escape, the F of Alt+F), so the
+    // catcher never saw it go down; its release is waited for like the others.
+    function closeHints(refocusPage, heldKey) {
+        var hadFocus = hintKeyCatcher.activeFocus;
+        resetHints(true);
+        if (!refocusPage && !hadFocus) {
+            endHintDrain(false);
+            return;
+        }
+        if (heldKey && hadFocus)
+            hintsHeld[heldKey] = true;
+        drainThenFocusPage();
+    }
+
+    // The catcher keeps the keyboard until every key pressed on it is released (or 500 ms
+    // pass), then the page gets it: the page never sees a key-up whose key-down it did not get.
+    function drainThenFocusPage() {
+        if (hintKeyCatcher.activeFocus && Object.keys(hintsHeld).length > 0) {
+            hintsDraining = true;
+            hintReleaseTimer.restart();
+            return;
+        }
+        endHintDrain(true);
+    }
+
+    function endHintDrain(refocusPage) {
+        hintsDraining = false;
+        hintsHeld = ({});
+        if (!hintsActive)
+            hintReleaseTimer.stop();
+        if (refocusPage)
             Qt.callLater(focusPage);
     }
 
@@ -1414,7 +1524,7 @@ ApplicationWindow {
         case "quit": quitPromptVisible = false; break;
         case "tabSwitcher": tabSwitcher.close(); break;
         case "siteInfo": siteInfoPopup.close(); break;
-        case "hints": closeHints(true); break;
+        case "hints": closeHints(true, Qt.Key_Escape); break;
         case "accounts": accountChoices = null; break;
         case "address": leaveAddressField(); break;
         // No, and the page may ask again.
@@ -1466,10 +1576,20 @@ ApplicationWindow {
                + (hintsPrefix.length > 0 ? ", typed " + hintsPrefix : ""))
             : ""
         onActiveFocusChanged: {
-            if (!activeFocus && hintsActive)
+            if (activeFocus)
+                return;
+            if (hintsActive)
                 closeHints(false);
+            else if (hintsDraining)
+                endHintDrain(false);
         }
         Keys.onPressed: function(event) {
+            if (!event.isAutoRepeat)
+                hintsHeld[event.key] = true;
+            if (hintsDraining && !hintsActive) {
+                event.accepted = true;
+                return;
+            }
             if (!hintsActive)
                 return;
             // Browser shortcuts using Ctrl, Alt or Meta stay active.
@@ -1497,6 +1617,33 @@ ApplicationWindow {
             if (event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control
                     && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta)
                 event.accepted = true;
+        }
+        Keys.onReleased: function(event) {
+            if (!hintsActive && !hintsDraining)
+                return;
+            event.accepted = true;
+            if (event.isAutoRepeat)
+                return;
+            delete hintsHeld[event.key];
+            if (Object.keys(hintsHeld).length > 0)
+                return;
+            if (hintsActive && hintsChosen)
+                commitHint();
+            else if (hintsDraining)
+                endHintDrain(true);
+        }
+    }
+
+    // The fallback when a key's release never arrives (held down, or released elsewhere).
+    Timer {
+        id: hintReleaseTimer
+        interval: 500
+        onTriggered: {
+            appWindow.hintsHeld = ({});
+            if (appWindow.hintsActive && appWindow.hintsChosen)
+                appWindow.commitHint();
+            else if (appWindow.hintsDraining)
+                appWindow.endHintDrain(true);
         }
     }
 

@@ -8,7 +8,10 @@
     const XHTML_NS = 'http://www.w3.org/1999/xhtml';
     const MAX_FRAME_DEPTH = 8;
     const MAX_HINTS = 2000;
-    const MAX_HIT_CHECKS = 400;
+    // A page that removes the overlay gets it back once; the second removal cancels hints.
+    const MAX_REATTACH = 1;
+    // After a real click the overlay goes once the page has seen the click, or after this long.
+    const CLEAR_AFTER_CLICK_MS = 1000;
     const MAX_SHADOW_WALK = 15000;
 
     const TEXT_INPUT_TYPES = new Set([
@@ -48,20 +51,36 @@
 
     const INTERACTIVE_DESCENDANT = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [onclick]';
 
+    // Important declarations of the shadow tree's :host rule beat the page's, inline styles with
+    // !important included, so a page style cannot hide, move, shrink or clip the overlay.
     const SHADOW_CSS = [
         ':host {',
         '    all: initial !important;',
         '    position: fixed !important;',
-        '    top: 0 !important;',
-        '    left: 0 !important;',
+        '    inset: 0 auto auto 0 !important;',
         '    width: 0 !important;',
         '    height: 0 !important;',
+        '    margin: 0 !important;',
+        '    padding: 0 !important;',
+        '    border: 0 none !important;',
         '    overflow: visible !important;',
         '    pointer-events: none !important;',
         '    z-index: 2147483647 !important;',
         '    display: block !important;',
         '    visibility: visible !important;',
         '    opacity: 1 !important;',
+        '    transform: none !important;',
+        '    translate: none !important;',
+        '    rotate: none !important;',
+        '    scale: none !important;',
+        '    zoom: 1 !important;',
+        '    filter: none !important;',
+        '    backdrop-filter: none !important;',
+        '    clip-path: none !important;',
+        '    mask: none !important;',
+        '    contain: none !important;',
+        '    content-visibility: visible !important;',
+        '    mix-blend-mode: normal !important;',
         '}',
         '.nd-hint {',
         '    all: initial;',
@@ -126,15 +145,28 @@
     // browser cannot deliver one.
     let pendingClick = null;
 
-    let state = {
-        active: false,
-        newTab: false,
-        typed: '',
-        hints: [],
-        host: null,
-        rafId: 0,
-        listeners: []
-    };
+    // phase: 'off'; 'active' (letters filter); 'chosen' (a label is complete, the browser waits
+    // for the key's release before it commits); 'clicking' (the browser is sending the real click;
+    // the overlay stays until the page has seen it, so its removal cannot tell the page to swap
+    // what is under the point first).
+    function emptyState() {
+        return {
+            phase: 'off',
+            newTab: false,
+            typed: '',
+            hints: [],
+            chosen: null,
+            host: null,
+            observer: null,
+            reattached: 0,
+            nonce: '',
+            seq: 0,
+            clickTimer: 0,
+            rafId: 0,
+            listeners: []
+        };
+    }
+    let state = emptyState();
 
     function createEl(doc, tag) {
         return doc.createElementNS(XHTML_NS, tag);
@@ -225,28 +257,69 @@
         return el.querySelector(INTERACTIVE_DESCENDANT) !== null;
     }
 
-    function isHitVisible(el, rectEl, rect, offsetX, offsetY, doc) {
-        const root = rectEl.getRootNode();
-        const hitSource = (root && typeof root.elementFromPoint === 'function') ? root : doc;
-        const points = [
-            [(rect.left + rect.right) / 2 - offsetX, (rect.top + rect.bottom) / 2 - offsetY],
-            [rect.left + Math.min(4, (rect.right - rect.left) / 2) - offsetX,
-             rect.top + Math.min(4, (rect.bottom - rect.top) / 2) - offsetY]
-        ];
-        for (let i = 0; i < points.length; ++i) {
-            const hit = hitSource.elementFromPoint(points[i][0], points[i][1]);
-            if (!hit)
-                continue;
-            if (hit === el || hit === rectEl || el.contains(hit) || rectEl.contains(hit))
-                return true;
-            if (el.labels && el.labels.length > 0) {
-                for (let j = 0; j < el.labels.length; ++j) {
-                    if (hit === el.labels[j] || el.labels[j].contains(hit))
-                        return true;
-                }
+    // What a click at (x, y) of node's own document viewport would hit, seen from node's tree
+    // (a shadow root retargets hits inside it; a hit outside it comes back as is).
+    function hitFrom(node, x, y) {
+        const root = node.getRootNode();
+        const source = (root && typeof root.elementFromPoint === 'function') ? root : node.ownerDocument;
+        return source ? source.elementFromPoint(x, y) : null;
+    }
+
+    // A frame scaled by a CSS transform (its own or an ancestor's) maps points in a way the
+    // offsets below do not follow: its border box differs from its layout size. offsetWidth is a
+    // whole number, hence the tolerance.
+    function isUntransformedFrame(frame) {
+        const r = frame.getBoundingClientRect();
+        return Math.abs(r.width - frame.offsetWidth) <= 1 && Math.abs(r.height - frame.offsetHeight) <= 1;
+    }
+
+    function hitsElement(el, rectEl, hit) {
+        if (!hit)
+            return false;
+        if (hit === el || hit === rectEl || el.contains(hit) || rectEl.contains(hit))
+            return true;
+        if (el.labels && el.labels.length > 0) {
+            for (let j = 0; j < el.labels.length; ++j) {
+                if (hit === el.labels[j] || el.labels[j].contains(hit))
+                    return true;
             }
         }
         return false;
+    }
+
+    // Would a real click at (x, y) of the top viewport reach el? Every level of the frame chain
+    // is checked: the top document must hit the first frame there, each frame's document the
+    // next frame, and the last document el itself. A cover in any ancestor document (a sticky
+    // header, a transparent cross-origin frame) fails it.
+    function hitsAt(el, rectEl, frameChain, x, y) {
+        let offsetX = 0;
+        let offsetY = 0;
+        for (let i = 0; i < frameChain.length; ++i) {
+            const frame = frameChain[i];
+            if (!frame.isConnected || !isUntransformedFrame(frame))
+                return false;
+            if (hitFrom(frame, x - offsetX, y - offsetY) !== frame)
+                return false;
+            const box = frameContentBox(frame, offsetX, offsetY);
+            offsetX = box.left;
+            offsetY = box.top;
+        }
+        return hitsElement(el, rectEl, hitFrom(rectEl, x - offsetX, y - offsetY));
+    }
+
+    // The middle of the visible box, then a point just inside its top-left corner (a control
+    // whose middle is under a small overlay can still be clicked at its corner).
+    function visiblePoint(el, rectEl, rect, frameChain) {
+        const points = [
+            [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2],
+            [rect.left + Math.min(4, (rect.right - rect.left) / 2),
+             rect.top + Math.min(4, (rect.bottom - rect.top) / 2)]
+        ];
+        for (let i = 0; i < points.length; ++i) {
+            if (hitsAt(el, rectEl, frameChain, points[i][0], points[i][1]))
+                return { x: points[i][0], y: points[i][1] };
+        }
+        return null;
     }
 
     function collectFromRoot(root, doc, win, offsetX, offsetY, clip, frameChain, depth, ctx) {
@@ -291,11 +364,10 @@
                 continue;
             if (isTabindexContainer(el, rect))
                 continue;
-            if (ctx.hitChecks < MAX_HIT_CHECKS) {
-                ctx.hitChecks++;
-                if (!isHitVisible(el, rectEl, rect, offsetX, offsetY, doc))
-                    continue;
-            }
+            // Every candidate is hit-tested through its whole frame chain: a covered control
+            // gets no label.
+            if (!visiblePoint(el, rectEl, rect, frameChain))
+                continue;
 
             ctx.seen.add(el);
             ctx.items.push({
@@ -332,6 +404,8 @@
                 continue;
             const fcs = win.getComputedStyle(frame);
             if (fcs.display === 'none' || fcs.visibility === 'hidden' || !(parseFloat(fcs.opacity) > 0))
+                continue;
+            if (!isUntransformedFrame(frame))
                 continue;
             let childDoc = null;
             let childWin = null;
@@ -385,7 +459,7 @@
 
     function reposition() {
         state.rafId = 0;
-        if (!state.active || !state.host || !state.host.isConnected)
+        if ((state.phase !== 'active' && state.phase !== 'chosen') || !state.host || !state.host.isConnected)
             return;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
@@ -418,15 +492,24 @@
     }
 
     function scheduleReposition() {
-        if (!state.active || state.rafId)
+        if ((state.phase !== 'active' && state.phase !== 'chosen') || state.rafId)
             return;
         state.rafId = requestAnimationFrame(reposition);
     }
 
     function clear() {
+        // The watcher goes first, so removing the overlay here is not read as the page's doing.
+        if (state.observer) {
+            state.observer.disconnect();
+            state.observer = null;
+        }
         if (state.rafId) {
             cancelAnimationFrame(state.rafId);
             state.rafId = 0;
+        }
+        if (state.clickTimer) {
+            clearTimeout(state.clickTimer);
+            state.clickTimer = 0;
         }
         for (let i = 0; i < state.listeners.length; ++i) {
             const l = state.listeners[i];
@@ -436,15 +519,40 @@
         }
         if (state.host && state.host.parentNode)
             state.host.parentNode.removeChild(state.host);
-        state = {
-            active: false,
-            newTab: false,
-            typed: '',
-            hints: [],
-            host: null,
-            rafId: 0,
-            listeners: []
-        };
+        state = emptyState();
+    }
+
+    function observeHost() {
+        state.observer.observe(document, { childList: true });
+        if (document.documentElement)
+            state.observer.observe(document.documentElement, { childList: true });
+    }
+
+    // The page removed or moved the overlay (a MutationObserver of its own, say). It is put back
+    // once; if it goes again, hints are cancelled and the browser is told on the console channel
+    // (prefixed with the per-run nonce the page cannot read), so it hands the keyboard back
+    // instead of holding it for labels nobody can see.
+    function onHostMutation() {
+        if ((state.phase !== 'active' && state.phase !== 'chosen') || !state.host)
+            return;
+        const host = state.host;
+        const root = document.documentElement;
+        if (root && host.parentNode === root)
+            return;
+        if (state.reattached < MAX_REATTACH && root) {
+            state.reattached++;
+            state.observer.disconnect();
+            root.appendChild(host);
+            state.observer.takeRecords();
+            observeHost();
+            scheduleReposition();
+            return;
+        }
+        const nonce = state.nonce;
+        const seq = state.seq;
+        clear();
+        if (nonce)
+            console.log(nonce + JSON.stringify({ t: 'hints', ev: 'cancel', seq: seq }));
     }
 
     function addTrackedListener(target, type, fn, options) {
@@ -465,7 +573,6 @@
         const ctx = {
             items: [],
             seen: new Set(),
-            hitChecks: 0,
             frameWindows: new Set()
         };
         collectFromRoot(document, document, window, 0, 0,
@@ -486,6 +593,8 @@
         });
 
         const newTab = !!(opts && opts.newTab);
+        const nonce = opts && typeof opts.nonce === 'string' ? opts.nonce : '';
+        const seq = opts && typeof opts.seq === 'number' ? opts.seq : 0;
         const labels = makeLabels(items.length);
 
         const host = createEl(document, 'nd-hints-root');
@@ -540,11 +649,15 @@
         }
         shadow.appendChild(frag);
 
-        state.active = true;
+        state.phase = 'active';
         state.newTab = newTab;
         state.typed = '';
         state.hints = hints;
         state.host = host;
+        state.nonce = nonce;
+        state.seq = seq;
+        state.observer = new MutationObserver(onHostMutation);
+        observeHost();
 
         addTrackedListener(window, 'scroll', scheduleReposition, { capture: true, passive: true });
         addTrackedListener(window, 'resize', scheduleReposition, { passive: true });
@@ -623,34 +736,51 @@
         }
     }
 
-    // The point to click, in the top document's viewport (CSS pixels): the middle of the
-    // element's visible box, kept only if the element is still what a click there would hit.
+    // The point to click, in the top document's viewport (CSS pixels), measured now: the middle
+    // (or the top-left corner) of the element's visible box, kept only if a click there would
+    // reach the element through every frame. Otherwise the reason it cannot be clicked.
     function clickPoint(hint) {
-        const top = window;
-        const geom = frameGeometry(hint.frameChain, top.innerWidth, top.innerHeight);
-        if (!geom || !hint.rectEl.isConnected)
-            return null;
+        if (!hint.el.isConnected || !hint.rectEl.isConnected)
+            return { refuse: 'gone' };
+        const geom = frameGeometry(hint.frameChain, window.innerWidth, window.innerHeight);
+        if (!geom)
+            return { refuse: 'offscreen' };
         const rect = pickRect(hint.rectEl, geom.offsetX, geom.offsetY, geom.clip);
         if (!rect)
-            return null;
-        const x = (rect.left + rect.right) / 2;
-        const y = (rect.top + rect.bottom) / 2;
-        if (!isHitVisible(hint.el, hint.rectEl, { left: x, right: x, top: y, bottom: y },
-                          geom.offsetX, geom.offsetY, hint.el.ownerDocument))
-            return null;
-        return { x: x, y: y };
+            return { refuse: 'offscreen' };
+        const point = visiblePoint(hint.el, hint.rectEl, rect, hint.frameChain);
+        if (!point)
+            return { refuse: 'covered' };
+        return point;
+    }
+
+    // The overlay goes once the page has seen the real click (or after a second), never before
+    // the click is sent: its removal is visible to the page.
+    function clearAfterClick(win) {
+        const done = () => {
+            if (state.phase === 'clicking')
+                clear();
+        };
+        const onClick = (e) => {
+            if (e.isTrusted)
+                setTimeout(done, 0);
+        };
+        try {
+            addTrackedListener(win, 'click', onClick, { capture: true });
+        } catch (e) {}
+        state.clickTimer = setTimeout(done, CLEAR_AFTER_CLICK_MS);
     }
 
     function activateHint(hint, newTab) {
         const el = hint.el;
-        // Measured before the overlay goes, while the hint's frame chain is known.
-        const point = el && el.isConnected && !isTextInput(el) ? clickPoint(hint) : null;
-        clear();
-        if (!el || !el.isConnected)
-            return { status: 'inactive' };
+        if (!el || !el.isConnected) {
+            clear();
+            return { status: 'refused', reason: 'gone' };
+        }
         if (newTab) {
             const anchor = findAnchor(el);
             if (anchor) {
+                clear();
                 const raw = (anchor.getAttribute('href') || '').trim();
                 if (/^javascript:/i.test(raw))
                     return { status: 'ignored' };
@@ -660,10 +790,18 @@
                 return { status: 'ignored' };
             }
         }
+        // Checked now, not when the label was drawn: the page may have moved or covered it.
+        // A control that cannot be reached is refused; it is never script-clicked instead.
+        const point = clickPoint(hint);
+        if (point.refuse) {
+            clear();
+            return { status: 'refused', reason: point.refuse };
+        }
         const win = el.ownerDocument && el.ownerDocument.defaultView;
-        if (win && typeof win.focus === 'function')
-            win.focus();
         if (isTextInput(el)) {
+            clear();
+            if (win && typeof win.focus === 'function')
+                win.focus();
             if (typeof el.focus === 'function')
                 el.focus({ preventScroll: true });
             try {
@@ -676,26 +814,32 @@
         }
         // A real mouse click from the browser: trusted, with user activation, so a popup the
         // click opens (a sign-in window) is allowed and sites that ignore script clicks react.
-        if (point) {
-            pendingClick = el;
-            return { status: 'activated', kind: 'point', x: point.x, y: point.y };
-        }
-        if (typeof el.focus === 'function')
-            el.focus({ preventScroll: true });
-        if (typeof el.click === 'function') {
-            el.click();
-        } else {
-            el.dispatchEvent(new MouseEvent('click', {
-                bubbles: true,
-                cancelable: true,
-                view: win || window
-            }));
-        }
-        return { status: 'activated', kind: 'click' };
+        pendingClick = el;
+        state.phase = 'clicking';
+        state.chosen = null;
+        clearAfterClick(win || window);
+        return { status: 'activated', kind: 'point', x: point.x, y: point.y };
+    }
+
+    // A label is complete: it stays alone on screen while the browser waits for the key's
+    // release, then commits.
+    function choose(hint) {
+        state.phase = 'chosen';
+        state.chosen = hint;
+        applyFilter();
+        return { status: 'chosen' };
+    }
+
+    function commit() {
+        if (state.phase !== 'chosen' || !state.chosen)
+            return { status: 'inactive' };
+        return activateHint(state.chosen, state.newTab);
     }
 
     function key(ch) {
-        if (!state.active)
+        if (state.phase === 'chosen' || state.phase === 'clicking')
+            return { status: 'busy' };
+        if (state.phase !== 'active')
             return { status: 'inactive' };
         const letter = typeof ch === 'string' ? ch.toLowerCase() : '';
         if (letter.length !== 1 || ALPHABET.indexOf(letter) < 0)
@@ -715,12 +859,14 @@
             return { status: 'filter', typed: state.typed, remaining: countMatched() };
         state.typed = next;
         if (exact && count === 1)
-            return activateHint(exact, state.newTab);
+            return choose(exact);
         return { status: 'filter', typed: state.typed, remaining: applyFilter() };
     }
 
     function backspace() {
-        if (!state.active)
+        if (state.phase === 'chosen' || state.phase === 'clicking')
+            return { status: 'busy' };
+        if (state.phase !== 'active')
             return { status: 'inactive' };
         if (state.typed.length > 0)
             state.typed = state.typed.slice(0, -1);
@@ -728,7 +874,9 @@
     }
 
     function confirm() {
-        if (!state.active)
+        if (state.phase === 'chosen' || state.phase === 'clicking')
+            return { status: 'busy' };
+        if (state.phase !== 'active')
             return { status: 'inactive' };
         let match = null;
         let count = 0;
@@ -738,14 +886,18 @@
                 count++;
             }
         }
-        if (count === 1 && match)
-            return activateHint(match, state.newTab);
+        if (count === 1 && match) {
+            state.typed = match.label;
+            return choose(match);
+        }
         return { status: 'filter', typed: state.typed, remaining: count };
     }
 
+    // Only when the browser found no input item to send the real click to.
     function clickPending() {
         const el = pendingClick;
         pendingClick = null;
+        clear();
         if (!el || !el.isConnected)
             return false;
         if (typeof el.focus === 'function')
@@ -760,6 +912,7 @@
         key: key,
         backspace: backspace,
         confirm: confirm,
+        commit: commit,
         clear: clear
     };
 })();
