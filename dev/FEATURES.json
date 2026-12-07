@@ -83,9 +83,12 @@
       "title": "Clear site data",
       "status": "in_progress",
       "contract": "CONTRACT.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Delete this site's cookies, permissions and storage from site info. Evaluation 1 (2d475a1) failed C03/C04 (sessionStorage survived) and found saved cookies invisible after a restart; repair round 1 reads them from Chromium's Cookies file and wipes the tab's sessionStorage on its next load."
+      "code_revision": "0a736d4",
+      "evidence": [
+        "artifacts/20261207_210523_2d475a1/eval/",
+        "artifacts/20261207_233807_0a736d4/eval/"
+      ],
+      "note": "Delete this site's cookies, permissions and storage from site info. Evaluation 1 (2d475a1) failed C03/C04 (sessionStorage survived) and found saved cookies invisible after a restart; repair round 1 reads them from Chromium's Cookies file and wipes the tab's sessionStorage on its next load. Repair cap reached (2 rounds), owner review. Evaluation of repair 2 on 0a736d4: C01–C14 pass as written; cookies, localStorage, IndexedDB, caches, service workers and permissions over https and http hold. Open: F1 a tab discarded at an earlier clear skips the sessionStorage wipe on later cross-site documents (stale storage on Back); F2 a window.open popup opened after the clear keeps stale storage; F3 cross-site iframes wipe each other and can restore old keys; F4 the marker key __nodaysidle_cleared is readable by pagehide/unload handlers; F5 a popup open at clear time keeps its storage. Clearing takes about 13.5 ms per origin (27.8 s for 2004 origins)."
     },
     {
       "id": "F08",
