@@ -70,7 +70,12 @@ void Preferences::load() {
         const QJsonArray pair = entry.toArray();
         const QString host = pair.at(0).toString();
         const double factor = cleanZoom(pair.at(1).toDouble(1.0));
-        if (host.isEmpty() || host != zoomKey("https://" + host) || factor == 1.0)
+        // Only keys this build would have written: a host as QUrl gives it back (an IPv6
+        // address too, which has no brackets here).
+        QUrl check;
+        check.setScheme("https");
+        check.setHost(host);
+        if (host.isEmpty() || host != zoomKey(check.toString()) || factor == 1.0)
             continue;
         if (!m_zoom.contains(host))
             m_zoomOrder.append(host);
@@ -94,6 +99,20 @@ double Preferences::cleanZoom(double factor) {
     if (!std::isfinite(factor))
         return 1.0;
     return std::round(std::clamp(factor, minZoom, maxZoom) * 100.0) / 100.0;
+}
+
+bool Preferences::flag(const char *key, bool fallback) const {
+    const QJsonValue value = m_root.value(QLatin1String(key));
+    return value.isBool() ? value.toBool() : fallback;
+}
+
+void Preferences::setFlag(const char *key, bool on) {
+    const QJsonValue value = m_root.value(QLatin1String(key));
+    if (value.isBool() && value.toBool() == on)
+        return;
+    m_root.insert(QLatin1String(key), on);
+    markChanged();
+    emit changed();
 }
 
 double Preferences::zoomFor(const QString &url) const {

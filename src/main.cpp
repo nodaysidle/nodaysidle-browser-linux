@@ -184,6 +184,8 @@ int main(int argc, char *argv[]) {
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
     auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile);
     profile->setUrlRequestInterceptor(adBlocker);
+    adBlocker->setHttpsOnly(prefs.httpsOnly());
+    QObject::connect(&prefs, &Preferences::changed, adBlocker, [adBlocker, &prefs] { adBlocker->setHttpsOnly(prefs.httpsOnly()); });
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written
     // to disk until the person presses Save in the shelf.

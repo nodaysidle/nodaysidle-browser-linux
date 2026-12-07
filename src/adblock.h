@@ -41,10 +41,14 @@ struct BlockRules {
     static std::shared_ptr<const BlockRules> load(const QString &directory);
 };
 
-// Blocks sub-resource requests to ad and tracking hosts.
-// Page navigations are never blocked, and a listed company's own site may load from itself.
+// The profile's one request interceptor (QtWebEngine takes only one):
+// - Blocks sub-resource requests to ad and tracking hosts. Page navigations are never blocked,
+//   and a listed company's own site may load from itself.
+// - HTTPS-only: a page asked for over http is asked for over https instead. Local and private
+//   addresses are left alone, and a host whose https fails can be allowed http for the session.
 class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_OBJECT
+    Q_PROPERTY(bool httpsOnly READ httpsOnly WRITE setHttpsOnly NOTIFY httpsOnlyChanged)
     Q_PROPERTY(int listDomains READ listDomains NOTIFY rulesChanged)
     Q_PROPERTY(int listFiles READ listFiles NOTIFY rulesChanged)
     Q_PROPERTY(QString listsDirectory READ listsDirectory CONSTANT)
@@ -71,11 +75,29 @@ public:
     Q_INVOKABLE int blockedCount(const QString &urlOrHost) const;
     Q_INVOKABLE void resetBlockedCount(const QString &urlOrHost);
 
+    bool httpsOnly() const { return m_httpsOnly.load(std::memory_order_relaxed); }
+    void setHttpsOnly(bool on);
+    // Hosts that are never upgraded: IP addresses, single-label and local names (localhost,
+    // .local, .lan, .home.arpa, .internal), and any address with a port other than 80.
+    static bool upgradeExempt(const QUrl &url);
+    // The http address a failed load was upgraded from, when the https try is recent (30 s)
+    // and the host is not allowed http yet; empty otherwise. Lets the page offer http.
+    Q_INVOKABLE QString httpFallback(const QString &url) const;
+    // Lets the host load over http until the browser quits.
+    Q_INVOKABLE void allowHttp(const QString &urlOrHost);
+    Q_INVOKABLE bool isHttpAllowed(const QString &urlOrHost) const;
+    // Decides what happens to a page request over http, without a request object, so it can be
+    // tested: Upgrade (to the returned https address), Allow, or Block (the https address sent
+    // the browser back to http: a loop).
+    enum class HttpDecision { Allow, Upgrade, Block };
+    HttpDecision decideHttp(const QUrl &url, bool isRedirect, QUrl *upgraded);
+
     void interceptRequest(QWebEngineUrlRequestInfo &info) override;
 
 signals:
     void changed();
     void rulesChanged();
+    void httpsOnlyChanged();
 
 private:
     std::shared_ptr<const BlockRules> rules() const;
@@ -86,6 +108,15 @@ private:
     std::atomic<int> m_loadGeneration{0};
     QFileSystemWatcher m_watcher;
     QTimer m_reloadDebounce;
+
+    std::atomic<bool> m_httpsOnly{true};
+    struct Upgrade {
+        QString from;
+        qint64 at = 0;
+    };
+    // Under m_mutex. The last upgrade per host, and hosts allowed http this session.
+    QHash<QString, Upgrade> m_upgrades;
+    QSet<QString> m_httpAllowed;
 
     mutable QMutex m_mutex;
     QSet<QString> m_allowedHosts;

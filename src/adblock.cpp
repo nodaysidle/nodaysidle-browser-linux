@@ -1,11 +1,12 @@
 #include "adblock.h"
 
 #include <QCoreApplication>
-
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHostAddress>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
@@ -389,9 +390,99 @@ void AdBlocker::resetBlockedCount(const QString &urlOrHost) {
         emit changed();
 }
 
-void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
-    if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
+void AdBlocker::setHttpsOnly(bool on) {
+    if (m_httpsOnly.exchange(on) != on)
+        emit httpsOnlyChanged();
+}
+
+bool AdBlocker::upgradeExempt(const QUrl &url) {
+    if (url.port() != -1 && url.port() != 80)
+        return true;
+    QString host = url.host().toLower();
+    while (host.endsWith('.'))
+        host.chop(1);
+    if (host.isEmpty() || !host.contains('.'))
+        return true;
+    // An IP address has no certificate to offer in practice; [::1] arrives without brackets.
+    if (!QHostAddress(host).isNull())
+        return true;
+    static const QStringList localSuffixes = {".localhost", ".local", ".lan", ".home", ".home.arpa",
+                                              ".internal", ".intranet", ".corp", ".private"};
+    for (const QString &suffix : localSuffixes)
+        if (host.endsWith(suffix))
+            return true;
+    return false;
+}
+
+AdBlocker::HttpDecision AdBlocker::decideHttp(const QUrl &url, bool isRedirect, QUrl *upgraded) {
+    if (!httpsOnly() || url.scheme() != "http" || upgradeExempt(url))
+        return HttpDecision::Allow;
+    const QString host = normalizeHost(url.host());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QMutexLocker locker(&m_mutex);
+    if (m_httpAllowed.contains(host))
+        return HttpDecision::Allow;
+    const auto last = m_upgrades.constFind(host);
+    // The https page sent the browser straight back to http: upgrading again would loop.
+    if (isRedirect && last != m_upgrades.constEnd() && now - last->at < 10000)
+        return HttpDecision::Block;
+    if (m_upgrades.size() >= 64 && last == m_upgrades.constEnd())
+        m_upgrades.clear();
+    m_upgrades.insert(host, {url.toString(), now});
+    QUrl secure = url;
+    secure.setScheme("https");
+    secure.setPort(-1);
+    *upgraded = secure;
+    return HttpDecision::Upgrade;
+}
+
+QString AdBlocker::httpFallback(const QString &url) const {
+    const QString host = normalizeHost(url);
+    if (host.isEmpty())
+        return {};
+    QMutexLocker locker(&m_mutex);
+    if (m_httpAllowed.contains(host))
+        return {};
+    const auto last = m_upgrades.constFind(host);
+    if (last == m_upgrades.constEnd() || QDateTime::currentMSecsSinceEpoch() - last->at > 30000)
+        return {};
+    return last->from;
+}
+
+void AdBlocker::allowHttp(const QString &urlOrHost) {
+    const QString host = normalizeHost(urlOrHost);
+    if (host.isEmpty())
         return;
+    QMutexLocker locker(&m_mutex);
+    m_httpAllowed.insert(host);
+    m_upgrades.remove(host);
+}
+
+bool AdBlocker::isHttpAllowed(const QString &urlOrHost) const {
+    QMutexLocker locker(&m_mutex);
+    return m_httpAllowed.contains(normalizeHost(urlOrHost));
+}
+
+void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
+    if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame) {
+        // Only GET and HEAD are upgraded: a redirect would turn a form POST into a GET.
+        const QByteArray method = info.requestMethod();
+        if (method != "GET" && method != "HEAD")
+            return;
+        QUrl upgraded;
+        switch (decideHttp(info.requestUrl(), info.navigationType() == QWebEngineUrlRequestInfo::NavigationTypeRedirect,
+                           &upgraded)) {
+        case HttpDecision::Allow:
+            break;
+        case HttpDecision::Upgrade:
+            info.redirect(upgraded);
+            break;
+        case HttpDecision::Block:
+            info.block(true);
+            break;
+        }
+        return;
+    }
     const QByteArray host = requestHost(info.requestUrl());
     const QByteArray pageHostAce = requestHost(info.firstPartyUrl());
     const QByteArray listed = rules()->match(host, pageHostAce);

@@ -27,6 +27,14 @@ Earlier contracts are in `dev/contracts/`.
 | C02 | Check suite: set, read, clamp, round, reset, cap, non-web URLs, save and reload, 0600 mode, corrupt file set aside, unreadable file not overwritten | each is an explicit check that passes | `tests/checks.cpp`, validate log |
 | C03 | Real build, scratch profile: `settings.json` holds a zoom of 1.5 for `127.0.0.1`; open a page there | the page loads with `devicePixelRatio` 1.5 (read over DevTools) and a page on another host with 1 | DevTools log |
 | C04 | Same run: navigate the zoomed tab to another host, then back | zoom is 1 on the other host and 1.5 again on return | DevTools log |
+| C05 | Real build in the headless seat (`scripts/ui-seat.sh`), three tabs (two on `localhost`, one on `127.0.0.1`): Ctrl+= on a `localhost` tab, then Ctrl+0 | both `localhost` tabs read 1.1 (a background tab once shown), `127.0.0.1` stays 1, `settings.json` (0600) holds `localhost` 1.1 within a second; after Ctrl+0 every tab reads 1 and the entry is gone | DevTools log, settings file |
+
+Repair round 1 (after the evaluation of d9d98a2):
+- The rounding check now uses 1.234 and 1.236.
+- Non-web addresses that have a host are checked.
+- The unreadable-file check uses a writable 0200 file, so only the read-only guard protects it.
+- IPv6 hosts are no longer dropped on load.
+- C05 was added for the keys, now that the headless seat can send them.
 
 ## Repair Policy
 

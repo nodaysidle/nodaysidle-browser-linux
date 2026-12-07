@@ -170,13 +170,22 @@ void prefsChecks(const QString &dataDir) {
         check(p.zoomFor("https://www.example.com/") == 1.0, "a subdomain is its own site");
         check(p.setZoomFor("https://big.example/", 9.0) == 5.0, "zoom clamped to 500%");
         check(p.setZoomFor("https://small.example/", 0.1) == 0.25, "zoom clamped to 25%");
-        check(p.setZoomFor("https://round.example/", 1.1000000000000001) == 1.1, "zoom rounded to whole percent");
+        check(p.setZoomFor("https://round.example/", 1.234) == 1.23, "zoom rounded down to whole percent");
+        check(p.setZoomFor("https://round.example/", 1.236) == 1.24, "zoom rounded up to whole percent");
+        p.setZoomFor("http://[::1]:8080/", 1.75);
         check(p.setZoomFor("https://nan.example/", std::nan("")) == 1.0, "a broken value is 100%");
         p.setZoomFor("qrc:/home.html", 2.0);
         p.setZoomFor("file:///tmp/x.html", 2.0);
         check(p.zoomFor("qrc:/home.html") == 1.0 && p.zoomFor("file:///tmp/x.html") == 1.0,
               "the start page and files keep no zoom");
+        // Non-web addresses that do have a host keep no zoom either.
+        for (const char *other : {"ftp://h.example/", "file://server/share/x.html", "chrome://gpu/", "devtools://devtools/x"}) {
+            p.setZoomFor(other, 2.0);
+            check(p.zoomFor(other) == 1.0 && p.zoomHost(other).isEmpty(), QString("no zoom for %1").arg(other));
+        }
         checkEq(p.zoomHost("https://A.Example/x"), "a.example", "zoom host is the lower-cased host");
+        check(p.httpsOnly(), "HTTPS-only is on by default");
+        p.setHttpsOnly(false);
         p.setZoomFor("https://round.example/", 1.0);
         check(p.zoomFor("https://round.example/") == 1.0, "100% removes the entry");
     }
@@ -189,6 +198,8 @@ void prefsChecks(const QString &dataDir) {
         Preferences p(path);
         check(p.zoomFor("https://example.com/") == 1.5, "zoom survives a restart");
         check(p.zoomFor("https://round.example/") == 1.0, "a removed zoom stays removed");
+        check(!p.httpsOnly(), "turning HTTPS-only off is saved");
+        check(p.zoomFor("http://[::1]:8080/") == 1.75, "an IPv6 host's zoom survives a restart");
         check(p.zoomFor("https://big.example/") == 5.0, "clamped zoom saved as clamped");
         for (int i = 0; i < Preferences::maxZoomHosts + 10; ++i)
             p.setZoomFor(QString("https://h%1.example/").arg(i), 1.25);
@@ -233,7 +244,8 @@ void prefsChecks(const QString &dataDir) {
         check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write settings fixture");
         f.write(R"({"zoom":[["kept.example",2]]})");
     }
-    QFile::setPermissions(path, QFileDevice::Permissions());
+    // Writable but not readable (0200): only the read-only guard keeps it from being saved over.
+    QFile::setPermissions(path, QFile::WriteOwner);
     QFile probe(path);
     if (!probe.open(QIODevice::ReadOnly)) {
         {
@@ -334,6 +346,43 @@ void adblockChecks() {
     check(blocker.listFiles() == 1, QString("one list file counted, got %1").arg(blocker.listFiles()));
 }
 
+// --- HTTPS-only ----------------------------------------------------------------------
+
+void httpsOnlyChecks() {
+    for (const char *local : {"http://localhost/", "http://router/", "http://192.168.1.1/", "http://[::1]:8080/",
+                              "http://10.0.0.2/", "http://8.8.8.8/", "http://printer.local/", "http://nas.lan/",
+                              "http://box.home.arpa/", "http://app.localhost/", "http://example.com:8080/",
+                              "http://svc.internal/"})
+        check(AdBlocker::upgradeExempt(QUrl(local)), QString("left on http: %1").arg(local));
+    for (const char *site : {"http://example.com/", "http://www.example.com:80/a?b#c", "http://news.ycombinator.com/"})
+        check(!AdBlocker::upgradeExempt(QUrl(site)), QString("upgraded: %1").arg(site));
+
+    AdBlocker blocker;
+    QUrl upgraded;
+    check(blocker.decideHttp(QUrl("http://www.example.com:80/a?b#c"), false, &upgraded) == AdBlocker::HttpDecision::Upgrade,
+          "an http page is upgraded");
+    checkEq(upgraded.toString(), "https://www.example.com/a?b#c", "the upgrade keeps path, query and fragment, drops :80");
+    checkEq(blocker.httpFallback("https://www.example.com/a?b#c"), "http://www.example.com:80/a?b#c",
+            "a failed upgrade offers the address that was asked for");
+    checkEq(blocker.httpFallback("https://other.example/"), "", "no fallback for a host that was not upgraded");
+    check(blocker.decideHttp(QUrl("http://www.example.com/"), true, &upgraded) == AdBlocker::HttpDecision::Block,
+          "https sending the browser back to http is a loop, and is stopped");
+    check(blocker.decideHttp(QUrl("https://www.example.com/"), false, &upgraded) == AdBlocker::HttpDecision::Allow,
+          "https is left alone");
+    check(blocker.decideHttp(QUrl("http://localhost:3000/"), false, &upgraded) == AdBlocker::HttpDecision::Allow,
+          "a local address is left alone");
+    blocker.allowHttp("http://www.example.com/");
+    check(blocker.isHttpAllowed("www.example.com"), "http allowed for the host");
+    check(blocker.decideHttp(QUrl("http://www.example.com/"), false, &upgraded) == AdBlocker::HttpDecision::Allow,
+          "an allowed host stays on http");
+    checkEq(blocker.httpFallback("https://www.example.com/"), "", "no fallback offered once http is allowed");
+    check(blocker.decideHttp(QUrl("http://sub.www.example.com/"), false, &upgraded) == AdBlocker::HttpDecision::Upgrade,
+          "allowing a host does not allow its subdomains");
+    blocker.setHttpsOnly(false);
+    check(blocker.decideHttp(QUrl("http://plain.example/"), false, &upgraded) == AdBlocker::HttpDecision::Allow,
+          "with HTTPS-only off nothing is upgraded");
+}
+
 // --- Theme contrast ------------------------------------------------------------------
 
 double channel(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
@@ -432,6 +481,7 @@ int main(int argc, char **argv) {
     unreadableFileCheck(dataDir);
     prefsChecks(dataDir);
     adblockChecks();
+    httpsOnlyChecks();
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)

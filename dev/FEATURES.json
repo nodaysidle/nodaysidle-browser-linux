@@ -57,8 +57,8 @@
     {
       "id": "F06",
       "title": "HTTPS-only mode",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "contracts/F06.md",
       "code_revision": null,
       "evidence": [],
       "note": "Upgrade http page loads to https, with a one-click fallback for hosts that have no https, and local addresses left alone."

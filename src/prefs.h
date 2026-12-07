@@ -12,6 +12,8 @@
 // here; everything lives in one JSON object so an older build keeps keys it does not know.
 class Preferences : public QObject {
     Q_OBJECT
+    // Upgrade http pages to https (on unless turned off).
+    Q_PROPERTY(bool httpsOnly READ httpsOnly WRITE setHttpsOnly NOTIFY changed)
 
 public:
     // path is the settings file; empty means the default in the app data folder.
@@ -23,6 +25,9 @@ public:
     bool readOnly() const { return m_readOnly; }
     // A damaged file moved aside while loading (its new name), or empty.
     QString setAside() const { return m_setAside; }
+
+    bool httpsOnly() const { return flag("httpsOnly", true); }
+    void setHttpsOnly(bool on) { setFlag("httpsOnly", on); }
 
     // The zoom stored for this page's host, or 1.0. Only http and https pages have one.
     Q_INVOKABLE double zoomFor(const QString &url) const;
@@ -42,8 +47,11 @@ public:
 
 signals:
     void zoomChanged(const QString &host, double factor);
+    void changed();
 
 private:
+    bool flag(const char *key, bool fallback) const;
+    void setFlag(const char *key, bool on);
     void load();
     void markChanged();
 

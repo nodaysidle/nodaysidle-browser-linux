@@ -1274,8 +1274,10 @@ ApplicationWindow {
                     readonly property string activeUrlStr: activeView ? activeView.url.toString() : ""
                     readonly property bool isHttps: activeUrlStr.startsWith("https://")
                     readonly property bool isHttp: activeUrlStr.startsWith("http://")
-                    // An https address whose certificate was rejected is not a secure connection.
-                    readonly property bool secure: isHttps && certificateProblem === null
+                    // An https address whose certificate was rejected is not a secure connection,
+                    // and one that never connected (Chromium's error page) is no connection at all.
+                    readonly property bool loadFailed: activeView !== null && activeView.loadFailed
+                    readonly property bool secure: isHttps && certificateProblem === null && !loadFailed
                     readonly property bool insecure: isHttp || certificateProblem !== null
                     readonly property var urlParts: backend.splitUrl(urlInput.text)
                     readonly property int blockedHere: {
@@ -1523,7 +1525,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: addressBar.secure ? "Connection is secure (HTTPS)"
                                       : (certificateProblem ? "Connection is not secure (certificate problem)"
-                                         : (addressBar.isHttp ? "Connection is not secure (HTTP)" : "Internal page"))
+                                         : (addressBar.isHttp ? "Connection is not secure (HTTP)"
+                                            : (addressBar.loadFailed ? "The page did not load" : "Internal page")))
                                 color: addressBar.secure ? theme.green : (addressBar.insecure ? theme.red : theme.textStrong)
                                 font.pixelSize: 12
                                 font.bold: true
@@ -1980,6 +1983,70 @@ ApplicationWindow {
             }
         }
 
+        // HTTPS-only: the site's https failed. Nothing is loaded over http until asked.
+        Rectangle {
+            id: httpFallbackBar
+            readonly property string fallbackUrl: activeView ? activeView.httpFallbackUrl : ""
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            visible: fallbackUrl.length > 0 && !pageFullScreen
+            color: theme.surface
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: visible ? backend.splitUrl(fallbackUrl).host + " has no secure version" : ""
+
+            Rectangle {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                width: 3
+                color: theme.red
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.pixelSize: 12
+                    color: theme.textStrong
+                    textFormat: Text.PlainText
+                    text: httpFallbackBar.visible
+                          ? backend.splitUrl(httpFallbackBar.fallbackUrl).host + " has no secure (HTTPS) version. Over HTTP, others on the network can read and change the page."
+                          : ""
+                }
+
+                IconButton {
+                    label: "Continue over HTTP"
+                    accessibleName: "Load " + backend.splitUrl(httpFallbackBar.fallbackUrl).host + " over HTTP for this session"
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: {
+                        const v = activeView;
+                        if (!v)
+                            return;
+                        const target = v.httpFallbackUrl;
+                        adBlocker.allowHttp(target);
+                        v.httpFallbackUrl = "";
+                        v.url = target;
+                        Qt.callLater(focusPage);
+                    }
+                }
+
+                IconButton {
+                    icon: "close"
+                    buttonSize: 24
+                    accessibleName: "Dismiss"
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: {
+                        if (activeView)
+                            activeView.httpFallbackUrl = "";
+                        Qt.callLater(focusPage);
+                    }
+                }
+            }
+        }
+
         // Permission prompt for the current tab only
         Rectangle {
             Layout.fillWidth: true
@@ -2235,6 +2302,11 @@ ApplicationWindow {
                             property bool certificateDismissed: false
                             // Set when the renderer died; the overlay below explains it.
                             property bool crashed: false
+                            // HTTPS-only: the http address this tab asked for, when its https try
+                            // failed. The bar above the page offers to load it anyway.
+                            property string httpFallbackUrl: ""
+                            // The last load ended in a network or certificate error (Chromium's error page).
+                            property bool loadFailed: false
                             property int crashStatus: 0
                             property int crashExitCode: 0
                             // Hidden tabs freeze so memory and CPU do not grow with tab count,
@@ -2289,6 +2361,8 @@ ApplicationWindow {
                                         resetAskConversation();
                                     webView.certificateProblem = null;
                                     webView.certificateDismissed = false;
+                                    webView.httpFallbackUrl = "";
+                                    webView.loadFailed = false;
                                     // A question the last page asked must not be answered for the next one.
                                     if (webView.permissionRequest) {
                                         webView.permissionRequest.deny();
@@ -2301,6 +2375,17 @@ ApplicationWindow {
                                     // The account chooser belongs to the page that asked; the next page asks again.
                                     if (accountChoices && accountChoices.view === webView)
                                         accountChoices = null;
+                                }
+                                // An upgraded page whose https did not answer, or answered with a bad
+                                // certificate or a redirect back to http: offer the http page.
+                                if (loadRequest.status === WebEngineView.LoadFailedStatus
+                                        && loadRequest.errorDomain !== WebEngineView.HttpErrorDomain) {
+                                    // A stopped load (Esc, or a new address typed) is not a broken page.
+                                    if (loadRequest.errorCode !== -3)
+                                        webView.loadFailed = true;
+                                    const fallback = adBlocker.httpFallback(loadRequest.url.toString());
+                                    if (fallback.length > 0)
+                                        webView.httpFallbackUrl = fallback;
                                 }
                                 if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                                     applyHomeTheme(webView);
@@ -2353,6 +2438,13 @@ ApplicationWindow {
                             onCertificateError: function(error) {
                                 error.rejectCertificate();
                                 var failedUrl = error.url.toString();
+                                // The person asked for http and the browser tried https: this is the
+                                // https try failing, not a site whose certificate went bad.
+                                const fallback = adBlocker.httpFallback(failedUrl);
+                                if (fallback.length > 0) {
+                                    webView.httpFallbackUrl = fallback;
+                                    return;
+                                }
                                 webView.certificateDismissed = false;
                                 webView.certificateProblem = { host: backend.splitUrl(failedUrl).host || failedUrl,
                                                                description: error.description };
