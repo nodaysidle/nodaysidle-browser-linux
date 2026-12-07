@@ -271,6 +271,7 @@ Rectangle {
                 id: customField
                 Layout.fillWidth: true
                 Accessible.name: "Custom search address, with %s for the search words"
+                Accessible.description: root.customError
                 placeholderText: "Custom: https://…?q=%s"
                 placeholderTextColor: theme.mutedText
                 color: theme.textStrong
@@ -288,9 +289,11 @@ Rectangle {
 
             IconButton {
                 label: prefs.searchEngine === "custom" && customField.text === prefs.customSearch ? "In use" : "Use"
-                accessibleName: "Use the custom search address"
+                accessibleName: active ? "Custom search address in use" : "Use the custom search address"
                 active: prefs.searchEngine === "custom" && customField.text === prefs.customSearch
                 cornerRadius: root.cornerRadius
+                // Clear of the panel's scroll bar.
+                Layout.rightMargin: 6
                 onClicked: root.useCustom()
             }
         }
@@ -300,6 +303,8 @@ Rectangle {
             visible: root.customError.length > 0
             text: root.customError
             textFormat: Text.PlainText
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
             color: theme.red
             font.pixelSize: 11
             wrapMode: Text.WordWrap
