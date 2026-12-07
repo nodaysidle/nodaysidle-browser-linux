@@ -76,6 +76,7 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - Cookies, cache and site data persist, so you stay signed in
 
 **Keyboard and small windows**
+- **Link hints** (`Alt+F`): every link and control in view gets a short home-row label; type it to click. The click is a real mouse click, so sign-in popups and sites that ignore script clicks work; a text field just takes the keyboard. `Alt+Shift+F` opens the link in a new tab. Hint letters never reach the page, and hints work on pages whose CSS or CSP would block an extension's overlay
 - Every control can be reached and used from the keyboard, including the tab and bookmark menus
 - When a tab, panel or prompt goes away, the keyboard goes back to the page, so Space and the arrow keys scroll
 - Side panels take at most 40% of the window and scroll when the window is too short for them, so the browser stays usable in a narrow Hyprland tile
@@ -185,6 +186,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+R`, `F5` / `Ctrl+Shift+R`, `Ctrl+F5` | Reload / reload ignoring cache |
 | `Ctrl+D` / `Ctrl+B` | Bookmark this page, or remove its bookmark (with Undo) / show or hide the bookmarks bar |
 | `Ctrl+F`, `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` | Find, next match / previous match (`Shift+Enter` in the find field also goes to previous match) |
+| `Alt+F` / `Alt+Shift+F` | Link hints: type the shown letters to follow a link or control / open a link in a new tab (`Backspace` removes a letter, `Esc` cancels) |
 | `Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset (remembered per site) |
 | `Ctrl+H` | History panel |
 | `Ctrl+,` | Settings panel |
@@ -196,7 +198,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Up` / `Down` in the address bar | Pick a suggestion; `Enter` opens it |
 | `Enter` / `Ctrl+Enter` in the history list or on a bookmark | Open in this tab / in a new tab |
 | `Enter` or `Space` / `C` / `Delete` or `Backspace` in the passwords list | Show or hide password / copy password / delete (press twice to confirm) |
-| `Esc` | Closes the first of these that is open: page full screen, quit prompt, tab switcher, site info, account chooser, address bar editing, permission prompt (answers No), find bar, side panel (cancels a pending password delete first). With none open it goes to the page |
+| `Esc` | Closes the first of these that is open: page full screen, quit prompt, tab switcher, site info, link hints, account chooser, address bar editing, permission prompt (answers No), find bar, side panel (cancels a pending password delete first). With none open it goes to the page |
 | `Menu` or `Shift+F10` | Open the menu of the focused tab or bookmark |
 | `Delete` | Close the focused tab, or delete the focused bookmark (with Undo) |
 | `Ctrl+Q` | Quit (asks first when many tabs are open) |

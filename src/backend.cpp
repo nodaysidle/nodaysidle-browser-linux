@@ -13,6 +13,9 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QMimeData>
+#include <QMouseEvent>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -973,4 +976,24 @@ void Backend::askPage(const QString &title, const QString &url, const QString &t
         }
         reply->deleteLater();
     });
+}
+
+bool Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
+    if (!item || !item->isVisible() || !item->window())
+        return false;
+    if (!(x >= 0 && y >= 0 && x < item->width() && y < item->height()))
+        return false;
+    QQuickWindow *window = item->window();
+    const QPointF scene = item->mapToScene(QPointF(x, y));
+    const QPointF global = window->mapToGlobal(scene);
+    // A fresh timestamp per event, so two hint clicks on one spot are never read as a double click.
+    const auto send = [&](QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, scene, scene, global, button, buttons, Qt::NoModifier);
+        event.setTimestamp(quint64(QDateTime::currentMSecsSinceEpoch()));
+        QCoreApplication::sendEvent(window, &event);
+    };
+    send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+    send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+    return true;
 }

@@ -42,6 +42,7 @@ ApplicationWindow {
         sourceCode: "var __ndNonce = '" + vault.nonce + "';\n" + backend.readResource(":/login.js")
     }]
     readonly property var pageScripts: chromeAppScripts.concat(loginScripts)
+    readonly property string hintsSource: backend.readResource(":/hints.js")
     // Injected before the start page's own scripts so it never flashes the default dark theme.
     readonly property var homeThemeScript: [{
         name: "home-theme",
@@ -67,6 +68,8 @@ ApplicationWindow {
             resetAskConversation();
         if (accountChoices && accountChoices.view !== activeView)
             accountChoices = null;
+        if (hintsActive && hintsView !== activeView)
+            closeHints(false);
         // The scam verdict and the find count belong to the tab that was left.
         if (scamBusy)
             cancelScamCheck();
@@ -85,6 +88,8 @@ ApplicationWindow {
         fullScreenView = null;
         if (!pageFullScreen)
             return;
+        if (hintsActive)
+            closeHints(false);
         pageFullScreen = false;
         appWindow.visibility = Window.Windowed;
         if (view)
@@ -137,6 +142,14 @@ ApplicationWindow {
     // A context menu that is open: Escape closes it before anything behind it.
     property var activeMenu: null
     property bool findVisible: false
+    property bool hintsActive: false
+    property bool hintsReady: false
+    property bool hintsNewTab: false
+    property int hintsCount: 0
+    property string hintsPrefix: ""
+    property var hintsView: null
+    property int hintsSeq: 0
+    property var hintsPendingKeys: []
     property bool historyVisible: false
     property bool passwordsVisible: false
     property bool settingsVisible: false
@@ -506,6 +519,10 @@ ApplicationWindow {
             accountChoices = null;
         if (pendingLogin && pendingLogin.view === closing)
             pendingLogin = null;
+        if (hintsView === closing) {
+            hintsView = null;
+            closeHints(false);
+        }
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
@@ -984,6 +1001,170 @@ ApplicationWindow {
         if (v) v.forceActiveFocus();
     }
 
+    // Same scheme rule as the link context menu: a web page cannot open file: or internal
+    // addresses in a browser-created tab, and javascript: never opens a new tab.
+    function canOpenHintUrl(url, pageUrl) {
+        if (!url || url.length === 0)
+            return false;
+        if (/^https?:\/\//i.test(url))
+            return true;
+        if (/^file:\/\//i.test(url) && pageUrl.startsWith("file://"))
+            return true;
+        return false;
+    }
+
+    function startHints(inNewTab) {
+        if (quitPromptVisible || tabSwitcher.visible || activeMenu !== null)
+            return;
+        var v = activeView;
+        if (!v || v.crashed)
+            return;
+        if (siteInfoPopup.visible)
+            siteInfoPopup.close();
+        if (hintsActive && hintsView === v && hintsNewTab === inNewTab) {
+            closeHints(true);
+            return;
+        }
+        if (hintsActive)
+            closeHints(false);
+        var seq = ++hintsSeq;
+        hintsView = v;
+        hintsNewTab = inNewTab;
+        hintsReady = false;
+        hintsCount = 0;
+        hintsPrefix = "";
+        hintsPendingKeys = [];
+        hintKeyCatcher.forceActiveFocus();
+        if (!hintKeyCatcher.activeFocus) {
+            hintsView = null;
+            return;
+        }
+        hintsActive = true;
+        var opts = JSON.stringify({ newTab: inNewTab });
+        var script = "if (!window.__ndHints) {\n" + hintsSource + "\n}\nwindow.__ndHints.start(" + opts + ");";
+        v.runJavaScript(script, WebEngineScript.ApplicationWorld, function(res) {
+            if (seq !== hintsSeq || !hintsActive || hintsView !== v)
+                return;
+            if (!res || !res.count) {
+                closeHints(true);
+                backend.notice("No clickable elements in view");
+                return;
+            }
+            hintsReady = true;
+            hintsCount = res.count;
+            var queued = hintsPendingKeys;
+            hintsPendingKeys = [];
+            for (let i = 0; i < queued.length; ++i) {
+                if (!hintsActive || seq !== hintsSeq)
+                    break;
+                const item = queued[i];
+                if (item === "BACKSPACE")
+                    hintBackspace();
+                else if (item === "ENTER")
+                    hintConfirm();
+                else
+                    hintKey(item);
+            }
+        });
+    }
+
+    function hintKey(ch) {
+        if (!hintsActive || !hintsView)
+            return;
+        if (!hintsReady) {
+            hintsPendingKeys = hintsPendingKeys.concat([ch]);
+            return;
+        }
+        var seq = hintsSeq;
+        var v = hintsView;
+        v.runJavaScript("window.__ndHints ? window.__ndHints.key(" + JSON.stringify(ch) + ") : null",
+                        WebEngineScript.ApplicationWorld, function(res) {
+            handleHintResult(seq, v, res);
+        });
+    }
+
+    function hintBackspace() {
+        if (!hintsActive || !hintsView)
+            return;
+        if (!hintsReady) {
+            hintsPendingKeys = hintsPendingKeys.concat(["BACKSPACE"]);
+            return;
+        }
+        var seq = hintsSeq;
+        var v = hintsView;
+        v.runJavaScript("window.__ndHints ? window.__ndHints.backspace() : null",
+                        WebEngineScript.ApplicationWorld, function(res) {
+            handleHintResult(seq, v, res);
+        });
+    }
+
+    function hintConfirm() {
+        if (!hintsActive || !hintsView)
+            return;
+        if (!hintsReady) {
+            hintsPendingKeys = hintsPendingKeys.concat(["ENTER"]);
+            return;
+        }
+        var seq = hintsSeq;
+        var v = hintsView;
+        v.runJavaScript("window.__ndHints ? window.__ndHints.confirm() : null",
+                        WebEngineScript.ApplicationWorld, function(res) {
+            handleHintResult(seq, v, res);
+        });
+    }
+
+    function handleHintResult(seq, view, res) {
+        if (seq !== hintsSeq || !hintsActive || hintsView !== view)
+            return;
+        if (!res || res.status === "inactive" || res.status === "ignored") {
+            closeHints(true);
+            return;
+        }
+        if (res.status === "filter") {
+            hintsPrefix = res.typed || "";
+            hintsCount = res.remaining || 0;
+            return;
+        }
+        var pageUrl = view.url.toString();
+        var targetUrl = res.url || "";
+        hintsSeq++;
+        hintsActive = false;
+        hintsReady = false;
+        hintsCount = 0;
+        hintsPrefix = "";
+        hintsPendingKeys = [];
+        hintsView = null;
+        if (res.status === "openNewTab") {
+            if (canOpenHintUrl(targetUrl, pageUrl)) {
+                newTab(targetUrl);
+                return;
+            }
+        }
+        if (view !== activeView)
+            return;
+        view.forceActiveFocus();
+        // Zoom scales CSS pixels to the view's own; clickAt refuses a point outside the view.
+        if (res.status === "activated" && res.kind === "point")
+            backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
+    }
+
+    function closeHints(refocusPage) {
+        var v = hintsView;
+        var wasActive = hintsActive;
+        var hadFocus = hintKeyCatcher.activeFocus;
+        hintsSeq++;
+        hintsActive = false;
+        hintsReady = false;
+        hintsCount = 0;
+        hintsPrefix = "";
+        hintsPendingKeys = [];
+        hintsView = null;
+        if (v && wasActive && !v.crashed)
+            v.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
+        if (refocusPage || hadFocus)
+            Qt.callLater(focusPage);
+    }
+
     function permissionLabel(type) {
         switch (type) {
         case WebEnginePermission.PermissionType.Geolocation: return "your location";
@@ -1099,6 +1280,8 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; enabled: !pageFullScreen; onActivated: appWindow.visibility = appWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
     Shortcut { sequence: "Alt+D"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
+    Shortcut { sequence: "Alt+F"; onActivated: startHints(false) }
+    Shortcut { sequence: "Alt+Shift+F"; onActivated: startHints(true) }
     Shortcut { sequence: "Ctrl+D"; onActivated: toggleCurrentBookmark() }
     Shortcut { sequence: "Ctrl+B"; onActivated: bookmarksBarVisible = !bookmarksBarVisible }
     Shortcut { sequence: "Ctrl+Shift+A"; onActivated: toggleScam() }
@@ -1125,6 +1308,7 @@ ApplicationWindow {
         : activeMenu !== null ? "menu"
         : tabSwitcher.visible ? "tabSwitcher"
         : siteInfoPopup.visible ? "siteInfo"
+        : hintsActive ? "hints"
         : (accountChoices !== null && accountChoices.view === activeView) ? "accounts"
         : urlInput.activeFocus ? "address"
         : currentPermission !== null ? "permission"
@@ -1146,6 +1330,7 @@ ApplicationWindow {
         case "quit": quitPromptVisible = false; break;
         case "tabSwitcher": tabSwitcher.close(); break;
         case "siteInfo": siteInfoPopup.close(); break;
+        case "hints": closeHints(true); break;
         case "accounts": accountChoices = null; break;
         case "address": leaveAddressField(); break;
         // No, and the page may ask again.
@@ -1182,6 +1367,53 @@ ApplicationWindow {
         onActivate: function(index) { appWindow.currentTabIndex = index; }
         onCloseTab: function(index) { appWindow.closeTab(index); }
         onClosed: Qt.callLater(appWindow.focusPage)
+    }
+
+    // Holds keyboard focus while link hints are shown so typed letters never reach the page.
+    Item {
+        id: hintKeyCatcher
+        width: 0
+        height: 0
+        focus: false
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: hintsActive && hintsReady
+            ? (hintsCount + (hintsCount === 1 ? " link hint" : " link hints")
+               + (hintsNewTab ? ", new tab" : "")
+               + (hintsPrefix.length > 0 ? ", typed " + hintsPrefix : ""))
+            : ""
+        onActiveFocusChanged: {
+            if (!activeFocus && hintsActive)
+                closeHints(false);
+        }
+        Keys.onPressed: function(event) {
+            if (!hintsActive)
+                return;
+            // Browser shortcuts using Ctrl, Alt or Meta stay active.
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                return;
+            if (event.key === Qt.Key_Escape)
+                return;
+            if (event.key === Qt.Key_Backspace) {
+                event.accepted = true;
+                hintBackspace();
+                return;
+            }
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                event.accepted = true;
+                hintConfirm();
+                return;
+            }
+            const ch = event.text ? event.text.toLowerCase() : "";
+            if (ch.length === 1 && ch >= "a" && ch <= "z") {
+                event.accepted = true;
+                if (!event.isAutoRepeat)
+                    hintKey(ch);
+                return;
+            }
+            if (event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control
+                    && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta)
+                event.accepted = true;
+        }
     }
 
     ColumnLayout {
@@ -2632,6 +2864,8 @@ ApplicationWindow {
                                     // The account chooser belongs to the page that asked; the next page asks again.
                                     if (accountChoices && accountChoices.view === webView)
                                         accountChoices = null;
+                                    if (hintsActive && hintsView === webView)
+                                        closeHints(false);
                                 }
                                 // An upgraded page whose https did not answer, or answered with a bad
                                 // certificate or a redirect back to http: offer the http page.
@@ -2714,6 +2948,10 @@ ApplicationWindow {
                                 webView.crashed = status !== WebEngineView.NormalTerminationStatus;
                                 webView.crashStatus = status;
                                 webView.crashExitCode = exitCode;
+                                if (hintsView === webView) {
+                                    hintsView = null;
+                                    closeHints(false);
+                                }
                             }
 
                             onPermissionRequested: function(permission) {

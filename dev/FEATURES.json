@@ -99,8 +99,8 @@
     {
       "id": "F09",
       "title": "Keyboard link hints",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "contracts/F09.md",
       "code_revision": null,
       "evidence": [],
       "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab."

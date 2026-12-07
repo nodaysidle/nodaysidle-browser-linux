@@ -10,6 +10,8 @@
 #include <QPointer>
 #include <QTimer>
 
+class QQuickItem;
+
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
@@ -53,6 +55,10 @@ public:
     static QString startPage() { return QStringLiteral("qrc:/home.html"); }
     Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
+    // A real left click at (x, y) in item coordinates, as the window system would deliver it
+    // (link hints). Refused unless the point is inside the item, so it never reaches the
+    // browser's own controls.
+    Q_INVOKABLE bool clickAt(QQuickItem *item, qreal x, qreal y);
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);
     Q_INVOKABLE void copyText(const QString &text);

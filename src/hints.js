@@ -1,0 +1,746 @@
+// Keyboard link hints (Alt+F / Alt+Shift+F). Runs in WebEngineScript.ApplicationWorld so
+// page scripts cannot inspect, modify or spoof the overlay or its state.
+(function () {
+    if (window.__ndHints)
+        return;
+
+    const ALPHABET = 'asdfghjkl';
+    const XHTML_NS = 'http://www.w3.org/1999/xhtml';
+    const MAX_FRAME_DEPTH = 8;
+    const MAX_HINTS = 2000;
+    const MAX_HIT_CHECKS = 400;
+    const MAX_SHADOW_WALK = 15000;
+
+    const TEXT_INPUT_TYPES = new Set([
+        '', 'text', 'search', 'url', 'tel', 'email', 'password',
+        'number', 'date', 'datetime-local', 'month', 'time', 'week'
+    ]);
+
+    const NON_BUTTON_TABINDEX_TAGS = new Set([
+        'HTML', 'BODY', 'MAIN', 'SECTION', 'ARTICLE', 'NAV', 'HEADER', 'FOOTER',
+        'ASIDE', 'UL', 'OL', 'TABLE', 'FORM', 'IFRAME', 'FRAME', 'DIALOG'
+    ]);
+
+    const CLICKABLE_SELECTOR = [
+        'a[href]',
+        'area[href]',
+        'button',
+        'input:not([type="hidden"])',
+        'textarea',
+        'select',
+        'summary',
+        'label',
+        '[onclick]',
+        '[role="button"]',
+        '[role="link"]',
+        '[role="tab"]',
+        '[role="menuitem"]',
+        '[role="menuitemcheckbox"]',
+        '[role="menuitemradio"]',
+        '[role="option"]',
+        '[role="checkbox"]',
+        '[role="radio"]',
+        '[role="switch"]',
+        '[role="treeitem"]',
+        '[contenteditable]:not([contenteditable="false"])',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(',');
+
+    const INTERACTIVE_DESCENDANT = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [onclick]';
+
+    const SHADOW_CSS = [
+        ':host {',
+        '    all: initial !important;',
+        '    position: fixed !important;',
+        '    top: 0 !important;',
+        '    left: 0 !important;',
+        '    width: 0 !important;',
+        '    height: 0 !important;',
+        '    overflow: visible !important;',
+        '    pointer-events: none !important;',
+        '    z-index: 2147483647 !important;',
+        '    display: block !important;',
+        '    visibility: visible !important;',
+        '    opacity: 1 !important;',
+        '}',
+        '.nd-hint {',
+        '    all: initial;',
+        '    position: fixed;',
+        '    top: 0;',
+        '    left: 0;',
+        '    box-sizing: border-box;',
+        '    display: inline-block;',
+        '    padding: 1px 4px;',
+        '    border-radius: 3px;',
+        '    font-family: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;',
+        '    font-size: 11px;',
+        '    font-weight: 700;',
+        '    line-height: 1.25;',
+        '    letter-spacing: 0.04em;',
+        '    text-transform: uppercase;',
+        '    white-space: nowrap;',
+        '    pointer-events: none;',
+        '    user-select: none;',
+        '    background: #ffd60a;',
+        '    color: #111111;',
+        '    border: 1px solid #9a7b00;',
+        '    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);',
+        '    will-change: transform;',
+        '}',
+        '.nd-hint.nd-newtab {',
+        '    background: #7dd3fc;',
+        '    color: #0a1929;',
+        '    border-color: #0369a1;',
+        '}',
+        '.nd-hint.nd-hidden {',
+        '    display: none;',
+        '}',
+        '.nd-typed {',
+        '    opacity: 0.38;',
+        '}'
+    ].join('\n');
+
+    const HOST_STYLES = [
+        ['all', 'initial'],
+        ['position', 'fixed'],
+        ['top', '0px'],
+        ['left', '0px'],
+        ['width', '0px'],
+        ['height', '0px'],
+        ['margin', '0px'],
+        ['padding', '0px'],
+        ['border', '0px none'],
+        ['overflow', 'visible'],
+        ['z-index', '2147483647'],
+        ['pointer-events', 'none'],
+        ['display', 'block'],
+        ['visibility', 'visible'],
+        ['opacity', '1'],
+        ['transform', 'none'],
+        ['filter', 'none'],
+        ['clip-path', 'none'],
+        ['contain', 'none']
+    ];
+
+    let state = {
+        active: false,
+        newTab: false,
+        typed: '',
+        hints: [],
+        host: null,
+        rafId: 0,
+        listeners: []
+    };
+
+    function createEl(doc, tag) {
+        return doc.createElementNS(XHTML_NS, tag);
+    }
+
+    function frameContentBox(frame, offsetX, offsetY) {
+        const r = frame.getBoundingClientRect();
+        const cs = frame.ownerDocument.defaultView.getComputedStyle(frame);
+        const bl = parseFloat(cs.borderLeftWidth) || 0;
+        const bt = parseFloat(cs.borderTopWidth) || 0;
+        const br = parseFloat(cs.borderRightWidth) || 0;
+        const bb = parseFloat(cs.borderBottomWidth) || 0;
+        const pl = parseFloat(cs.paddingLeft) || 0;
+        const pt = parseFloat(cs.paddingTop) || 0;
+        const pr = parseFloat(cs.paddingRight) || 0;
+        const pb = parseFloat(cs.paddingBottom) || 0;
+        return {
+            left: offsetX + r.left + bl + pl,
+            top: offsetY + r.top + bt + pt,
+            right: offsetX + r.right - br - pr,
+            bottom: offsetY + r.bottom - bb - pb
+        };
+    }
+
+    function intersectRect(a, b) {
+        return {
+            left: Math.max(a.left, b.left),
+            top: Math.max(a.top, b.top),
+            right: Math.min(a.right, b.right),
+            bottom: Math.min(a.bottom, b.bottom)
+        };
+    }
+
+    function frameGeometry(frameChain, vw, vh) {
+        let offsetX = 0;
+        let offsetY = 0;
+        let clip = { left: 0, top: 0, right: vw, bottom: vh };
+        for (let i = 0; i < frameChain.length; ++i) {
+            const frame = frameChain[i];
+            if (!frame.isConnected)
+                return null;
+            const box = frameContentBox(frame, offsetX, offsetY);
+            clip = intersectRect(clip, box);
+            if (clip.right - clip.left < 1 || clip.bottom - clip.top < 1)
+                return null;
+            offsetX = box.left;
+            offsetY = box.top;
+        }
+        return { offsetX: offsetX, offsetY: offsetY, clip: clip };
+    }
+
+    function pickRect(el, offsetX, offsetY, clip) {
+        const rects = el.getClientRects();
+        for (let i = 0; i < rects.length; ++i) {
+            const r = rects[i];
+            if (r.width < 1 || r.height < 1)
+                continue;
+            const cl = Math.max(offsetX + r.left, clip.left);
+            const ct = Math.max(offsetY + r.top, clip.top);
+            const cr = Math.min(offsetX + r.right, clip.right);
+            const cb = Math.min(offsetY + r.bottom, clip.bottom);
+            if (cr - cl >= 1 && cb - ct >= 1)
+                return { left: cl, top: ct, right: cr, bottom: cb };
+        }
+        const br = el.getBoundingClientRect();
+        if (br.width < 1 || br.height < 1)
+            return null;
+        const cl = Math.max(offsetX + br.left, clip.left);
+        const ct = Math.max(offsetY + br.top, clip.top);
+        const cr = Math.min(offsetX + br.right, clip.right);
+        const cb = Math.min(offsetY + br.bottom, clip.bottom);
+        if (cr - cl < 1 || cb - ct < 1)
+            return null;
+        return { left: cl, top: ct, right: cr, bottom: cb };
+    }
+
+    function isTabindexContainer(el, rect) {
+        const tag = el.tagName ? el.tagName.toUpperCase() : '';
+        if (tag === 'A' || tag === 'AREA' || tag === 'BUTTON' || tag === 'INPUT' ||
+            tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'SUMMARY' || tag === 'LABEL')
+            return false;
+        if (el.hasAttribute('onclick') || el.hasAttribute('role') || el.isContentEditable)
+            return false;
+        if (NON_BUTTON_TABINDEX_TAGS.has(tag))
+            return true;
+        if (rect.right - rect.left > 400 && rect.bottom - rect.top > 400)
+            return true;
+        return el.querySelector(INTERACTIVE_DESCENDANT) !== null;
+    }
+
+    function isHitVisible(el, rectEl, rect, offsetX, offsetY, doc) {
+        const root = rectEl.getRootNode();
+        const hitSource = (root && typeof root.elementFromPoint === 'function') ? root : doc;
+        const points = [
+            [(rect.left + rect.right) / 2 - offsetX, (rect.top + rect.bottom) / 2 - offsetY],
+            [rect.left + Math.min(4, (rect.right - rect.left) / 2) - offsetX,
+             rect.top + Math.min(4, (rect.bottom - rect.top) / 2) - offsetY]
+        ];
+        for (let i = 0; i < points.length; ++i) {
+            const hit = hitSource.elementFromPoint(points[i][0], points[i][1]);
+            if (!hit)
+                continue;
+            if (hit === el || hit === rectEl || el.contains(hit) || rectEl.contains(hit))
+                return true;
+            if (el.labels && el.labels.length > 0) {
+                for (let j = 0; j < el.labels.length; ++j) {
+                    if (hit === el.labels[j] || el.labels[j].contains(hit))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function collectFromRoot(root, doc, win, offsetX, offsetY, clip, frameChain, depth, ctx) {
+        if (ctx.items.length >= MAX_HINTS)
+            return;
+        const nodes = root.querySelectorAll(CLICKABLE_SELECTOR);
+        for (let i = 0; i < nodes.length && ctx.items.length < MAX_HINTS; ++i) {
+            const el = nodes[i];
+            if (ctx.seen.has(el))
+                continue;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true')
+                continue;
+            if (el.isContentEditable && el.parentElement && el.parentElement.isContentEditable)
+                continue;
+
+            // Fast viewport cull before any computed-style or hit-test work.
+            let rectEl = el;
+            let br = el.getBoundingClientRect();
+            if ((br.width < 1 || br.height < 1) && el.tagName === 'A' && el.childElementCount > 0) {
+                const media = el.querySelector('img, svg, picture, canvas');
+                if (media) {
+                    br = media.getBoundingClientRect();
+                    rectEl = media;
+                }
+            }
+            if (br.width < 1 || br.height < 1)
+                continue;
+            if (offsetX + br.right <= clip.left || offsetX + br.left >= clip.right ||
+                offsetY + br.bottom <= clip.top || offsetY + br.top >= clip.bottom)
+                continue;
+
+            if (typeof el.checkVisibility === 'function' &&
+                !el.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }))
+                continue;
+            const cs = win.getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' ||
+                cs.pointerEvents === 'none' || !(parseFloat(cs.opacity) > 0))
+                continue;
+
+            const rect = pickRect(rectEl, offsetX, offsetY, clip);
+            if (!rect)
+                continue;
+            if (isTabindexContainer(el, rect))
+                continue;
+            if (ctx.hitChecks < MAX_HIT_CHECKS) {
+                ctx.hitChecks++;
+                if (!isHitVisible(el, rectEl, rect, offsetX, offsetY, doc))
+                    continue;
+            }
+
+            ctx.seen.add(el);
+            ctx.items.push({
+                el: el,
+                rectEl: rectEl,
+                left: rect.left,
+                top: rect.top,
+                frameChain: frameChain
+            });
+        }
+
+        // Walk open shadow roots so Web Components receive hints too.
+        if (ctx.items.length < MAX_HINTS && doc.createTreeWalker) {
+            const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+            let walked = 0;
+            let node;
+            while (walked < MAX_SHADOW_WALK && (node = walker.nextNode())) {
+                walked++;
+                if (node.shadowRoot)
+                    collectFromRoot(node.shadowRoot, doc, win, offsetX, offsetY, clip, frameChain, depth, ctx);
+            }
+        }
+
+        if (depth >= MAX_FRAME_DEPTH || ctx.items.length >= MAX_HINTS)
+            return;
+        const frames = root.querySelectorAll('iframe, frame');
+        for (let i = 0; i < frames.length && ctx.items.length < MAX_HINTS; ++i) {
+            const frame = frames[i];
+            const fbr = frame.getBoundingClientRect();
+            if (fbr.width < 1 || fbr.height < 1)
+                continue;
+            if (offsetX + fbr.right <= clip.left || offsetX + fbr.left >= clip.right ||
+                offsetY + fbr.bottom <= clip.top || offsetY + fbr.top >= clip.bottom)
+                continue;
+            const fcs = win.getComputedStyle(frame);
+            if (fcs.display === 'none' || fcs.visibility === 'hidden' || !(parseFloat(fcs.opacity) > 0))
+                continue;
+            let childDoc = null;
+            let childWin = null;
+            try {
+                childDoc = frame.contentDocument;
+                childWin = frame.contentWindow;
+            } catch (e) {
+                // Cross-origin frame: skipped safely.
+                continue;
+            }
+            if (!childDoc || !childWin || !childDoc.documentElement)
+                continue;
+            const box = frameContentBox(frame, offsetX, offsetY);
+            const childClip = intersectRect(clip, box);
+            if (childClip.right - childClip.left < 1 || childClip.bottom - childClip.top < 1)
+                continue;
+            ctx.frameWindows.add(childWin);
+            collectFromRoot(childDoc, childDoc, childWin, box.left, box.top, childClip,
+                            frameChain.concat([frame]), depth + 1, ctx);
+        }
+    }
+
+    function makeLabels(count) {
+        if (count <= 0)
+            return [];
+        const base = ALPHABET.length;
+        let len = 1;
+        let cap = base;
+        while (cap < count) {
+            len++;
+            cap *= base;
+        }
+        const labels = new Array(count);
+        for (let i = 0; i < count; ++i) {
+            let n = i;
+            let s = '';
+            for (let k = 0; k < len; ++k) {
+                s = ALPHABET[n % base] + s;
+                n = Math.floor(n / base);
+            }
+            labels[i] = s;
+        }
+        return labels;
+    }
+
+    function positionBadge(hint, left, top, hostRect, vw, vh) {
+        const x = Math.max(2, Math.min(vw - 28, left)) - hostRect.left;
+        const y = Math.max(2, Math.min(vh - 18, top)) - hostRect.top;
+        hint.badge.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+    }
+
+    function reposition() {
+        state.rafId = 0;
+        if (!state.active || !state.host || !state.host.isConnected)
+            return;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const hostRect = state.host.getBoundingClientRect();
+        const updates = [];
+        for (let i = 0; i < state.hints.length; ++i) {
+            const h = state.hints[i];
+            if (!h.matched)
+                continue;
+            if (!h.el.isConnected || !h.rectEl.isConnected) {
+                updates.push({ hint: h, rect: null });
+                continue;
+            }
+            const geom = frameGeometry(h.frameChain, vw, vh);
+            const rect = geom ? pickRect(h.rectEl, geom.offsetX, geom.offsetY, geom.clip) : null;
+            updates.push({ hint: h, rect: rect });
+        }
+        for (let i = 0; i < updates.length; ++i) {
+            const h = updates[i].hint;
+            const r = updates[i].rect;
+            if (!r) {
+                h.outOfView = true;
+                h.badge.classList.add('nd-hidden');
+            } else {
+                h.outOfView = false;
+                h.badge.classList.remove('nd-hidden');
+                positionBadge(h, r.left, r.top, hostRect, vw, vh);
+            }
+        }
+    }
+
+    function scheduleReposition() {
+        if (!state.active || state.rafId)
+            return;
+        state.rafId = requestAnimationFrame(reposition);
+    }
+
+    function clear() {
+        if (state.rafId) {
+            cancelAnimationFrame(state.rafId);
+            state.rafId = 0;
+        }
+        for (let i = 0; i < state.listeners.length; ++i) {
+            const l = state.listeners[i];
+            try {
+                l.target.removeEventListener(l.type, l.fn, l.options);
+            } catch (e) {}
+        }
+        if (state.host && state.host.parentNode)
+            state.host.parentNode.removeChild(state.host);
+        state = {
+            active: false,
+            newTab: false,
+            typed: '',
+            hints: [],
+            host: null,
+            rafId: 0,
+            listeners: []
+        };
+    }
+
+    function addTrackedListener(target, type, fn, options) {
+        target.addEventListener(type, fn, options);
+        state.listeners.push({ target: target, type: type, fn: fn, options: options });
+    }
+
+    function start(opts) {
+        clear();
+        if (!document.documentElement)
+            return { count: 0 };
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        if (vw < 1 || vh < 1)
+            return { count: 0 };
+
+        const ctx = {
+            items: [],
+            seen: new Set(),
+            hitChecks: 0,
+            frameWindows: new Set()
+        };
+        collectFromRoot(document, document, window, 0, 0,
+                        { left: 0, top: 0, right: vw, bottom: vh }, [], 0, ctx);
+
+        // Drop labels whose control is already labelled so one field does not get two badges.
+        const items = ctx.items.filter((item) => {
+            if (item.el.tagName === 'LABEL' && item.el.control && ctx.seen.has(item.el.control))
+                return false;
+            return true;
+        });
+        if (items.length === 0)
+            return { count: 0 };
+
+        items.sort((a, b) => {
+            const rowDiff = Math.round(a.top / 4) - Math.round(b.top / 4);
+            return rowDiff !== 0 ? rowDiff : a.left - b.left;
+        });
+
+        const newTab = !!(opts && opts.newTab);
+        const labels = makeLabels(items.length);
+
+        const host = createEl(document, 'nd-hints-root');
+        for (let i = 0; i < HOST_STYLES.length; ++i)
+            host.style.setProperty(HOST_STYLES[i][0], HOST_STYLES[i][1], 'important');
+
+        let shadow;
+        try {
+            shadow = host.attachShadow({ mode: 'closed' });
+        } catch (e) {
+            return { count: 0 };
+        }
+        try {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(SHADOW_CSS);
+            shadow.adoptedStyleSheets = [sheet];
+        } catch (e) {
+            const styleEl = createEl(document, 'style');
+            styleEl.textContent = SHADOW_CSS;
+            shadow.appendChild(styleEl);
+        }
+
+        document.documentElement.appendChild(host);
+        const hostRect = host.getBoundingClientRect();
+        const frag = document.createDocumentFragment();
+        const hints = new Array(items.length);
+
+        for (let i = 0; i < items.length; ++i) {
+            const item = items[i];
+            const badge = createEl(document, 'span');
+            badge.className = newTab ? 'nd-hint nd-newtab' : 'nd-hint';
+            const typedSpan = createEl(document, 'span');
+            typedSpan.className = 'nd-typed';
+            const restSpan = createEl(document, 'span');
+            restSpan.textContent = labels[i];
+            badge.appendChild(typedSpan);
+            badge.appendChild(restSpan);
+            const hint = {
+                el: item.el,
+                rectEl: item.rectEl,
+                frameChain: item.frameChain,
+                label: labels[i],
+                badge: badge,
+                typedSpan: typedSpan,
+                restSpan: restSpan,
+                matched: true,
+                outOfView: false
+            };
+            positionBadge(hint, item.left, item.top, hostRect, vw, vh);
+            frag.appendChild(badge);
+            hints[i] = hint;
+        }
+        shadow.appendChild(frag);
+
+        state.active = true;
+        state.newTab = newTab;
+        state.typed = '';
+        state.hints = hints;
+        state.host = host;
+
+        addTrackedListener(window, 'scroll', scheduleReposition, { capture: true, passive: true });
+        addTrackedListener(window, 'resize', scheduleReposition, { passive: true });
+        ctx.frameWindows.forEach((fw) => {
+            try {
+                addTrackedListener(fw, 'scroll', scheduleReposition, { capture: true, passive: true });
+            } catch (e) {}
+        });
+
+        return { count: hints.length };
+    }
+
+    function countMatched() {
+        let n = 0;
+        for (let i = 0; i < state.hints.length; ++i) {
+            if (state.hints[i].matched)
+                n++;
+        }
+        return n;
+    }
+
+    function applyFilter() {
+        let remaining = 0;
+        for (let i = 0; i < state.hints.length; ++i) {
+            const h = state.hints[i];
+            const match = h.label.startsWith(state.typed);
+            h.matched = match;
+            if (match) {
+                remaining++;
+                h.typedSpan.textContent = state.typed;
+                h.restSpan.textContent = h.label.slice(state.typed.length);
+                if (!h.outOfView)
+                    h.badge.classList.remove('nd-hidden');
+            } else {
+                h.badge.classList.add('nd-hidden');
+            }
+        }
+        return remaining;
+    }
+
+    function isTextInput(el) {
+        if (!el)
+            return false;
+        const tag = el.tagName ? el.tagName.toUpperCase() : '';
+        if (tag === 'TEXTAREA')
+            return true;
+        if (tag === 'INPUT') {
+            const type = (el.getAttribute('type') || 'text').toLowerCase().trim();
+            return TEXT_INPUT_TYPES.has(type);
+        }
+        return !!el.isContentEditable;
+    }
+
+    function findAnchor(el) {
+        if (!el)
+            return null;
+        const tag = el.tagName ? el.tagName.toUpperCase() : '';
+        if ((tag === 'A' || tag === 'AREA') && el.hasAttribute('href'))
+            return el;
+        return typeof el.closest === 'function' ? el.closest('a[href], area[href]') : null;
+    }
+
+    function resolveHref(anchor) {
+        if (!anchor)
+            return '';
+        const raw = anchor.getAttribute('href');
+        if (raw === null || raw === undefined)
+            return '';
+        const trimmed = raw.trim();
+        if (/^javascript:/i.test(trimmed))
+            return '';
+        try {
+            return new URL(trimmed, anchor.ownerDocument.baseURI).href;
+        } catch (e) {
+            return '';
+        }
+    }
+
+    // The point to click, in the top document's viewport (CSS pixels): the middle of the
+    // element's visible box, kept only if the element is still what a click there would hit.
+    function clickPoint(hint) {
+        const top = window;
+        const geom = frameGeometry(hint.frameChain, top.innerWidth, top.innerHeight);
+        if (!geom || !hint.rectEl.isConnected)
+            return null;
+        const rect = pickRect(hint.rectEl, geom.offsetX, geom.offsetY, geom.clip);
+        if (!rect)
+            return null;
+        const x = (rect.left + rect.right) / 2;
+        const y = (rect.top + rect.bottom) / 2;
+        if (!isHitVisible(hint.el, hint.rectEl, { left: x, right: x, top: y, bottom: y },
+                          geom.offsetX, geom.offsetY, hint.el.ownerDocument))
+            return null;
+        return { x: x, y: y };
+    }
+
+    function activateHint(hint, newTab) {
+        const el = hint.el;
+        // Measured before the overlay goes, while the hint's frame chain is known.
+        const point = el && el.isConnected && !isTextInput(el) ? clickPoint(hint) : null;
+        clear();
+        if (!el || !el.isConnected)
+            return { status: 'inactive' };
+        if (newTab) {
+            const anchor = findAnchor(el);
+            if (anchor) {
+                const raw = (anchor.getAttribute('href') || '').trim();
+                if (/^javascript:/i.test(raw))
+                    return { status: 'ignored' };
+                const url = resolveHref(anchor);
+                if (url)
+                    return { status: 'openNewTab', url: url };
+                return { status: 'ignored' };
+            }
+        }
+        const win = el.ownerDocument && el.ownerDocument.defaultView;
+        if (win && typeof win.focus === 'function')
+            win.focus();
+        if (isTextInput(el)) {
+            if (typeof el.focus === 'function')
+                el.focus({ preventScroll: true });
+            try {
+                if (typeof el.selectionStart === 'number' && typeof el.value === 'string') {
+                    const end = el.value.length;
+                    el.setSelectionRange(end, end);
+                }
+            } catch (e) {}
+            return { status: 'activated', kind: 'focus' };
+        }
+        // A real mouse click from the browser: trusted, with user activation, so a popup the
+        // click opens (a sign-in window) is allowed and sites that ignore script clicks react.
+        if (point)
+            return { status: 'activated', kind: 'point', x: point.x, y: point.y };
+        if (typeof el.focus === 'function')
+            el.focus({ preventScroll: true });
+        if (typeof el.click === 'function') {
+            el.click();
+        } else {
+            el.dispatchEvent(new MouseEvent('click', {
+                bubbles: true,
+                cancelable: true,
+                view: win || window
+            }));
+        }
+        return { status: 'activated', kind: 'click' };
+    }
+
+    function key(ch) {
+        if (!state.active)
+            return { status: 'inactive' };
+        const letter = typeof ch === 'string' ? ch.toLowerCase() : '';
+        if (letter.length !== 1 || ALPHABET.indexOf(letter) < 0)
+            return { status: 'filter', typed: state.typed, remaining: countMatched() };
+        const next = state.typed + letter;
+        let exact = null;
+        let count = 0;
+        for (let i = 0; i < state.hints.length; ++i) {
+            const h = state.hints[i];
+            if (h.label.startsWith(next)) {
+                count++;
+                if (h.label === next)
+                    exact = h;
+            }
+        }
+        if (count === 0)
+            return { status: 'filter', typed: state.typed, remaining: countMatched() };
+        state.typed = next;
+        if (exact && count === 1)
+            return activateHint(exact, state.newTab);
+        return { status: 'filter', typed: state.typed, remaining: applyFilter() };
+    }
+
+    function backspace() {
+        if (!state.active)
+            return { status: 'inactive' };
+        if (state.typed.length > 0)
+            state.typed = state.typed.slice(0, -1);
+        return { status: 'filter', typed: state.typed, remaining: applyFilter() };
+    }
+
+    function confirm() {
+        if (!state.active)
+            return { status: 'inactive' };
+        let match = null;
+        let count = 0;
+        for (let i = 0; i < state.hints.length; ++i) {
+            if (state.hints[i].matched) {
+                match = state.hints[i];
+                count++;
+            }
+        }
+        if (count === 1 && match)
+            return activateHint(match, state.newTab);
+        return { status: 'filter', typed: state.typed, remaining: count };
+    }
+
+    window.__ndHints = {
+        start: start,
+        key: key,
+        backspace: backspace,
+        confirm: confirm,
+        clear: clear
+    };
+})();
