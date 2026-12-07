@@ -55,6 +55,10 @@ int main(int argc, char *argv[]) {
     if (privateSession) {
         qputenv("QSG_RHI_DISABLE_DISK_CACHE", "1");
         qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+        // Compiled QML would otherwise go to ~/.cache on the first run after an upgrade.
+        qputenv("QML_DISABLE_DISK_CACHE", "1");
+        // The GPU driver's own shader cache (Mesa), here and in Chromium's GPU process.
+        qputenv("MESA_SHADER_CACHE_DISABLE", "true");
     }
 
     QtWebEngineQuick::initialize();
