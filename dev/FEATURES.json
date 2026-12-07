@@ -39,29 +39,44 @@
     {
       "id": "F04",
       "title": "Settings store and per-site zoom",
-      "status": "in_progress",
-      "contract": "CONTRACT.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Zoom remembered per host across tabs and restarts, on a 0600 settings store that later features use."
+      "status": "done",
+      "contract": "contracts/F04.md",
+      "code_revision": "5b21b49",
+      "evidence": [
+        "artifacts/20261207_204022_5b21b49/validate.log",
+        "artifacts/20261207_204022_5b21b49/eval/c05-zoom-in.log",
+        "artifacts/20261207_204022_5b21b49/eval/c05-zoom-reset.log",
+        "artifacts/20261207_202639_d9d98a2/eval/"
+      ],
+      "note": "Zoom remembered per host across tabs and restarts, on a 0600 settings store that later features use. Evaluated twice: round 1 found three checks that could not fail and an IPv6 restart bug, fixed in 5b21b49; C03/C04 passed in round 1, C02 (mutation) and C05 (real keys) in round 2."
     },
     {
       "id": "F05",
       "title": "Tab switcher (Ctrl+K)",
-      "status": "in_progress",
+      "status": "done",
       "contract": "contracts/F05.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Search open tabs by title or address and jump, or close one, from the keyboard."
+      "code_revision": "f9f2834",
+      "evidence": [
+        "artifacts/20261207_204022_5b21b49/eval/validate.log",
+        "artifacts/20261207_204022_5b21b49/eval/f05-c03-part1.log",
+        "artifacts/20261207_204022_5b21b49/eval/f05-c03-part2.log",
+        "artifacts/20261207_204022_5b21b49/eval/f05-c03-part3.log"
+      ],
+      "note": "Search open tabs by title or address and jump, or close one, from the keyboard. Evaluated on 5f6ff9a: 8 QML tests mutation-checked; window wiring driven with real keys. Not covered by tests: PageUp/PageDown, Tab/Shift+Tab, the width clamp."
     },
     {
       "id": "F06",
       "title": "HTTPS-only mode",
-      "status": "in_progress",
+      "status": "done",
       "contract": "contracts/F06.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Upgrade http page loads to https, with a one-click fallback for hosts that have no https, and local addresses left alone."
+      "code_revision": "5b21b49",
+      "evidence": [
+        "artifacts/20261207_204022_5b21b49/eval/f06-c03.log",
+        "artifacts/20261207_204022_5b21b49/eval/f06-c04.log",
+        "artifacts/20261207_204022_5b21b49/eval/f06-c05.log",
+        "artifacts/20261207_204022_5b21b49/eval/f06-dismiss-8080-c06.log"
+      ],
+      "note": "Upgrade http page loads to https, with a one-click fallback for hosts that have no https, and local addresses left alone. Evaluated on 5f6ff9a; also held against POST forms, :8080, reload after Continue, subdomains, restart and the off switch. Subresources over http are not upgraded (page loads only, by contract)."
     },
     {
       "id": "F07",
