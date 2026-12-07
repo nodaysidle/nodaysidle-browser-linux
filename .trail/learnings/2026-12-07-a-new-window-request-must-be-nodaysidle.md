@@ -3,7 +3,7 @@ title: "A new-window request must be answered inside its signal handler, and vid
 author: Nodaysidle
 date: 2026-12-07
 branch: polish-2026-12-07
-cost: { minutes: 156, tokens: 2185959 }
+cost: { minutes: 158, tokens: 2211218 }
 id: l-9594101d
 scope: repo
 status: active
@@ -44,6 +44,7 @@ A site is the registrable domain. Qt's Public Suffix List is reachable without a
 - A cleared tab's sessionStorage is wiped by a one-shot DocumentCreation script in ApplicationWorld (`clearSessionSite` on the tab view), removed after the tab's first successful load of that site. The clearing page cannot reach it: sessionStorage belongs to the tab, and a discarded tab gets its namespace back on reload.
 - `--private` starts a separate process on an off-the-record profile, outside the instance lock and socket. Backend, Preferences and Vault take a `privateSession` flag at construction that stops every write: history (also in memory), session, bookmarks, settings, the vault and its `used` stamp, keyring key creation, moving a damaged file aside. The filter-list folder is not created, and `QSG_RHI_DISABLE_DISK_CACHE` keeps Qt's pipeline cache off disk.
 - Why: two processes share one data folder. Any write from the private one (even its stale in-memory copy of bookmarks or settings) would overwrite what the normal window saved meanwhile. "Write nothing at all" is the only rule that is safe and easy to test: snapshot everything under a scratch HOME before and after.
+- Hints activate a control with a real mouse press and release (trusted, with user activation, so a popup the click opens is allowed), delivered with sendEvent to the WebEngineView's RenderWidgetHostViewQtDelegateItem (found by class name; there is no public accessor). The point is re-measured at activation and checked with elementFromPoint, scaled by zoomFactor, and refused outside the view. If the input item is missing, a script click on the same element is the fallback.
 
 ## Tried and ruled out
 Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine creates the request object on the stack in `adoptNewWindow` and destroys it when the signal returns. A deferred call acts on a dead object and leaves a blank tab.
@@ -56,6 +57,8 @@ Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine crea
 - `loadAllCookies()` at start, after the first page load, or again on a timer: in QtWebEngine 6.140 `CookieMonsterDelegateQt::getAllCookies` passes a null callback to Chromium's GetAllCookies, and Chromium does not fire change notifications for cookies loaded from disk. So `cookieAdded` never fires for cookies saved by an earlier run (found by an independent evaluator; site info said 0 cookies and Clear deleted none after a restart).
 - Clearing sessionStorage only from the clearing page or only in the tab before the discard: the page's pagehide handler can write it again during the discard.
 - A `WindowManager` that creates several Main.qml windows in one process (a worker's draft). It reworks window creation, quit, session save and the socket protocol for the normal window too, and the hard part is freeing an off-the-record profile while views still exist. A process exit frees it for free. Rejected after advisor review.
+- `el.click()` from the isolated world: untrusted and without user activation, so `window.open` from the click is blocked and sites that check isTrusted ignore it.
+- Sending the click to the QQuickWindow: it lands on whatever is on top at that point. A page put a link under the toast's Undo button and the hint would have pressed Undo (advisor finding).
 
 ## Watch out
 - `settings.fullScreenSupportEnabled` defaults to false in QtWebEngine. Without it a video's fullscreen button does nothing and `onFullScreenRequested` never fires.
@@ -85,3 +88,6 @@ In the code: `src/sitedata.cpp` (`loadPersistedCookies`, constructor), `src/Main
 - Any new store or file write must honour `privateSession`, or the snapshot check (`privateSessionChecks` in tests/checks.cpp) fails. The check also proves a normal window does write, so it cannot pass vacuously.
 
 In the code: `src/main.cpp` (`--private`), `Backend(bool privateSession)`, `Preferences(path, parent, privateSession)`, `Vault(..., privateSession)`, `AdBlocker(..., createDirectory)`, `Backend::openPrivateWindow`.
+- On the headless seat every wtype call creates a new virtual keyboard; the window briefly loses focus and hints close by design. Alt+F and the label letters must be in one wtype call, and the first key of a call can be dropped (start with `-k Shift_L`).
+
+In the code: `Backend::clickAt` and `pageInputItem` in src/backend.cpp, `clickPoint`/`activateHint`/`clickPending` in src/hints.js, `handleHintResult` in src/Main.qml.
