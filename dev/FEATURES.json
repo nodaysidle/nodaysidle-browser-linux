@@ -85,7 +85,7 @@
       "contract": "CONTRACT.md",
       "code_revision": null,
       "evidence": [],
-      "note": "Delete this site's cookies, permissions and open-tab storage from site info."
+      "note": "Delete this site's cookies, permissions and storage from site info. Evaluation 1 (2d475a1) failed C03/C04 (sessionStorage survived) and found saved cookies invisible after a restart; repair round 1 reads them from Chromium's Cookies file and wipes the tab's sessionStorage on its next load."
     },
     {
       "id": "F08",

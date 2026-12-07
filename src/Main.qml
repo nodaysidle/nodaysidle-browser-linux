@@ -221,7 +221,8 @@ ApplicationWindow {
     // Only a page loaded from the network can reach its origin's service workers (the empty
     // clearing page cannot), so the site's open pages unregister them, out of the page's reach.
     // The registration is gone once the discard leaves it no page.
-    readonly property string swUnregisterScript: "(async () => { try {"
+    readonly property string swUnregisterScript: "(async () => { try { sessionStorage.clear(); } catch (e) {}"
+        + " try {"
         + " for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();"
         + " } catch (e) {} self.__ndWorkersGone = true; })(); true"
 
@@ -287,6 +288,7 @@ ApplicationWindow {
             // A tab closed meanwhile is already gone.
             if (!view || view.clearing === undefined)
                 continue;
+            view.clearSessionSite = job.site;
             view.discarded = true;
             view.clearing = false;
         }
@@ -297,10 +299,35 @@ ApplicationWindow {
     }
     // qmllint enable missing-property
 
+    // A discarded tab keeps its own sessionStorage namespace, and pagehide/visibilitychange
+    // can write to it during discard. Wipe it in ApplicationWorld at DocumentCreation on the
+    // tab's next load of the cleared site, before any page script runs.
+    function sessionClearScript(site) {
+        if (!site)
+            return [];
+        const subdomains = siteData.inSite("a." + site, site);
+        const match = subdomains
+            ? "(h === s || h.endsWith('.' + s))"
+            : "(h === s)";
+        return [{
+            name: "nd-clear-session",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.ApplicationWorld,
+            runsOnSubFrames: true,
+            sourceCode: "(function(){try{"
+                + "if(location.protocol!=='http:'&&location.protocol!=='https:')return;"
+                + "var s=" + JSON.stringify(site) + ";"
+                + "var h=location.hostname.toLowerCase().replace(/^\\[|\\]$/g,'').replace(/\\.+$/,'');"
+                + "if(!" + match + ")return;"
+                + "for(var p=window;p!==window.top&&p.parent!==p;){p=p.parent;try{if(p.location.origin===location.origin)return;}catch(e){}}"
+                + "sessionStorage.clear();"
+                + "}catch(e){}})();"
+        }];
+    }
+
     // The empty icon stops the page asking the site for /favicon.ico (with its cookies).
     readonly property string siteClearScript: "<!doctype html><title></title><link rel=icon href='data:,'><script>(async () => {"
         + "try { localStorage.clear(); } catch (e) {}"
-        + "try { sessionStorage.clear(); } catch (e) {}"
         + "try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}"
         + "try { for (const d of await indexedDB.databases()) await new Promise(done => {"
         + " const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = done; }); } catch (e) {}"
@@ -1169,7 +1196,7 @@ ApplicationWindow {
                         readonly property bool compact: width < 90
                         width: Math.max(64, Math.min(220, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
                         height: 30
-                        anchors.verticalCenter: parent.verticalCenter
+                        y: Math.round((tabsList.height - height) / 2)
                         radius: appWindow.cornerRadius
                         color: index === currentTabIndex ? theme.surface : (pillHover.hovered ? Qt.alpha(theme.surface, 0.5) : "transparent")
                         border.color: activeFocus ? theme.focusRing : (index === currentTabIndex ? theme.line : "transparent")
@@ -1635,6 +1662,10 @@ ApplicationWindow {
                         // The registrable domain (mail.example.co.uk -> example.co.uk) a clear covers.
                         readonly property string site: siteData.siteFor(addressBar.activeUrlStr)
                         readonly property int cookies: site.length > 0 && visible ? siteData.cookieCount(site) + appWindow.siteDataTick * 0 : 0
+                        readonly property string clearNotice: "Signs you out of " + site
+                            + " and its subdomains and removes their cookies, site storage and permissions. "
+                            + "Open tabs unload, losing unsaved form input, and reload when shown. "
+                            + "The HTTP cache is kept, so a cached page can still show signed-in content until reloaded from the network."
                         // Clearing signs the person out: the first press only says so.
                         property bool clearConfirm: false
                         onClosed: clearConfirm = false
@@ -1751,7 +1782,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: siteInfoPopup.site.length > 0
                                 text: siteInfoPopup.clearConfirm
-                                      ? "Signs you out of " + siteInfoPopup.site + " and its subdomains, and closes their open pages' unsaved state. The browser cache is kept."
+                                      ? siteInfoPopup.clearNotice
                                       : siteInfoPopup.cookies + (siteInfoPopup.cookies === 1 ? " cookie" : " cookies") + " stored by " + siteInfoPopup.site + "."
                                 textFormat: Text.PlainText
                                 color: siteInfoPopup.clearConfirm ? theme.textStrong : theme.mutedText
@@ -1767,7 +1798,7 @@ ApplicationWindow {
                                                 ? "Confirm: clear cookies and site data for " + siteInfoPopup.site
                                                 : "Clear cookies and site data for " + siteInfoPopup.site
                                 accessibleDescription: siteInfoPopup.clearConfirm
-                                                       ? "Signs you out of " + siteInfoPopup.site + " and its subdomains and reloads their open pages."
+                                                       ? siteInfoPopup.clearNotice
                                                        : siteInfoPopup.cookies + " cookies stored. Asks once more before clearing."
                                 active: siteInfoPopup.clearConfirm
                                 enabled: appWindow.siteClear === null
@@ -1923,6 +1954,7 @@ ApplicationWindow {
             color: theme.chrome
 
             ListView {
+                id: bookmarksBarList
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
@@ -1937,7 +1969,7 @@ ApplicationWindow {
                     readonly property bool isFolder: modelData.children !== undefined
                     height: 24
                     width: bmText.implicitWidth + 16
-                    anchors.verticalCenter: parent.verticalCenter
+                    y: Math.round((bookmarksBarList.height - height) / 2)
                     radius: appWindow.cornerRadius
                     color: bmHover.containsMouse ? theme.surface : "transparent"
                     border.color: activeFocus ? theme.focusRing : (bmHover.containsMouse ? theme.line : "transparent")
@@ -2034,6 +2066,7 @@ ApplicationWindow {
 
         // Download shelf: one row per download, with the origin, the size, and an explicit Save.
         Column {
+            id: downloadsCol
             Layout.fillWidth: true
             visible: downloads.length > 0 && !pageFullScreen
 
@@ -2043,7 +2076,7 @@ ApplicationWindow {
                 Rectangle {
                     id: dlRow
                     required property var modelData
-                    width: parent.width
+                    width: downloadsCol.width
                     height: 34
                     color: theme.surface
                     border.color: theme.line
@@ -2479,6 +2512,8 @@ ApplicationWindow {
                             // Discarded by a clear while in the background: it reloads when shown.
                             property bool discarded: false
                             onVisibleChanged: if (visible) discarded = false
+                            // Site whose sessionStorage must be wiped on this tab's next load of it.
+                            property string clearSessionSite: ""
                             // This tab's own permission request, if the page is asking.
                             property var permissionRequest: null
                             // Set when QtWebEngine rejected a certificate while this tab was loading.
@@ -2504,7 +2539,7 @@ ApplicationWindow {
                             // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
                             Component.onCompleted: url = model.url
                             profile: appProfile
-                            userScripts.collection: pageScripts.concat(homeThemeScript)
+                            userScripts.collection: pageScripts.concat(homeThemeScript, appWindow.sessionClearScript(clearSessionSite))
 
                             // Popup blocker: windows open only from a click or key press.
                             settings.javascriptCanOpenWindows: false
@@ -2576,6 +2611,9 @@ ApplicationWindow {
                                         webView.httpFallbackUrl = fallback;
                                 }
                                 if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                                    if (webView.clearSessionSite.length > 0
+                                            && siteData.inSite(loadRequest.url.toString(), webView.clearSessionSite))
+                                        webView.clearSessionSite = "";
                                     applyHomeTheme(webView);
                                     applySiteZoom(webView);
                                     backend.recordVisit(url.toString(), title);

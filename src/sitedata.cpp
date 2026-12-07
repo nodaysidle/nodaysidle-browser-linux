@@ -1,9 +1,16 @@
 #include "sitedata.h"
 
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkCookieJar>
 #include <QQuickWebEngineProfile>
 #include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QTimeZone>
 #include <QUrl>
 #include <QWebEngineCookieStore>
 #include <QWebEnginePermission>
@@ -39,11 +46,126 @@ SiteData::SiteData(QQuickWebEngineProfile *profile, QObject *parent)
         if (m_cookies.remove(key(cookie)))
             m_notify.start();
     });
-    // Reports every stored cookie through cookieAdded, so counts are right from the start.
+    // QtWebEngine 6.140's CookieMonsterDelegateQt::getAllCookies() passes a null callback to
+    // Chromium's GetAllCookies and Chromium does not emit OnCookieChanged when loading from
+    // SQLite, so loadAllCookies() never reports cookies persisted by an earlier session. Seed
+    // the map from a private copy of the SQLite store before the network context opens it, and
+    // still call loadAllCookies() so a fixed QtWebEngine keeps working too.
+    if (m_profile && !m_profile->isOffTheRecord()
+        && m_profile->persistentCookiesPolicy() != QQuickWebEngineProfile::NoPersistentCookies) {
+        const QString base = m_profile->persistentStoragePath();
+        if (!base.isEmpty()) {
+            const QString primary = base + QStringLiteral("/Cookies");
+            const QString dbPath =
+                QFileInfo::exists(primary) ? primary : base + QStringLiteral("/Network/Cookies");
+            const bool restoreSession =
+                m_profile->persistentCookiesPolicy() == QQuickWebEngineProfile::ForcePersistentCookies;
+            loadPersistedCookies(dbPath, restoreSession);
+        }
+    }
     m_store->loadAllCookies();
 }
 
 SiteData::~SiteData() = default;
+
+int SiteData::loadPersistedCookies(const QString &dbPath, bool restoreSessionCookies) {
+    if (dbPath.isEmpty() || !QFileInfo::exists(dbPath))
+        return 0;
+    // Copy the SQLite store into a private temporary directory so Chromium's own file
+    // is never locked, modified or blocked, even if a journal or WAL needs recovery.
+    QTemporaryDir temp;
+    if (!temp.isValid())
+        return 0;
+    const QString copy = temp.filePath(QStringLiteral("Cookies"));
+    if (!QFile::copy(dbPath, copy))
+        return 0;
+    bool needsWritableCopy = false;
+    for (const char *suffix : {"-journal", "-wal", "-shm"}) {
+        const QFileInfo sidecar(dbPath + QLatin1String(suffix));
+        if (!sidecar.exists())
+            continue;
+        // Skip an empty rollback journal left after a clean shutdown.
+        if (QLatin1String(suffix) == QLatin1String("-journal") && sidecar.size() == 0)
+            continue;
+        const QString dest = copy + QLatin1String(suffix);
+        if (QFile::copy(sidecar.filePath(), dest)) {
+            if (sidecar.size() > 0 && QLatin1String(suffix) != QLatin1String("-shm"))
+                needsWritableCopy = true;
+        }
+    }
+    if (needsWritableCopy) {
+        const auto rw = QFile::ReadOwner | QFile::WriteOwner;
+        QFile::setPermissions(copy, rw);
+        for (const char *suffix : {"-journal", "-wal", "-shm"}) {
+            const QString dest = copy + QLatin1String(suffix);
+            if (QFileInfo::exists(dest))
+                QFile::setPermissions(dest, rw);
+        }
+    }
+
+    // Chromium stores expires_utc as microseconds since 1601-01-01 00:00:00 UTC.
+    constexpr qint64 chromiumEpochOffsetUs = 11644473600000000LL;
+    const qint64 nowChromiumUs = QDateTime::currentMSecsSinceEpoch() * 1000LL + chromiumEpochOffsetUs;
+
+    int loaded = 0;
+    const QString connection = QStringLiteral("nodaysidle-sitedata-%1").arg(reinterpret_cast<quintptr>(this));
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(copy);
+        if (!needsWritableCopy)
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        if (db.open()) {
+            QSqlQuery query(db);
+            // Partitioned (third-party) cookies are left out: deleteCookie cannot reach them.
+            // Order is_secure ASC so if two rows share (host_key, path, name), the Secure
+            // entry wins and deleteCookie() builds an https:// URL that deletes both.
+            if (query.exec(QStringLiteral(
+                    "SELECT host_key, name, path, is_secure, is_httponly, expires_utc, has_expires, is_persistent "
+                    "FROM cookies WHERE top_frame_site_key = '' ORDER BY is_secure ASC"))) {
+                while (query.next()) {
+                    const QString domain = query.value(0).toString();
+                    const QByteArray name = query.value(1).toString().toUtf8();
+                    QString path = query.value(2).toString();
+                    const bool secure = query.value(3).toInt() != 0;
+                    const bool httpOnly = query.value(4).toInt() != 0;
+                    const qint64 expiresUtc = query.value(5).toLongLong();
+                    const bool hasExpires = query.value(6).toInt() != 0;
+                    const bool isPersistent = query.value(7).toInt() != 0;
+                    if (domain.isEmpty())
+                        continue;
+                    if (hasExpires && expiresUtc <= nowChromiumUs)
+                        continue;
+                    if (!restoreSessionCookies && (!hasExpires || !isPersistent))
+                        continue;
+                    if (path.isEmpty())
+                        path = QStringLiteral("/");
+                    else if (!path.startsWith('/'))
+                        path.prepend('/');
+
+                    QNetworkCookie cookie(name, QByteArray());
+                    cookie.setDomain(domain);
+                    cookie.setPath(path);
+                    cookie.setSecure(secure);
+                    cookie.setHttpOnly(httpOnly);
+                    if (hasExpires && expiresUtc > chromiumEpochOffsetUs) {
+                        cookie.setExpirationDate(QDateTime::fromMSecsSinceEpoch(
+                            (expiresUtc - chromiumEpochOffsetUs) / 1000LL, QTimeZone::UTC));
+                    }
+                    const QString k = key(cookie);
+                    const bool fresh = !m_cookies.contains(k);
+                    m_cookies.insert(k, cookie);
+                    if (fresh)
+                        ++loaded;
+                }
+            }
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase(connection);
+    if (loaded > 0 && m_store)
+        m_notify.start();
+    return loaded;
+}
 
 QString SiteData::key(const QNetworkCookie &cookie) {
     return cookie.domain() + QChar(0) + cookie.path() + QChar(0) + QString::fromUtf8(cookie.name());
@@ -152,13 +274,17 @@ int SiteData::clearSite(const QString &site) {
     for (const QNetworkCookie &cookie : std::as_const(m_cookies))
         if (hostInSite(cookieHost(cookie), site, subdomains))
             doomed.append(cookie);
-    for (const QNetworkCookie &cookie : std::as_const(doomed))
+    for (const QNetworkCookie &cookie : std::as_const(doomed)) {
+        m_cookies.remove(key(cookie));
         m_store->deleteCookie(cookie);
+    }
+    if (!doomed.isEmpty())
+        m_notify.start();
     if (m_profile) {
         for (const QWebEnginePermission &permission : m_profile->listAllPermissions())
             if (inSite(permission.origin().toString(), site))
                 permission.reset();
     }
-    // The store confirms each deletion through cookieRemoved, which updates the count.
+    // The store also confirms each deletion through cookieRemoved.
     return int(doomed.size());
 }

@@ -10,12 +10,15 @@
 
 #include <QClipboard>
 #include <QColor>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -392,6 +395,64 @@ void siteDataChecks() {
     check(sites.storageOrigins("", {"https://example.com/"}).isEmpty(), "no site, no origins");
     check(sites.cookieCount("example.com") == 0 && sites.clearSite("example.com") == 0,
           "without a profile nothing is counted or cleared");
+
+    // Persisted cookies seeded from Chromium's SQLite Cookies store (expired filtered,
+    // domain/subdomain/path/Secure/HttpOnly/session handled, no double counting on reload).
+    QTemporaryDir cookieDir;
+    check(cookieDir.isValid(), "create temp dir for Cookies fixture");
+    const QString dbPath = cookieDir.filePath("Cookies");
+    constexpr qint64 chromiumEpochOffsetUs = 11644473600000000LL;
+    const qint64 nowUs = QDateTime::currentMSecsSinceEpoch() * 1000LL + chromiumEpochOffsetUs;
+    const qint64 futureUs = nowUs + 3600LL * 1000000LL;
+    const qint64 pastUs = nowUs - 3600LL * 1000000LL;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "nds-checks-cookies");
+        db.setDatabaseName(dbPath);
+        check(db.open(), "open Cookies fixture");
+        QSqlQuery q(db);
+        check(q.exec("CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, "
+                     "is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, expires_utc INTEGER NOT NULL, "
+                     "has_expires INTEGER NOT NULL, is_persistent INTEGER NOT NULL, top_frame_site_key TEXT NOT NULL DEFAULT '')"),
+              "create cookies table");
+        auto insert = [&](const char *host, const char *name, const char *path, int sec, int ho, qint64 exp, int hasExp, int pers) {
+            q.prepare("INSERT INTO cookies(host_key, name, path, is_secure, is_httponly, expires_utc, has_expires, is_persistent) "
+                      "VALUES(?,?,?,?,?,?,?,?)");
+            q.addBindValue(host);
+            q.addBindValue(name);
+            q.addBindValue(path);
+            q.addBindValue(sec);
+            q.addBindValue(ho);
+            q.addBindValue(exp);
+            q.addBindValue(hasExp);
+            q.addBindValue(pers);
+            check(q.exec(), QString("insert cookie %1").arg(name));
+        };
+        insert("site.example", "h_site", "/", 0, 0, futureUs, 1, 1);
+        insert("site.example", "ho_site", "/", 0, 1, futureUs, 1, 1);
+        insert("site.example", "p_site", "/sub", 0, 0, futureUs, 1, 1);
+        insert("site.example", "__Host-x", "/", 1, 0, futureUs, 1, 1);
+        insert(".site.example", "d_site", "/", 0, 0, futureUs, 1, 1);
+        insert("a.site.example", "sub_site", "/", 1, 0, futureUs, 1, 1);
+        insert("site.example", "expired", "/", 0, 0, pastUs, 1, 1);
+        insert("site.example", "sess", "/", 0, 0, 0, 0, 0);
+        insert("other.example", "keep", "/", 0, 0, futureUs, 1, 1);
+        check(q.exec(QString("INSERT INTO cookies VALUES('site.example','part','/',1,0,%1,1,1,'https://embedder.example')").arg(futureUs)),
+              "insert a partitioned cookie");
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("nds-checks-cookies");
+
+    check(sites.loadPersistedCookies(cookieDir.filePath("missing")) == 0, "missing Cookies file loads 0");
+    check(sites.loadPersistedCookies(dbPath, true) == 8, "8 live cookies loaded (expired skipped)");
+    check(sites.cookieCount("site.example") == 7, "site.example counts host, domain, subdomain and session cookies");
+    check(sites.cookieCount("other.example") == 1, "other.example counted separately");
+    check(sites.storageOrigins("site.example", {}).contains("https://a.site.example"),
+          "persisted subdomain cookie adds its origin to storageOrigins");
+    check(sites.loadPersistedCookies(dbPath, true) == 0 && sites.cookieCount("site.example") == 7,
+          "reloading the same Cookies file does not double-count");
+    SiteData noSession(nullptr);
+    check(noSession.loadPersistedCookies(dbPath, false) == 7 && noSession.cookieCount("site.example") == 6,
+          "session cookies skipped when restoreSessionCookies is false");
 }
 
 // --- HTTPS-only ----------------------------------------------------------------------

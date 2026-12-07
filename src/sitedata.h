@@ -40,6 +40,8 @@ public:
     // Deletes the site's cookies and resets the permissions given to it; returns the cookies
     // deleted.
     Q_INVOKABLE int clearSite(const QString &site);
+    // Seeds the map from Chromium's Cookies SQLite file (returns distinct cookies added).
+    int loadPersistedCookies(const QString &dbPath, bool restoreSessionCookies = true);
 
     QString registrableDomain(const QString &host) const;
     static QString hostOf(const QString &urlOrHost);

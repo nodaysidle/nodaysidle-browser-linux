@@ -3,7 +3,7 @@ title: "A new-window request must be answered inside its signal handler, and vid
 author: Nodaysidle
 date: 2026-12-07
 branch: polish-2026-12-07
-cost: { minutes: 91, tokens: 1537375 }
+cost: { minutes: 133, tokens: 1882368 }
 id: l-9594101d
 scope: repo
 status: active
@@ -38,6 +38,10 @@ QtWebEngine has no per-site storage clear, so this is the order:
 4. Delete the cookies and permissions, then reload the tabs.
 
 A site is the registrable domain. Qt's Public Suffix List is reachable without a new dependency through `QNetworkCookieJar::validateCookie`. Apply the list's implicit `*` rule yourself, because Qt does not treat an unlisted ending (.lan, .internal, .example) as a suffix.
+- At start, `SiteData` copies `<persistentStoragePath>/Cookies` (plus a non-empty journal or WAL) to a temp folder and reads host_key, name, path, is_secure and the expiry with QtSql (already linked). That seeds the cookie map used for site info counts and Clear cookies and site data. `QWebEngineCookieStore::deleteCookie` only needs name, domain, path and secure, never the value, so these rows are enough to delete exactly.
+- Partitioned (third-party, CHIPS) rows are skipped (`top_frame_site_key = ''`): deleteCookie cannot reach them, so counting them would promise a clear that does not happen.
+- `loadAllCookies()` is still called, so a fixed QtWebEngine keeps working.
+- A cleared tab's sessionStorage is wiped by a one-shot DocumentCreation script in ApplicationWorld (`clearSessionSite` on the tab view), removed after the tab's first successful load of that site. The clearing page cannot reach it: sessionStorage belongs to the tab, and a discarded tab gets its namespace back on reload.
 
 ## Tried and ruled out
 Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine creates the request object on the stack in `adoptNewWindow` and destroys it when the signal returns. A deferred call acts on a dead object and leaves a blank tab.
@@ -47,6 +51,8 @@ Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine crea
 - Clear first and then reload: the page's pagehide handler writes storage and cookies back during the reload.
 - A service worker from the loadHtml page: getRegistrations throws InvalidStateError ("document is in an invalid state"), because only http(s) navigations get a container.
 - Binding the discard to the flag that hides the tab: QtWebEngine refuses to discard a page that is still shown, and silently, so the binding must test `!visible`.
+- `loadAllCookies()` at start, after the first page load, or again on a timer: in QtWebEngine 6.140 `CookieMonsterDelegateQt::getAllCookies` passes a null callback to Chromium's GetAllCookies, and Chromium does not fire change notifications for cookies loaded from disk. So `cookieAdded` never fires for cookies saved by an earlier run (found by an independent evaluator; site info said 0 cookies and Clear deleted none after a restart).
+- Clearing sessionStorage only from the clearing page or only in the tab before the discard: the page's pagehide handler can write it again during the discard.
 
 ## Watch out
 - `settings.fullScreenSupportEnabled` defaults to false in QtWebEngine. Without it a video's fullscreen button does nothing and `onFullScreenRequested` never fires.
@@ -70,3 +76,6 @@ In the code: `scripts/ui-seat.sh`; the F04, F05 and F06 contracts in `dev/` list
 - A scratch XDG_RUNTIME_DIR also moves the Wayland socket, so give WAYLAND_DISPLAY an absolute path.
 
 In the code: `src/sitedata.cpp`, and `clearSiteData` in `src/Main.qml`. The fixture is in artifacts (site.py, run.sh), and `dev/CONTRACT.md` is F07's contract.
+- A discarded tab still runs pagehide and visibilitychange handlers, which can send a last request with the site's cookies. The sweep after the discard removes what they write; do not claim nothing is sent.
+
+In the code: `src/sitedata.cpp` (`loadPersistedCookies`, constructor), `src/Main.qml` (`sessionClearScript`, `clearSessionSite`, `finishSiteClear`, `swUnregisterScript`), test `siteDataChecks` in `tests/checks.cpp`.
