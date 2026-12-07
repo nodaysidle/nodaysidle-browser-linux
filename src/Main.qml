@@ -755,13 +755,33 @@ ApplicationWindow {
         closedTabs = closedTabs.slice(0, -1);
     }
 
+    // Zoom belongs to the site: every open tab on the host follows, and the next visit opens
+    // at it. Pages with no host (start page, files) zoom on their own and forget it.
     function zoomBy(step) {
         var v = activeView;
         if (!v) return;
-        if (step === 0)
-            v.zoomFactor = 1.0;
-        else
-            v.zoomFactor = Math.max(0.25, Math.min(5.0, v.zoomFactor + step));
+        const next = step === 0 ? 1.0 : Math.round(Math.max(0.25, Math.min(5.0, v.zoomFactor + step)) * 100) / 100;
+        const url = v.url.toString();
+        const host = prefs.zoomHost(url);
+        const kept = prefs.setZoomFor(url, next);
+        v.zoomFactor = kept;
+        if (!host)
+            return;
+        // qmllint disable missing-property
+        for (let i = 0; i < webViewRepeater.count; ++i) {
+            const other = webViewRepeater.itemAt(i);
+            if (other && other !== v && prefs.zoomHost(other.url.toString()) === host)
+                other.zoomFactor = kept;
+        }
+        // qmllint enable missing-property
+    }
+
+    // Chromium keeps a tab's zoom across navigations, so a stored zoom is put back, or the
+    // last site's taken off, whenever the tab commits to a new address.
+    function applySiteZoom(view) {
+        const z = prefs.zoomFor(view.url.toString());
+        if (Math.abs(view.zoomFactor - z) > 0.001)
+            view.zoomFactor = z;
     }
 
     function runFind(backwards) {
@@ -2225,6 +2245,7 @@ ApplicationWindow {
                                     tabsModel.setProperty(index, "url", url.toString());
                                 if (index === currentTabIndex)
                                     syncUrlField();
+                                applySiteZoom(webView);
                                 sessionSaveTimer.restart();
                             }
 
@@ -2268,6 +2289,7 @@ ApplicationWindow {
                                 }
                                 if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                                     applyHomeTheme(webView);
+                                    applySiteZoom(webView);
                                     backend.recordVisit(url.toString(), title);
                                 }
                                 if (index < tabsModel.count) {

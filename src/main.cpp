@@ -7,6 +7,7 @@
 #include <QLockFile>
 #include <QSocketNotifier>
 #include <QThread>
+#include <QTimer>
 #include <QWindow>
 #include <csignal>
 #include <memory>
@@ -24,6 +25,7 @@
 #include "adblock.h"
 #include "backend.h"
 #include "importer.h"
+#include "prefs.h"
 #include "theme.h"
 #include "vault.h"
 
@@ -98,6 +100,11 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    Preferences prefs;
+    if (!prefs.setAside().isEmpty())
+        QTimer::singleShot(0, &backend, [&backend, &prefs] { emit backend.notice("Damaged settings were kept as " + prefs.setAside()); });
+    else if (prefs.readOnly())
+        QTimer::singleShot(0, &backend, [&backend] { emit backend.notice("settings.json could not be read, so changes to it are not saved this time"); });
 
     // Follow the theme's mode so pages' prefers-color-scheme matches the desktop.
     const auto applyColorScheme = [&app, &theme] {
@@ -216,6 +223,7 @@ int main(int argc, char *argv[]) {
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("prefs", &prefs);
     engine.rootContext()->setContextProperty("appProfile", profile);
     engine.rootContext()->setContextProperty("adBlocker", adBlocker);
     engine.rootContext()->setContextProperty("vault", &vault);

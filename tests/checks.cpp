@@ -4,6 +4,7 @@
 
 #include "adblock.h"
 #include "backend.h"
+#include "prefs.h"
 #include "theme.h"
 
 #include <QClipboard>
@@ -151,6 +152,98 @@ void unreadableFileCheck(const QString &dataDir) {
         QFile f(path);
         check(f.open(QIODevice::ReadOnly) && f.readAll().contains("kept.example"),
               "an unreadable history file is not overwritten");
+    }
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    QFile::remove(path);
+}
+
+// --- Settings store and per-site zoom ------------------------------------------------
+
+void prefsChecks(const QString &dataDir) {
+    const QString path = dataDir + "/settings-check.json";
+    QFile::remove(path);
+    {
+        Preferences p(path);
+        check(p.zoomFor("https://example.com/") == 1.0, "no zoom stored gives 100%");
+        check(p.setZoomFor("https://Example.com./a?b", 1.5) == 1.5, "zoom stored");
+        check(p.zoomFor("http://example.com/other") == 1.5, "zoom is per host, any scheme or path");
+        check(p.zoomFor("https://www.example.com/") == 1.0, "a subdomain is its own site");
+        check(p.setZoomFor("https://big.example/", 9.0) == 5.0, "zoom clamped to 500%");
+        check(p.setZoomFor("https://small.example/", 0.1) == 0.25, "zoom clamped to 25%");
+        check(p.setZoomFor("https://round.example/", 1.1000000000000001) == 1.1, "zoom rounded to whole percent");
+        check(p.setZoomFor("https://nan.example/", std::nan("")) == 1.0, "a broken value is 100%");
+        p.setZoomFor("qrc:/home.html", 2.0);
+        p.setZoomFor("file:///tmp/x.html", 2.0);
+        check(p.zoomFor("qrc:/home.html") == 1.0 && p.zoomFor("file:///tmp/x.html") == 1.0,
+              "the start page and files keep no zoom");
+        checkEq(p.zoomHost("https://A.Example/x"), "a.example", "zoom host is the lower-cased host");
+        p.setZoomFor("https://round.example/", 1.0);
+        check(p.zoomFor("https://round.example/") == 1.0, "100% removes the entry");
+    }
+    {
+        QFile f(path);
+        check(f.exists(), "settings written at destruction");
+        // ReadUser/WriteUser mirror the owner bits for the current user: compare the rest.
+        const QFileDevice::Permissions mode = f.permissions() & ~(QFile::ReadUser | QFile::WriteUser | QFile::ExeUser);
+        check(mode == (QFile::ReadOwner | QFile::WriteOwner), "settings file is 0600");
+        Preferences p(path);
+        check(p.zoomFor("https://example.com/") == 1.5, "zoom survives a restart");
+        check(p.zoomFor("https://round.example/") == 1.0, "a removed zoom stays removed");
+        check(p.zoomFor("https://big.example/") == 5.0, "clamped zoom saved as clamped");
+        for (int i = 0; i < Preferences::maxZoomHosts + 10; ++i)
+            p.setZoomFor(QString("https://h%1.example/").arg(i), 1.25);
+        check(p.zoomFor("https://example.com/") == 1.0, "the least recently changed host goes first past the cap");
+        check(p.zoomFor(QString("https://h%1.example/").arg(Preferences::maxZoomHosts + 9)) == 1.25,
+              "the newest host is kept past the cap");
+    }
+    {
+        Preferences p(path);
+        check(p.zoomFor("https://h0.example/") == 1.0 && p.zoomFor("https://h509.example/") == 1.25,
+              "the cap holds after a restart");
+    }
+    // Unknown keys from a newer build survive a save.
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write settings fixture");
+        f.write(R"({"future":"kept","zoom":[["a.example",2]]})");
+    }
+    {
+        Preferences p(path);
+        p.setZoomFor("https://b.example/", 1.5);
+    }
+    {
+        QFile f(path);
+        check(f.open(QIODevice::ReadOnly) && f.readAll().contains("\"future\""), "unknown settings are kept");
+    }
+    // A damaged file is set aside, not lost.
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write damaged settings fixture");
+        f.write("{not json");
+    }
+    {
+        Preferences p(path);
+        check(!p.setAside().isEmpty() && QFile::exists(dataDir + "/" + p.setAside()), "damaged settings set aside");
+        check(p.zoomFor("https://a.example/") == 1.0, "defaults after a damaged file");
+        QFile::remove(dataDir + "/" + p.setAside());
+    }
+    // A file that cannot be read is never saved over.
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write settings fixture");
+        f.write(R"({"zoom":[["kept.example",2]]})");
+    }
+    QFile::setPermissions(path, QFileDevice::Permissions());
+    QFile probe(path);
+    if (!probe.open(QIODevice::ReadOnly)) {
+        {
+            Preferences p(path);
+            check(p.readOnly(), "unreadable settings are read-only");
+            p.setZoomFor("https://new.example/", 2.0);
+        }
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        QFile f(path);
+        check(f.open(QIODevice::ReadOnly) && f.readAll().contains("kept.example"), "unreadable settings not overwritten");
     }
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
     QFile::remove(path);
@@ -337,6 +430,7 @@ int main(int argc, char **argv) {
     }
     corruptFileCheck(dataDir);
     unreadableFileCheck(dataDir);
+    prefsChecks(dataDir);
     adblockChecks();
 
     const QStringList dirs = themeDirs(fixtures);

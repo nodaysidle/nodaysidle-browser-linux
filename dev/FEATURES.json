@@ -17,7 +17,7 @@
       "id": "F02",
       "title": "Deterministic UI Design and Navigation Polish",
       "status": "done",
-      "contract": "CONTRACT.md",
+      "contract": "contracts/F02.md",
       "code_revision": "b69a220f2ebfdc5ab01e065b323b1dd7de1bd1ee",
       "evidence": [
         "artifacts/20261105_012650_8514c0f/eval_evidence.txt",
@@ -35,6 +35,69 @@
         "artifacts/2026-11-17-audit-fixes/eval_evidence.txt"
       ],
       "note": "session.json written 500 ms after any tab change and on close (0600); restored on start when no URLs were passed. Ctrl+Q asks first when more than three tabs are open."
+    },
+    {
+      "id": "F04",
+      "title": "Settings store and per-site zoom",
+      "status": "in_progress",
+      "contract": "CONTRACT.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Zoom remembered per host across tabs and restarts, on a 0600 settings store that later features use."
+    },
+    {
+      "id": "F05",
+      "title": "Tab switcher (Ctrl+K)",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Search open tabs by title or address and jump, or close one, from the keyboard."
+    },
+    {
+      "id": "F06",
+      "title": "HTTPS-only mode",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Upgrade http page loads to https, with a one-click fallback for hosts that have no https, and local addresses left alone."
+    },
+    {
+      "id": "F07",
+      "title": "Clear site data",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Delete this site's cookies, permissions and open-tab storage from site info."
+    },
+    {
+      "id": "F08",
+      "title": "Settings panel",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Ctrl+, panel for search engine, HTTPS-only, autoplay, WebRTC local addresses, and the filter-list folder."
+    },
+    {
+      "id": "F09",
+      "title": "Keyboard link hints",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab."
+    },
+    {
+      "id": "F10",
+      "title": "Private window",
+      "status": "todo",
+      "contract": null,
+      "code_revision": null,
+      "evidence": [],
+      "note": "Ctrl+Shift+N opens a window on an off-the-record profile that writes nothing to disk."
     }
   ]
 }
