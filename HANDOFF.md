@@ -86,7 +86,28 @@ dependency without the owner's yes, renderer sandbox on, zero telemetry.
     service workers in the site's tabs, discard the tabs, clear each origin's storage from an
     empty page made there, delete cookies and permissions, reload. An adversarial TLS fixture
     proves it, including a `pagehide` write-back and a restart (contract `dev/CONTRACT.md`).
-- **Headless UI seat** (`scripts/ui-seat.sh`, `NDS_UI_SEAT=<name>` for a separate one): a private
+  - F07 evaluation 1 (2d475a1) failed: sessionStorage survived, and cookies saved by an
+    earlier run were invisible (QtWebEngine 6.140's loadAllCookies never reports them).
+    Repair round 1 is `50db3dc`: `SiteData::loadPersistedCookies` reads Chromium's `Cookies`
+    SQLite file at start, and a one-shot DocumentCreation script wipes the cleared tab's
+    sessionStorage. Builder evidence: `artifacts/20261207_224751_50db3dc/`. Evaluation 2 is
+    running (`.../eval/`). One repair round is left before owner review.
+  - F08 settings panel (`8d3cf19`, contract `dev/contracts/F08.md`): search engine (5 + custom
+    https template), HTTPS-only, WebRTC local-network block (on), block autoplay (off), the
+    filter-list folder. Every check passed on the seat, keyboard too
+    (`artifacts/20261207_225219_8d3cf19/`). Evaluation running.
+  - F09 link hints (`5d0367e` + `8bc12b6`, `dev/contracts/F09.md`, `src/hints.js`): isolated
+    world, closed shadow root, a real click delivered to the page's own input item
+    (`Backend::clickAt`, never through the window: a link under the toast's Undo was opened and
+    Undo was not pressed). Evidence `artifacts/20261207_225820_5d0367e/`. Evaluation running.
+  - F10 private window (`d03a858`, `dev/contracts/F10.md`): a separate `--private` process,
+    off-the-record profile, `privateSession` flag on Backend/Preferences/Vault/AdBlocker; a
+    file-by-file snapshot of a scratch HOME is identical after a private session. Chosen over a
+    multi-window refactor after advisor review (trail learning). Evidence
+    `artifacts/20261207_231423_d03a858/`. Evaluation running.
+  - Release notes draft: `docs/releases/v0.6.0.md` (version numbers in PKGBUILD and main.cpp
+    still say 0.5.0; bump them at release).
+ (`scripts/ui-seat.sh`, `NDS_UI_SEAT=<name>` for a separate one): a private
   headless sway. Two runs on one seat type into each other's windows. Keys come from
   `wtype -s 400 … -s 400`, screenshots from `grim`, and buttons are pressed over AT-SPI. The
   real QML runs without touching the desktop. The trail learning says why.
@@ -109,8 +130,10 @@ The headless seat can now run these. Until they are run, they stay on the owner'
 Push, release and install wait for the owner's yes.
 
 ## Left
-- F07 needs its independent evaluation. Then F08 settings panel, F09 link hints and F10
-  private window; their order and scope are in `dev/FEATURES.json`.
+- Evaluations of F07 (repair 1), F08, F09 and F10; repairs if they fail (at most 2 rounds each).
+- A whole-branch code review is running; apply verified findings.
+- Every `wtype`/`grim` call must set the seat's absolute `WAYLAND_DISPLAY` in that same command;
+  the default one is the owner's desktop.
 - F05 has no tests for PageUp/PageDown, Tab/Shift+Tab or the width clamp (evaluator note).
 - Run the owner checklist above in the headless seat.
 - Release notes for the next version; push/release/install need the owner's yes.
