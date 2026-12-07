@@ -11,3 +11,8 @@ MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme
 StartupWMClass=com.nodaysidle.Browser
 Keywords=browser;web;nodaysidle;
 StartupNotify=true
+Actions=new-private-window;
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=nodaysidle-browser --private %U

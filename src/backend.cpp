@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QMimeData>
+#include <QProcess>
 #include <QMouseEvent>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -27,13 +28,20 @@
 #include <memory>
 #include <utility>
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(bool privateSession, QObject *parent) : QObject(parent), m_privateSession(privateSession) {
     // The API key travels in a header: never follow a redirect to another origin with it.
     m_nam.setRedirectPolicy(QNetworkRequest::SameOriginRedirectPolicy);
     loadKeys();
     loadBookmarks();
-    loadHistory();
-    loadSession();
+    if (m_privateSession) {
+        // Nothing of the normal profile's history or tabs: suggestions and the new window
+        // start empty, and nothing here is ever saved.
+        m_historyReadOnly = true;
+        m_bookmarksReadOnly = true;
+    } else {
+        loadHistory();
+        loadSession();
+    }
     m_historySave.setSingleShot(true);
     m_historySave.setInterval(2000);
     connect(&m_historySave, &QTimer::timeout, this, &Backend::flushHistory);
@@ -63,7 +71,8 @@ constexpr int maxHistoryEntries = 5000;
 // first: it would load as an empty list, and the next save would then replace it for good.
 // A file that exists but cannot be read, or is damaged and cannot be moved aside, sets
 // *unreadable: the caller must then not save over it.
-static QJsonArray readArrayFile(const QString &path, QStringList *setAside, bool *unreadable) {
+static QJsonArray readArrayFile(const QString &path, QStringList *setAside, bool *unreadable,
+                                bool mayMoveAside = true) {
     QFile file(path);
     if (!file.exists())
         return {};
@@ -85,6 +94,10 @@ static QJsonArray readArrayFile(const QString &path, QStringList *setAside, bool
     const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
     if (error.error == QJsonParseError::NoError && doc.isArray())
         return doc.array();
+    if (!mayMoveAside) {
+        *unreadable = true;
+        return {};
+    }
     const QString kept = path + ".corrupt-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
     if (QFile::rename(path, kept)) {
         qWarning("nodaysidle: %s is not readable as a list; kept as %s", qPrintable(path), qPrintable(kept));
@@ -119,6 +132,8 @@ void Backend::loadSession() {
 }
 
 void Backend::saveSession(const QVariantList &urls, int current) {
+    if (m_privateSession)
+        return;
     QJsonObject root;
     root["urls"] = QJsonArray::fromVariantList(urls);
     root["index"] = current;
@@ -179,7 +194,7 @@ void Backend::flushHistory() {
 }
 
 void Backend::recordVisit(const QString &url, const QString &title) {
-    if (!url.startsWith("http://") && !url.startsWith("https://"))
+    if (m_privateSession || (!url.startsWith("http://") && !url.startsWith("https://")))
         return;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     // Same page again (reload, or the title arriving late): refresh the newest entry.
@@ -235,6 +250,10 @@ int Backend::addImportedHistory(const QVariantList &items) {
 }
 
 int Backend::addImportedBookmarks(const QString &folder, const QVariantList &items) {
+    if (m_privateSession) {
+        emit notice("Bookmarks cannot be changed in a private window");
+        return 0;
+    }
     QSet<QString> known;
     for (const auto &b : m_bookmarks)
         known.insert(b.toMap()["url"].toString().trimmed().toLower());
@@ -410,14 +429,15 @@ void Backend::loadBookmarks() {
     m_bookmarks.clear();
     m_bookmarkUrls.clear();
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    for (const auto &val : readArrayFile(dataPath + "/bookmarks.json", &m_setAside, &m_bookmarksReadOnly))
+    for (const auto &val : readArrayFile(dataPath + "/bookmarks.json", &m_setAside, &m_bookmarksReadOnly,
+                                         !m_privateSession))
         m_bookmarks.append(val.toObject().toVariantMap());
     if (m_bookmarksReadOnly)
         m_unreadable << "bookmarks.json";
     reindexBookmarks();
 
     const QString markerPath = dataPath + "/.bookmarks_unseeded";
-    if (QFileInfo::exists(markerPath))
+    if (m_privateSession || QFileInfo::exists(markerPath))
         return;
 
     // Earlier versions seeded these four; strip them once so manually starred ones stay.
@@ -473,6 +493,10 @@ void Backend::reindexBookmarks() {
 }
 
 void Backend::toggleBookmark(const QString &title, const QString &url) {
+    if (m_privateSession) {
+        emit notice("Bookmarks cannot be changed in a private window");
+        return;
+    }
     const QString norm = url.trimmed().toLower();
     if (norm.isEmpty() || norm == "about:blank" || norm.startsWith("qrc:"))
         return;
@@ -495,6 +519,10 @@ void Backend::toggleBookmark(const QString &title, const QString &url) {
 }
 
 void Backend::removeBookmark(const QString &url) {
+    if (m_privateSession) {
+        emit notice("Bookmarks cannot be changed in a private window");
+        return;
+    }
     const QString norm = url.trimmed().toLower();
     for (int i = 0; i < m_bookmarks.size(); ++i) {
         if (m_bookmarks[i].toMap()["url"].toString().trimmed().toLower() == norm) {
@@ -509,6 +537,10 @@ void Backend::removeBookmark(const QString &url) {
 }
 
 void Backend::undoRemoveBookmark() {
+    if (m_privateSession) {
+        emit notice("Bookmarks cannot be changed in a private window");
+        return;
+    }
     if (!m_bookmarkBackupValid)
         return;
     m_bookmarks.append(m_bookmarkBackup);
@@ -1016,5 +1048,18 @@ bool Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
     send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
     send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
     send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+    return true;
+}
+
+bool Backend::openPrivateWindow(const QString &url) {
+    QStringList args{QStringLiteral("--private")};
+    // Only an address this browser would open itself; anything else opens the start page.
+    const QString address = url.isEmpty() ? QString() : normalizeAddress(url, m_searchTemplate, false);
+    if (!address.isEmpty() && (address.startsWith(QLatin1String("https://")) || address.startsWith(QLatin1String("http://"))))
+        args << address;
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args)) {
+        emit notice("Could not start a private window");
+        return false;
+    }
     return true;
 }

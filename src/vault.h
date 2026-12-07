@@ -28,7 +28,10 @@ public:
 
     // path: the vault file. keyKind: the value of the keyring "kind" attribute,
     // so tests can use a throwaway key instead of the real one.
-    explicit Vault(const QString &path, const QString &keyKind = "vault-key", QObject *parent = nullptr);
+    // privateSession: saved logins can be filled, but nothing is saved, stamped as used or
+    // deleted, and no keyring key is created.
+    explicit Vault(const QString &path, const QString &keyKind = "vault-key", QObject *parent = nullptr,
+                   bool privateSession = false);
     ~Vault() override;
 
     bool available() const { return m_available; }
@@ -88,6 +91,7 @@ private:
     QByteArray m_key;
     QString m_nonce;
     QString m_problem;
+    bool m_privateSession = false;
     bool m_available = false;
     QList<Entry> m_logins;
     QStringList m_never;

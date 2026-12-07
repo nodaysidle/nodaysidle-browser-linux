@@ -13,7 +13,8 @@ ApplicationWindow {
         // closeTab() removes the row before it moves currentTabIndex: guard the read.
         const item = currentTabIndex >= 0 && currentTabIndex < tabsModel.count ? tabsModel.get(currentTabIndex) : null;
         const t = item ? item.title : "";
-        return t.length > 0 && t !== "nodaysidle" ? t + " | nodaysidle" : "nodaysidle";
+        const app = backend.privateSession ? "nodaysidle (Private)" : "nodaysidle";
+        return t.length > 0 && t !== "nodaysidle" ? t + " | " + app : app;
     }
     color: theme.background
     // The window close button must save the tabs too, not only Ctrl+Q.
@@ -39,7 +40,8 @@ ApplicationWindow {
         injectionPoint: WebEngineScript.DocumentReady,
         worldId: WebEngineScript.ApplicationWorld,
         runsOnSubFrames: false,
-        sourceCode: "var __ndNonce = '" + vault.nonce + "';\n" + backend.readResource(":/login.js")
+        sourceCode: "var __ndNonce = '" + vault.nonce + "';\nvar __ndPrivate = " + backend.privateSession + ";\n"
+            + backend.readResource(":/login.js")
     }]
     readonly property var pageScripts: chromeAppScripts.concat(loginScripts)
     readonly property string hintsSource: backend.readResource(":/hints.js")
@@ -640,6 +642,11 @@ ApplicationWindow {
     }
 
     function togglePasswords() {
+        // A private window can fill saved logins but not change them.
+        if (backend.privateSession && !passwordsVisible) {
+            backend.notice("Passwords are managed in a normal window; here they can only be filled");
+            return;
+        }
         showOnlyPanel(passwordsVisible ? "" : "passwords");
         if (passwordsVisible)
             passwordsPanel.open();
@@ -678,6 +685,9 @@ ApplicationWindow {
                     accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts };
             }
         } else if (m.t === "save") {
+            // A private window never offers to save a login.
+            if (backend.privateSession)
+                return;
             let state = vault.offerState(pageUrl, m.user, m.pass);
             if (state === "new" || state === "update")
                 pendingLogin = { view: view, url: pageUrl, user: m.user, pass: m.pass, state: state, ready: false, navigated: false };
@@ -875,6 +885,10 @@ ApplicationWindow {
         if (!v)
             return;
         var url = v.url.toString();
+        if (backend.privateSession) {
+            backend.notice("Bookmarks cannot be changed in a private window");
+            return;
+        }
         if (backend.isBookmarked(url)) {
             backend.removeBookmark(url);
             showUndo("Bookmark removed", function () { backend.undoRemoveBookmark(); });
@@ -1268,6 +1282,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: { var v = currentView(); if (v) v.reload(); } }
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
+    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: backend.openPrivateWindow() }
     Shortcut { sequence: "Ctrl+F"; onActivated: openFind() }
     Shortcut { sequence: "Ctrl+H"; onActivated: toggleHistory() }
     Shortcut { sequence: "Ctrl+Shift+K"; onActivated: togglePasswords() }
@@ -2158,6 +2173,25 @@ ApplicationWindow {
                     }
                 }
 
+                // Says, in the toolbar of every private window, that nothing here is kept.
+                Rectangle {
+                    visible: backend.privateSession
+                    Layout.preferredHeight: 26
+                    Layout.preferredWidth: privateLabel.implicitWidth + 20
+                    radius: 13
+                    color: theme.text
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: "Private window: no history, cookies or site data are kept after it closes"
+                    Text {
+                        id: privateLabel
+                        anchors.centerIn: parent
+                        text: "Private"
+                        color: theme.background
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                }
+
                 IconButton {
                     icon: "sliders"
                     accessibleName: "Settings"
@@ -3044,6 +3078,12 @@ ApplicationWindow {
                                         || (/^file:\/\//i.test(contextMenu.linkUrl) && webView.url.toString().startsWith("file://"))
                                     visible: canOpen
                                     onTriggered: if (canOpen) newTab(contextMenu.linkUrl)
+                                }
+                                ThemedMenuItem {
+                                    text: "Open Link in Private Window"
+                                    readonly property bool canOpen: /^https?:\/\//i.test(contextMenu.linkUrl)
+                                    visible: canOpen
+                                    onTriggered: if (canOpen) backend.openPrivateWindow(contextMenu.linkUrl)
                                 }
                                 ThemedMenuItem {
                                     text: "Copy Link Address"

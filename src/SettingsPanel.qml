@@ -353,11 +353,13 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             Layout.topMargin: 8
-            text: "Saved in " + prefs.path
+            text: prefs.privateSession ? "Private window: changes last until it closes, and settings.json is not changed" : "Saved in " + prefs.path
             textFormat: Text.PlainText
             color: theme.mutedText
             font.pixelSize: 10
-            elide: Text.ElideMiddle
+            // A path is cut in the middle; the private-window note wraps instead.
+            elide: prefs.privateSession ? Text.ElideNone : Text.ElideMiddle
+            wrapMode: prefs.privateSession ? Text.WordWrap : Text.NoWrap
         }
 
         Item { Layout.fillHeight: true }

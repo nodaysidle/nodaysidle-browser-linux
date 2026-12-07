@@ -266,7 +266,7 @@ std::shared_ptr<const BlockRules> BlockRules::load(const QString &directory) {
     return rules;
 }
 
-AdBlocker::AdBlocker(const QString &listsDirectory, QObject *parent)
+AdBlocker::AdBlocker(const QString &listsDirectory, QObject *parent, bool createDirectory)
     : QWebEngineUrlRequestInterceptor(parent), m_listsDirectory(listsDirectory),
       m_rules(BlockRules::load(QString())) {
     m_reloadDebounce.setSingleShot(true);
@@ -275,8 +275,10 @@ AdBlocker::AdBlocker(const QString &listsDirectory, QObject *parent)
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_reloadDebounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadDebounce.start(); });
     if (!m_listsDirectory.isEmpty()) {
-        QDir().mkpath(m_listsDirectory);
-        QFile::setPermissions(m_listsDirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        if (createDirectory) {
+            QDir().mkpath(m_listsDirectory);
+            QFile::setPermissions(m_listsDirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
         reloadLists();
     }
 }

@@ -74,6 +74,7 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - **History** in a searchable panel (`Ctrl+H`), the last 5,000 visits, stored with mode 0600. Middle-click, `Ctrl+Click` or `Ctrl+Enter` opens an entry in a new tab. Clear all offers Undo
 - A history or bookmarks file that can no longer be read is set aside as `<name>.corrupt-<date>-<time>`, and the browser says so at startup, instead of overwriting it
 - Cookies, cache and site data persist, so you stay signed in
+- **Private window** (`Ctrl+Shift+N`, "Open Link in Private Window", or `nodaysidle-browser --private`): its own process on an off-the-record profile, marked "Private" in the toolbar and the title. Cookies, cache, site storage and permissions stay in memory and go when it closes; it records no history, saves no tabs, offers to save no logins, and changes no bookmarks or settings (a setting changed there lasts until it closes). Saved logins can still be filled, on your click. It writes nothing to the data folder, measured file by file. Each private window is its own session, and it opens in about 0.7 s
 
 **Keyboard and small windows**
 - **Link hints** (`Alt+F`): every link and control in view gets a short home-row label; type it to click. The click is a real mouse click, so sign-in popups and sites that ignore script clicks work; a text field just takes the keyboard. `Alt+Shift+F` opens the link in a new tab. Hint letters never reach the page, and hints work on pages whose CSS or CSP would block an extension's overlay
@@ -178,6 +179,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 |---|---|
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+Shift+T` | Reopen closed tab |
+| `Ctrl+Shift+N` | New private window |
 | `Ctrl+K` | Tab switcher: type to filter, `Up` / `Down` to pick, `Enter` to go, `Ctrl+W` or `Shift+Delete` to close the highlighted tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Alt+1` to `Alt+8` / `Alt+9` | Jump to tab 1 to 8 / last tab |
@@ -307,6 +309,7 @@ Non-blank lines, comment-only lines left out.
 - Passwords are encrypted at rest and the key lives in your keyring. A saved login is filled only on the exact site it was saved for, after your own click or key press in the field
 - A copied password is marked as secret, so Omarchy's clipboard history (and KDE-style managers) do not keep it, and it is cleared from the clipboard after 30 seconds or when the browser quits, unless you copied something else since
 - The Chromium renderer sandbox is always on
+- A private window writes nothing to disk: not the data folder, and not even Qt's GPU pipeline cache. It sends none of the normal window's cookies
 - WebRTC offers pages no local network address by default, so a page cannot learn your LAN address through a call setup. Searches go only to the engine you pick; the browser sends no suggestions while you type
 - Text from pages is never rendered as markup in the browser's own interface
 - History, bookmarks, session, settings, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over

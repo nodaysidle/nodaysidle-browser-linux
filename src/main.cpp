@@ -44,6 +44,19 @@ int main(int argc, char *argv[]) {
             "--enable-zero-copy "
             + qgetenv("QTWEBENGINE_CHROMIUM_FLAGS"));
 
+    // --private: a private window, its own process on an off-the-record profile. It takes no
+    // part in the single-instance handoff and writes nothing to the data folder, so the normal
+    // window's files are never overwritten by a stale copy from this process. Read before the
+    // scene graph starts, so its pipeline cache stays in memory too.
+    bool privateSession = false;
+    for (int i = 1; i < argc; ++i)
+        if (qstrcmp(argv[i], "--private") == 0)
+            privateSession = true;
+    if (privateSession) {
+        qputenv("QSG_RHI_DISABLE_DISK_CACHE", "1");
+        qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+    }
+
     QtWebEngineQuick::initialize();
 
     QGuiApplication app(argc, argv);
@@ -58,6 +71,8 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; ++i)
         if (argv[i][0] != '-')
             args << QString::fromUtf8(argv[i]);
+    if (privateSession)
+        app.setApplicationDisplayName("nodaysidle (Private)");
 
     // Paths become file addresses here, where the working directory is the caller's. Search
     // text stays text: the instance that opens it searches with its own engine.
@@ -79,13 +94,15 @@ int main(int argc, char *argv[]) {
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     // Cookies, site storage and cache go under here: make it 0700 before the engine creates
     // anything in it with the default umask.
-    QDir().mkpath(dataPath);
-    QFile::setPermissions(dataPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    if (!privateSession) {
+        QDir().mkpath(dataPath);
+        QFile::setPermissions(dataPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
     QLockFile instanceLock(dataPath + "/instance.lock");
     // Held for the whole run, so it never goes stale by age (the default is 30 s). A crashed
     // owner's lock is still taken over: QLockFile sees that its PID is gone.
     instanceLock.setStaleLockTime(0);
-    if (!instanceLock.tryLock(0)) {
+    if (!privateSession && !instanceLock.tryLock(0)) {
         // The owner may still be starting up and not listening yet: give it a few seconds.
         for (int attempt = 0; attempt < 30; ++attempt) {
             QLocalSocket client;
@@ -104,8 +121,8 @@ int main(int argc, char *argv[]) {
     }
 
     Theme theme;
-    Backend backend;
-    Preferences prefs;
+    Backend backend(privateSession);
+    Preferences prefs(QString(), nullptr, privateSession);
     backend.setSearchTemplate(prefs.searchTemplate());
     QObject::connect(&prefs, &Preferences::changed, &backend, [&backend, &prefs] { backend.setSearchTemplate(prefs.searchTemplate()); });
     if (!prefs.setAside().isEmpty())
@@ -120,10 +137,11 @@ int main(int argc, char *argv[]) {
     QObject::connect(&theme, &Theme::changed, &app, applyColorScheme);
     applyColorScheme();
 
-    QLocalServer::removeServer(serverName);
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    if (!server.listen(serverName))
+    if (!privateSession)
+        QLocalServer::removeServer(serverName);
+    if (!privateSession && !server.listen(serverName))
         qWarning("nodaysidle: could not listen on %s (%s); links from other apps will start a new window",
                  qPrintable(serverName), qPrintable(server.errorString()));
     QObject::connect(&server, &QLocalServer::newConnection, &backend, [&server, &backend] {
@@ -179,12 +197,18 @@ int main(int argc, char *argv[]) {
 
     // The default QtWebEngine profile is off-the-record, so logins would vanish on exit.
     // A named profile with an explicit storage path keeps cookies, cache and site data on disk.
+    // A private window's profile has no storage name: off the record, so cookies, cache, site
+    // storage and permissions live in memory and go when the process exits.
     auto *profile = new QQuickWebEngineProfile(&app);
-    profile->setStorageName("nodaysidle-browser");
-    profile->setOffTheRecord(false);
-    profile->setPersistentStoragePath(dataPath + "/webengine");
-    profile->setCachePath(dataPath + "/cache");
-    profile->setPersistentCookiesPolicy(QQuickWebEngineProfile::ForcePersistentCookies);
+    if (privateSession) {
+        profile->setOffTheRecord(true);
+    } else {
+        profile->setStorageName("nodaysidle-browser");
+        profile->setOffTheRecord(false);
+        profile->setPersistentStoragePath(dataPath + "/webengine");
+        profile->setCachePath(dataPath + "/cache");
+        profile->setPersistentCookiesPolicy(QQuickWebEngineProfile::ForcePersistentCookies);
+    }
     // Plain Chrome UA without the "QtWebEngine" token, which Google's sign-in rejects.
     // Chromium reduces the UA to major.0.0.0, so the version must match the engine.
     const QString chromeMajor = QString::fromLatin1(qWebEngineChromiumVersion()).section('.', 0, 0);
@@ -192,7 +216,7 @@ int main(int argc, char *argv[]) {
                                       "Chrome/%1.0.0.0 Safari/537.36").arg(chromeMajor));
     profile->setHttpAcceptLanguage("en-US,en;q=0.9");
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
-    auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile);
+    auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile, !privateSession);
     profile->setUrlRequestInterceptor(adBlocker);
     adBlocker->setHttpsOnly(prefs.httpsOnly());
     QObject::connect(&prefs, &Preferences::changed, adBlocker, [adBlocker, &prefs] { adBlocker->setHttpsOnly(prefs.httpsOnly()); });
@@ -230,7 +254,7 @@ int main(int argc, char *argv[]) {
         ::sigaction(SIGHUP, &action, nullptr);
     }
 
-    Vault vault(dataPath + "/passwords.vault");
+    Vault vault(dataPath + "/passwords.vault", "vault-key", nullptr, privateSession);
     Importer importer(&backend, &vault);
 
     QQmlApplicationEngine engine;

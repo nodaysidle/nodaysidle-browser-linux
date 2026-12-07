@@ -28,10 +28,13 @@ class Preferences : public QObject {
     Q_PROPERTY(QVariantList searchEngines READ searchEngines CONSTANT)
     // The settings file, shown in the panel.
     Q_PROPERTY(QString path READ path CONSTANT)
+    Q_PROPERTY(bool privateSession READ privateSession CONSTANT)
 
 public:
     // path is the settings file; empty means the default in the app data folder.
-    explicit Preferences(const QString &path = QString(), QObject *parent = nullptr);
+    // privateSession: read the file, never write or move it; changes last for this process only.
+    explicit Preferences(const QString &path = QString(), QObject *parent = nullptr, bool privateSession = false);
+    bool privateSession() const { return m_privateSession; }
     ~Preferences() override;
 
     QString path() const { return m_path; }
@@ -95,6 +98,7 @@ private:
     QStringList m_zoomOrder;
     bool m_dirty = false;
     bool m_readOnly = false;
+    bool m_privateSession = false;
     QString m_setAside;
     QTimer m_save;
 };

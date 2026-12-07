@@ -145,7 +145,8 @@
         const all = passwordFields();
         // On load only the account name may be prefilled: identifier-first sign-ins need it,
         // and a username is not a secret. The password always waits for a gesture.
-        if (all.length === 0) {
+        // A private window prefills nothing on load: a page would learn the account unasked.
+        if (all.length === 0 && !(typeof __ndPrivate !== 'undefined' && __ndPrivate)) {
             const userField = usernameField(null);
             if (userField && !userField.value && !asked.has(userField)) {
                 asked.add(userField);

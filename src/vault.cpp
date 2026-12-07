@@ -102,8 +102,9 @@ bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
 
 }  // namespace
 
-Vault::Vault(const QString &path, const QString &keyKind, QObject *parent)
-    : QObject(parent), m_path(path), m_keyKind(keyKind), m_nonce(QString::fromLatin1(randomBytes(16).toHex())) {
+Vault::Vault(const QString &path, const QString &keyKind, QObject *parent, bool privateSession)
+    : QObject(parent), m_path(path), m_keyKind(keyKind), m_nonce(QString::fromLatin1(randomBytes(16).toHex())),
+      m_privateSession(privateSession) {
     // The keyring can sit locked behind its own password prompt, so it is opened
     // from the event loop: the window is on screen before secret-tool is even started.
     m_problem = "Unlocking the keyring…";
@@ -174,6 +175,11 @@ void Vault::unlock() {
         }
         if (QFileInfo::exists(m_path)) {
             m_problem = "The vault key is missing from the keyring, so the saved passwords cannot be opened.";
+            emit changed();
+            return;
+        }
+        if (m_privateSession) {
+            m_problem = "No passwords are saved yet. Save them from a normal window.";
             emit changed();
             return;
         }
@@ -261,6 +267,10 @@ bool Vault::load() {
 }
 
 bool Vault::persist() {
+    if (m_privateSession) {
+        m_usedDirty = false;
+        return false;
+    }
     QJsonArray logins;
     for (const Entry &e : m_logins)
         logins.append(QJsonObject{{"id", e.id}, {"origin", e.login.origin}, {"user", e.login.username},

@@ -108,8 +108,8 @@
     {
       "id": "F10",
       "title": "Private window",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "contracts/F10.md",
       "code_revision": null,
       "evidence": [],
       "note": "Ctrl+Shift+N opens a window on an off-the-record profile that writes nothing to disk."

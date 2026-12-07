@@ -21,12 +21,14 @@ QString defaultPath() {
 
 }  // namespace
 
-Preferences::Preferences(const QString &path, QObject *parent)
-    : QObject(parent), m_path(path.isEmpty() ? defaultPath() : path) {
+Preferences::Preferences(const QString &path, QObject *parent, bool privateSession)
+    : QObject(parent), m_path(path.isEmpty() ? defaultPath() : path), m_privateSession(privateSession) {
     m_save.setSingleShot(true);
     m_save.setInterval(400);
     connect(&m_save, &QTimer::timeout, this, &Preferences::flush);
     load();
+    if (m_privateSession)
+        m_readOnly = true;
 }
 
 Preferences::~Preferences() {
@@ -55,6 +57,8 @@ void Preferences::load() {
     QJsonParseError error;
     const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (m_privateSession)
+            return;
         const QString kept = m_path + ".corrupt-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
         if (QFile::rename(m_path, kept)) {
             qWarning("nodaysidle: %s is damaged; kept as %s, defaults used", qPrintable(m_path), qPrintable(kept));

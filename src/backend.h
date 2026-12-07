@@ -20,10 +20,17 @@ class Backend : public QObject {
     Q_PROPERTY(QString homeUrl READ homeUrl CONSTANT)
     Q_PROPERTY(QStringList initialUrls READ initialUrls CONSTANT)
     Q_PROPERTY(QVariantList sessionTabs READ sessionTabs CONSTANT)
+    Q_PROPERTY(bool privateSession READ privateSession CONSTANT)
     Q_PROPERTY(int sessionIndex READ sessionIndex CONSTANT)
 
 public:
-    explicit Backend(QObject *parent = nullptr);
+    // privateSession: a private window's process. It reads bookmarks, settings and keys but
+    // writes nothing: no history (not even in memory), no session, no bookmark changes, and a
+    // damaged file is left where it is.
+    explicit Backend(bool privateSession = false, QObject *parent = nullptr);
+    bool privateSession() const { return m_privateSession; }
+    // Starts a private window: a new process of this program with --private, writing nothing.
+    Q_INVOKABLE bool openPrivateWindow(const QString &url = QString());
     ~Backend() override = default;
 
     QVariantList bookmarks() const { return m_bookmarks; }
@@ -124,6 +131,7 @@ private:
     // Files that are there but could not be read: never saved over this run, or a passing
     // permission or mount error would replace the whole list with an empty one.
     QStringList m_unreadable;
+    bool m_privateSession = false;
     bool m_historyReadOnly = false;
     bool m_bookmarksReadOnly = false;
     bool m_historyDirty = false;

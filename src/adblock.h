@@ -54,7 +54,8 @@ class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_PROPERTY(QString listsDirectory READ listsDirectory CONSTANT)
 public:
     // listsDirectory: where filter lists are read from; empty for the built-in core only.
-    explicit AdBlocker(const QString &listsDirectory = {}, QObject *parent = nullptr);
+    // createDirectory: false in a private window, which creates nothing in the data folder.
+    explicit AdBlocker(const QString &listsDirectory = {}, QObject *parent = nullptr, bool createDirectory = true);
 
     static QString normalizeHost(const QString &urlOrHost);
     // The built-in core's entry for this host; kept for callers that need no list state.

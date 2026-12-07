@@ -12,6 +12,8 @@
 #include <QColor>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QMap>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -132,6 +134,65 @@ void corruptFileCheck(const QString &dataDir) {
     const QStringList kept = QDir(dataDir).entryList({"history.json.corrupt-*"}, QDir::Files);
     check(kept.size() == 1, QString("corrupt history kept aside, found %1").arg(kept.size()));
     for (const QString &name : kept)
+        QFile::remove(dataDir + "/" + name);
+}
+
+// A private window's stores read the data folder and write nothing to it: not history, the
+// session, bookmarks, settings or the vault, and a damaged file is not even moved aside.
+QMap<QString, QByteArray> snapshot(const QString &dir) {
+    QMap<QString, QByteArray> files;
+    QDirIterator it(dir, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        QFile f(path);
+        files.insert(path, f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<unreadable>"));
+    }
+    return files;
+}
+
+void privateSessionChecks(const QString &dataDir) {
+    const auto put = [&](const QString &name, const QByteArray &bytes) {
+        QFile f(dataDir + "/" + name);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write fixture " + name);
+        f.write(bytes);
+    };
+    put("history.json", R"([{"url":"https://seen.example/","title":"Seen","time":1}])");
+    put("bookmarks.json", "{damaged");
+    put("session.json", R"({"urls":["https://open.example/"],"index":0})");
+    put("settings.json", R"({"zoom":[["zoom.example",1.5]],"searchEngine":"kagi"})");
+    put(".bookmarks_unseeded", "");
+    const auto before = snapshot(dataDir);
+    {
+        Backend b(true);
+        check(b.privateSession(), "the backend knows it is private");
+        check(b.sessionTabs().isEmpty(), "a private window does not restore the normal window's tabs");
+        check(b.suggest("seen", 5).isEmpty(), "a private window does not suggest the normal history");
+        b.recordVisit("https://private.example/", "Private");
+        check(b.suggest("private", 5).isEmpty(), "a private visit is not recorded, not even in memory");
+        b.toggleBookmark("Private", "https://private.example/");
+        check(!b.isBookmarked("https://private.example/"), "a private window does not add a bookmark");
+        b.saveSession({QString("https://private.example/")}, 0);
+        b.flushHistory();
+        Preferences p(dataDir + "/settings.json", nullptr, true);
+        checkEq(p.searchEngine(), "kagi", "a private window reads the normal settings");
+        p.setZoomFor("https://zoom.example/", 2.0);
+        p.setSearchEngine("brave");
+        checkEq(p.searchEngine(), "brave", "a setting changes in the private window itself");
+        p.flush();
+    }
+    QCoreApplication::processEvents();
+    const auto after = snapshot(dataDir);
+    check(after == before, QString("a private window writes nothing to the data folder (%1 files before, %2 after)")
+                               .arg(before.size()).arg(after.size()));
+    {
+        // The same steps in a normal window do write, so the check above can fail.
+        Backend b;
+        b.saveSession({QString("https://normal.example/")}, 0);
+    }
+    check(snapshot(dataDir) != before, "a normal window does write (the check above is not vacuous)");
+    for (const char *name : {"history.json", "bookmarks.json", "session.json", "settings.json", ".bookmarks_unseeded"})
+        QFile::remove(dataDir + "/" + QString::fromLatin1(name));
+    for (const QString &name : QDir(dataDir).entryList({"*.corrupt-*"}, QDir::Files))
         QFile::remove(dataDir + "/" + name);
 }
 
@@ -667,6 +728,7 @@ int main(int argc, char **argv) {
         clipboardChecks(b);
     }
     corruptFileCheck(dataDir);
+    privateSessionChecks(dataDir);
     unreadableFileCheck(dataDir);
     prefsChecks(dataDir);
     searchChecks(dataDir);
