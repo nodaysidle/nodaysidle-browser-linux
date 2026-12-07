@@ -129,6 +129,7 @@ int main(int argc, char *argv[]) {
     // to disk until the person presses Save in the shelf.
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::flushHistory);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::clearSecretClipboard);
 
     Vault vault(dataPath + "/passwords.vault");
     Importer importer(&backend, &vault);

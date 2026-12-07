@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QMimeData>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -30,6 +31,9 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_historySave.setSingleShot(true);
     m_historySave.setInterval(2000);
     connect(&m_historySave, &QTimer::timeout, this, &Backend::flushHistory);
+    m_secretClear.setSingleShot(true);
+    m_secretClear.setInterval(secretClipboardMs);
+    connect(&m_secretClear, &QTimer::timeout, this, &Backend::clearSecretClipboard);
     if (!m_setAside.isEmpty()) {
         // The window is not listening yet; say it once the event loop runs.
         const QString text = (m_setAside.size() == 1 ? "A damaged file was kept as " : "Damaged files were kept as ")
@@ -485,6 +489,29 @@ void Backend::copyText(const QString &text) {
     QGuiApplication::clipboard()->setText(text);
 }
 
+void Backend::copySecret(const QString &text) {
+    auto *mime = new QMimeData;
+    mime->setText(text);
+    // KDE's hint, also honoured by cliphist/clipman-style managers that check it: keep the
+    // password out of clipboard history.
+    mime->setData("x-kde-passwordManagerHint", "secret");
+    QGuiApplication::clipboard()->setMimeData(mime);
+    m_secretOnClipboard = text;
+    m_secretClear.start();
+}
+
+void Backend::clearSecretClipboard() {
+    m_secretClear.stop();
+    if (m_secretOnClipboard.isEmpty())
+        return;
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    // Only clear what we put there: a later copy by the user stays.
+    if (clipboard->text() == m_secretOnClipboard)
+        clipboard->clear();
+    m_secretOnClipboard.fill(QChar(0));
+    m_secretOnClipboard.clear();
+}
+
 QString Backend::normalizeUrl(const QString &input) {
     const QString trimmed = input.trimmed();
     if (trimmed.isEmpty())
@@ -781,7 +808,9 @@ void Backend::askPage(const QString &title, const QString &url, const QString &t
         "or explain parts of it. Use the page as your main source and say so when the page does not "
         "contain the answer. Be concise and direct. Reply in plain text, without Markdown formatting.\n\n"
         "Title: %1\nURL: %2\n<page>\n%3\n</page>")
-        .arg(title, url, text.left(50000));
+        .arg(title, QUrl(url).adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
+                        .toString(QUrl::FullyEncoded),
+             text.left(50000));
     msgArray.append(sysMsg);
 
     for (const auto &entry : messages) {

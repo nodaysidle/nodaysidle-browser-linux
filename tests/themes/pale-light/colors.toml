@@ -1,0 +1,12 @@
+# A light theme whose hand-picked inks are all too faint.
+mode = "light"
+accent = "#ffd60a"
+background = "#fafafa"
+lighter_background = "#ffffff"
+dark_background = "#eeeeee"
+foreground = "#9a9a9a"
+light_foreground = "#bbbbbb"
+muted = "#dddddd"
+selection = "#f0f0f0"
+red = "#ff9999"
+green = "#99ff99"

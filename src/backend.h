@@ -42,6 +42,10 @@ public:
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);
     Q_INVOKABLE void copyText(const QString &text);
+    // A password: marked so clipboard managers skip it, and cleared after
+    // secretClipboardMs unless something else was copied since.
+    Q_INVOKABLE void copySecret(const QString &text);
+    static constexpr int secretClipboardMs = 30000;
     // History
     Q_INVOKABLE void recordVisit(const QString &url, const QString &title);
     Q_INVOKABLE QVariantList searchHistory(const QString &query, int limit);
@@ -51,6 +55,8 @@ public:
     Q_INVOKABLE void undoClearHistory();
     Q_INVOKABLE void undoRemoveBookmark();
     void flushHistory();
+    // Removes a password this app put on the clipboard, if it is still there.
+    void clearSecretClipboard();
     // Used by the importer; both skip what is already stored and return how many were added.
     int addImportedBookmarks(const QString &folder, const QVariantList &items);
     int addImportedHistory(const QVariantList &items);
@@ -98,6 +104,8 @@ private:
     QVariantList m_sessionTabs;
     int m_sessionIndex = 0;
     QTimer m_historySave;
+    QTimer m_secretClear;
+    QString m_secretOnClipboard;
     QStringList m_initialUrls;
     QString m_jevKey;
     QString m_deepseekKey;

@@ -80,8 +80,8 @@ Rectangle {
         if (loginsList.currentIndex < 0 || loginsList.currentIndex >= logins.length)
             return;
         const id = logins[loginsList.currentIndex].id;
-        backend.copyText(vault.reveal(id));
-        backend.notice("Password copied");
+        backend.copySecret(vault.reveal(id));
+        backend.notice("Password copied; cleared from the clipboard in 30 s");
     }
 
     // Escape, sent on by the window's one Escape handler: a delete waiting for its second
@@ -322,8 +322,8 @@ Rectangle {
                                         if (row.shown) delete next[id]; else next[id] = vault.reveal(id);
                                         root.revealed = next;
                                     } else if (modelData.act === "copy") {
-                                        backend.copyText(vault.reveal(id));
-                                        backend.notice("Password copied");
+                                        backend.copySecret(vault.reveal(id));
+                                        backend.notice("Password copied; cleared from the clipboard in 30 s");
                                     } else {
                                         root.armOrDelete(id);
                                     }

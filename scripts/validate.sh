@@ -18,3 +18,10 @@ if [ -n "$findings" ]; then
     exit 1
 fi
 echo "qmllint: clean"
+
+# Window-less checks: URL handling, history, the password clipboard, the ad blocker and
+# WCAG contrast for every installed Omarchy theme plus the fixtures in tests/themes.
+CHECKS_DIR="${CHECKS_DIR:-/tmp/nds-browser-checks}"
+mkdir -p "$CHECKS_DIR"
+(cd "$CHECKS_DIR" && qmake6 "${ROOT}/tests/checks.pro" >/dev/null && make -j"$(nproc)" >/dev/null)
+QT_QPA_PLATFORM=offscreen "$CHECKS_DIR/nds-checks"

@@ -286,11 +286,11 @@ Non-blank lines, comment-only lines left out.
 
 - No analytics, no telemetry, no remote logging
 - Nothing goes to an AI service until you press a button in its panel:
-  - **Ask this page** sends DeepSeek (`api.deepseek.com`) the page title, the full address (query string included), the first 50,000 characters of visible text and the conversation
+  - **Ask this page** sends DeepSeek (`api.deepseek.com`) the page title, the address without its query string, fragment or user name, the first 50,000 characters of visible text and the conversation
   - **Scam check** sends TypeSafe Jev (`api.typesafe.ai`) the page title, host and up to 12,000 characters of text
 - API keys are read from your environment or fish config and never written to disk
 - Passwords are encrypted at rest and the key lives in your keyring. A saved login is filled only on the exact site it was saved for, after your own click or key press in the field
-- A copied password stays on the clipboard until you copy something else
+- A copied password is marked as secret, so Omarchy's clipboard history (and KDE-style managers) do not keep it, and it is cleared from the clipboard after 30 seconds or when the browser quits, unless you copied something else since
 - The Chromium renderer sandbox is always on
 - Text from pages is never rendered as markup in the browser's own interface
 - History, bookmarks, session and the vault are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600

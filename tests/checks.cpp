@@ -1,0 +1,259 @@
+// Automated checks for the parts of the browser that run without a window: URL handling,
+// history, the password clipboard, the ad blocker's matching and the theme's contrast.
+// Run by scripts/validate.sh in a scratch profile; exits non-zero on the first failing group.
+
+#include "adblock.h"
+#include "backend.h"
+#include "theme.h"
+
+#include <QClipboard>
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMimeData>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QUrl>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+
+namespace {
+
+int failures = 0;
+int passes = 0;
+
+void check(bool ok, const QString &what) {
+    if (ok) {
+        ++passes;
+        return;
+    }
+    ++failures;
+    std::fprintf(stderr, "FAIL %s\n", qPrintable(what));
+}
+
+void checkEq(const QString &got, const QString &want, const QString &what) {
+    check(got == want, what + QString(": got \"%1\", want \"%2\"").arg(got, want));
+}
+
+// --- URL handling --------------------------------------------------------------------
+
+void urlChecks(Backend &b) {
+    checkEq(b.normalizeUrl(""), "about:blank", "empty input");
+    checkEq(b.normalizeUrl("github.com"), "https://github.com", "bare domain gets https");
+    checkEq(b.normalizeUrl("  example.org/a?b=c  "), "https://example.org/a?b=c", "trimmed, path kept");
+    checkEq(b.normalizeUrl("localhost:3000"), "http://localhost:3000", "localhost is plain http");
+    checkEq(b.normalizeUrl("192.168.1.10/admin"), "http://192.168.1.10/admin", "IPv4 literal is plain http");
+    checkEq(b.normalizeUrl("HTTPS://Example.com"), "https://Example.com", "scheme lower-cased only");
+    checkEq(b.normalizeUrl("xn--bcher-kva.example"), "https://xn--bcher-kva.example", "punycode TLD label");
+    // Things that must never be navigated to as typed.
+    for (const QString &hostile : {QStringLiteral("javascript:alert(1)"), QStringLiteral("data:text/html,<b>x</b>"),
+                                   QStringLiteral("view-source:https://a.com"), QStringLiteral("chrome://settings")}) {
+        check(b.normalizeUrl(hostile).startsWith("https://duckduckgo.com/?q="),
+              "searched, not opened: " + hostile + " -> " + b.normalizeUrl(hostile));
+    }
+    checkEq(QUrl(b.normalizeUrl("what is qt")).toString(QUrl::FullyEncoded), "https://duckduckgo.com/?q=what%20is%20qt",
+            "words are a search");
+
+    // splitUrl: the highlighted host must be the one Chromium connects to.
+    const auto host = [&b](const QString &url) { return b.splitUrl(url).value("host").toString(); };
+    checkEq(host("https://example.com/path"), "example.com", "plain host");
+    checkEq(host("https://bank.com@evil.net/login"), "evil.net", "userinfo cannot spoof the host");
+    checkEq(host("https://a@b@evil.net"), "evil.net", "last @ wins");
+    checkEq(host("http://[::1]:8080/x"), "[::1]", "IPv6 literal");
+    checkEq(host("https://example.com:8443"), "example.com", "port is not host");
+    checkEq(host("about:blank"), "", "no host outside http(s)");
+}
+
+// --- History -------------------------------------------------------------------------
+
+void historyChecks(Backend &b) {
+    b.clearHistory();
+    b.recordVisit("https://a.example/", "Alpha");
+    b.recordVisit("https://a.example/", "");            // reload keeps the title
+    b.recordVisit("https://b.example/", "Bravo page");
+    b.recordVisit("qrc:/home.html", "Start");             // not recorded
+    b.recordVisit("file:///etc/passwd", "local file");    // not recorded
+    const QVariantList all = b.searchHistory("", 50);
+    check(all.size() == 2, QString("two visits recorded, got %1").arg(all.size()));
+    checkEq(all.value(0).toMap().value("url").toString(), "https://b.example/", "newest first");
+    checkEq(all.value(1).toMap().value("title").toString(), "Alpha", "reload kept the title");
+    check(b.searchHistory("bravo", 10).size() == 1, "search matches titles case-insensitively");
+    check(b.suggest("", 10).isEmpty(), "no suggestions for an empty query");
+    check(b.suggest("a.ex", 10).size() == 1, "suggest matches URLs");
+
+    b.flushHistory();
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
+    check((QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther)) == 0, "history.json is private");
+
+    b.clearHistory();
+    check(b.searchHistory("", 10).isEmpty(), "clear empties history");
+    b.recordVisit("https://c.example/", "Charlie");
+    b.undoClearHistory();
+    const QVariantList restored = b.searchHistory("", 10);
+    check(restored.size() == 3, QString("undo restores and keeps the new visit, got %1").arg(restored.size()));
+    checkEq(restored.value(0).toMap().value("url").toString(), "https://c.example/", "visit after clear is newest");
+
+    for (int i = 0; i < 5100; ++i)
+        b.recordVisit(QString("https://n%1.example/").arg(i), "n");
+    check(b.searchHistory("", 6000).size() == 5000, "history is capped at 5000");
+    b.clearHistory();
+    b.flushHistory();
+}
+
+// A damaged history file is moved aside, never overwritten.
+void corruptFileCheck(const QString &dataDir) {
+    QFile f(dataDir + "/history.json");
+    check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write corrupt history fixture");
+    f.write("{not a list");
+    f.close();
+    {
+        Backend b;
+        b.flushHistory();
+    }
+    const QStringList kept = QDir(dataDir).entryList({"history.json.corrupt-*"}, QDir::Files);
+    check(kept.size() == 1, QString("corrupt history kept aside, found %1").arg(kept.size()));
+    for (const QString &name : kept)
+        QFile::remove(dataDir + "/" + name);
+}
+
+// --- Password clipboard --------------------------------------------------------------
+
+void clipboardChecks(Backend &b) {
+    QClipboard *cb = QGuiApplication::clipboard();
+    b.copySecret("hunter2");
+    checkEq(cb->text(), "hunter2", "secret copied");
+    check(cb->mimeData() && cb->mimeData()->data("x-kde-passwordManagerHint") == "secret",
+          "secret is marked for clipboard managers");
+    b.clearSecretClipboard();
+    check(cb->text().isEmpty(), "secret cleared");
+
+    b.copySecret("hunter2");
+    cb->setText("something the user copied");
+    b.clearSecretClipboard();
+    checkEq(cb->text(), "something the user copied", "a later copy survives the clear");
+    cb->clear();
+}
+
+// --- Ad blocker ----------------------------------------------------------------------
+
+void adblockChecks() {
+    checkEq(AdBlocker::blockedDomain("doubleclick.net"), "doubleclick.net", "listed domain");
+    checkEq(AdBlocker::blockedDomain("stats.g.doubleclick.net"), "doubleclick.net", "subdomain of a listed domain");
+    checkEq(AdBlocker::blockedDomain("notdoubleclick.net"), "", "suffix without a dot is not a match");
+    checkEq(AdBlocker::blockedDomain("example.com"), "", "unlisted domain");
+    checkEq(AdBlocker::blockedDomain(""), "", "empty host");
+    checkEq(AdBlocker::normalizeHost("HTTPS://WWW.Example.com/x"), "www.example.com", "host from URL");
+}
+
+// --- Theme contrast ------------------------------------------------------------------
+
+double channel(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
+double luminance(const QColor &c) {
+    return .2126 * channel(c.redF()) + .7152 * channel(c.greenF()) + .0722 * channel(c.blueF());
+}
+double contrast(const QColor &a, const QColor &b) {
+    const double la = luminance(a), lb = luminance(b);
+    return (std::max(la, lb) + .05) / (std::min(la, lb) + .05);
+}
+QColor mix(const QColor &a, const QColor &b, double t) {
+    const auto blend = [t](int from, int to) { return std::clamp(qRound(from + (to - from) * t), 0, 255); };
+    return QColor::fromRgb(blend(a.red(), b.red()), blend(a.green(), b.green()), blend(a.blue(), b.blue()));
+}
+
+// Must match the tint amounts in src/theme.cpp and the Qt.alpha() values in the QML.
+constexpr double tintMin = 0.12, rowTintMax = 0.22, tintMax = 0.34, redTint = 0.14;
+
+int themePairsChecked = 0;
+
+void themeChecks(const QString &dir) {
+    Theme t(dir);
+    const QString name = QFileInfo(dir).fileName();
+    const QColor surface(t.surface()), chrome(t.chrome()), bg(t.background()), accent(t.accent()), red(t.red());
+    const auto need = [&](const QString &ink, const QColor &ground, double ratio, const QString &what) {
+        ++themePairsChecked;
+        const double r = contrast(QColor(ink), ground);
+        check(r + 1e-9 >= ratio, QString("%1: %2 %3 on %4 is %5:1, needs %6:1")
+                                     .arg(name, what, ink, ground.name()).arg(r, 0, 'f', 2).arg(ratio));
+    };
+    for (const QColor &panel : {surface, chrome}) {
+        need(t.textStrong(), panel, 4.5, "textStrong");
+        need(t.text(), panel, 4.5, "text");
+        need(t.mutedText(), panel, 4.5, "mutedText");
+        need(t.linkText(), panel, 4.5, "linkText");
+    }
+    need(t.inputBorder(), surface, 3.0, "inputBorder");
+    need(t.red(), surface, 4.5, "red");
+    need(t.green(), surface, 4.5, "green");
+    for (const QColor &base : {surface, chrome, bg}) {
+        for (double a : {tintMin, tintMax})
+            need(t.onTintStrong(), mix(base, accent, a), 4.5, "onTintStrong");
+        for (double a : {tintMin, rowTintMax}) {
+            need(t.onTintMuted(), mix(base, accent, a), 4.5, "onTintMuted");
+            need(t.onTintLink(), mix(base, accent, a), 4.5, "onTintLink");
+            need(t.onTintRed(), mix(base, accent, a), 4.5, "onTintRed on accent tint");
+        }
+        need(t.onTintRed(), mix(base, red, redTint), 4.5, "onTintRed on red tint");
+        need(t.focusRing(), base, 3.0, "focusRing");
+    }
+}
+
+QStringList themeDirs(const QString &fixtures) {
+    QStringList dirs;
+    const QStringList roots{fixtures, "/usr/share/omarchy/themes", QDir::homePath() + "/.config/omarchy/themes"};
+    for (const QString &root : roots)
+        for (const QString &entry : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+            if (QFileInfo::exists(root + "/" + entry + "/colors.toml"))
+                dirs << root + "/" + entry;
+    return dirs;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    // HOME is only read for installed themes; every write goes to a scratch profile.
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) {
+        std::fprintf(stderr, "cannot create a scratch directory\n");
+        return 2;
+    }
+    qputenv("XDG_DATA_HOME", (scratch.path() + "/data").toUtf8());
+    qputenv("XDG_CONFIG_HOME", (scratch.path() + "/config").toUtf8());
+    qputenv("TYPESAFE_API_KEY", "");
+    qputenv("DEEPSEEK_API_KEY", "");
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("nodaysidle-browser");
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    check(dataDir.startsWith(scratch.path()), "profile is the scratch one: " + dataDir);
+    if (failures)
+        return 1;
+    QDir().mkpath(dataDir);
+
+    const QString fixtures = QString::fromUtf8(NDS_TESTS_DIR) + "/themes";
+
+    {
+        Backend b;
+        urlChecks(b);
+        historyChecks(b);
+        clipboardChecks(b);
+    }
+    corruptFileCheck(dataDir);
+    adblockChecks();
+
+    const QStringList dirs = themeDirs(fixtures);
+    for (const QString &dir : dirs)
+        themeChecks(dir);
+    check(dirs.size() >= 3, "at least the fixture themes were found");
+
+    std::printf("checks: %d passed, %d failed (%lld themes, %d contrast pairs)\n", passes, failures,
+                static_cast<long long>(dirs.size()), themePairsChecked);
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,12 @@
+# The *_bg / *_fg key set some Omarchy themes use (prisma-cube), with a weak accent and muted.
+mode = "dark"
+accent = "#3a2f6b"
+background = "#0A0A12"
+lighter_bg = "#16162a"
+dark_bg = "#0A0A12"
+light_fg = "#8a8aa0"
+foreground = "#c0c0d0"
+muted = "#2a2a3a"
+selection = "#1a1a24"
+red = "#5a1020"
+green = "#103a20"
