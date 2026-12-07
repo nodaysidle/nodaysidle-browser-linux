@@ -90,11 +90,19 @@
     {
       "id": "F08",
       "title": "Settings panel",
-      "status": "in_progress",
+      "status": "done",
       "contract": "contracts/F08.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Ctrl+, panel for search engine, HTTPS-only, autoplay, WebRTC local addresses, and the filter-list folder."
+      "code_revision": "13a4c03",
+      "evidence": [
+        "artifacts/20261207_225219_8d3cf19/eval/",
+        "artifacts/eval-r1-13a4c03/validate.log",
+        "artifacts/eval-r1-13a4c03/A.dump-s1.txt",
+        "artifacts/eval-r1-13a4c03/A.dump-s2.txt",
+        "artifacts/eval-r1-13a4c03/R.log",
+        "artifacts/eval-r1-13a4c03/R.1-held.png",
+        "artifacts/eval-r1-13a4c03/R.2-after.png"
+      ],
+      "note": "Ctrl+, panel for search engine, HTTPS-only, autoplay, WebRTC local addresses, and the filter-list folder. Evaluated round 1 on 8d3cf19 (C01–C08) and after repair c84f73b on 13a4c03 (C09: the custom-address refusal is an alert and the field description for screen readers). The missing focus ring seen in round 1 is the headless seat dropping activation, shown with a ring held during a running key call."
     },
     {
       "id": "F09",
@@ -108,11 +116,20 @@
     {
       "id": "F10",
       "title": "Private window",
-      "status": "in_progress",
+      "status": "done",
       "contract": "contracts/F10.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Ctrl+Shift+N opens a window on an off-the-record profile that writes nothing to disk."
+      "code_revision": "13a4c03",
+      "evidence": [
+        "artifacts/20261207_231423_d03a858/eval/",
+        "artifacts/eval-r1-13a4c03/validate.log",
+        "artifacts/eval-r1-13a4c03/pa-diff.txt",
+        "artifacts/eval-r1-13a4c03/pb-diff.txt",
+        "artifacts/eval-r1-13a4c03/ctl-diff.txt",
+        "artifacts/eval-r1-13a4c03/C3.log",
+        "artifacts/eval-r1-13a4c03/mutant-ma-validate.log",
+        "artifacts/eval-r1-13a4c03/mutant-mb-validate.log"
+      ],
+      "note": "Ctrl+Shift+N opens a window on an off-the-record profile that writes nothing to disk. Evaluated round 1 on d03a858 (C01–C08) and after repairs 3635dd5/13a4c03 on 13a4c03 (C09: on an empty HOME a private run writes only an empty fcitx folder and, after a TLS page, Chromium's shared empty ~/.pki/nssdb; no QML, Mesa or pipeline cache)."
     }
   ]
 }
