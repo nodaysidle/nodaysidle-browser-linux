@@ -169,6 +169,8 @@ void privateSessionChecks(const QString &dataDir) {
         check(b.suggest("seen", 5).isEmpty(), "a private window does not suggest the normal history");
         b.recordVisit("https://private.example/", "Private");
         check(b.suggest("private", 5).isEmpty(), "a private visit is not recorded, not even in memory");
+        check(b.visitedOrigins().contains("https://private.example"),
+              "a private visit's origin is known in memory, so a site clear reaches its storage");
         b.toggleBookmark("Private", "https://private.example/");
         check(!b.isBookmarked("https://private.example/"), "a private window does not add a bookmark");
         b.saveSession({QString("https://private.example/")}, 0);
@@ -527,11 +529,11 @@ void siteDataChecks() {
     const QStringList origins = sites.storageOrigins(
         "example.com", {"https://mail.example.com/inbox?x=1#y", "http://user:pw@www.example.com:8080/a", "https://other.com/"});
     for (const char *want : {"https://mail.example.com", "http://www.example.com:8080", "https://example.com",
-                             "https://www.example.com"})
+                             "https://www.example.com", "http://example.com", "http://www.example.com"})
         check(origins.contains(want), QString("storage origin %1 listed (got %2)").arg(want, origins.join(' ')));
-    check(origins.size() == 4, QString("no other origin listed, got %1").arg(origins.join(' ')));
+    check(origins.size() == 6, QString("no other origin listed, got %1").arg(origins.join(' ')));
     const QStringList local = sites.storageOrigins("localhost", {"http://localhost:3000/app"});
-    check(local == QStringList({"http://localhost:3000", "https://localhost"}),
+    check(local == QStringList({"http://localhost:3000", "https://localhost", "http://localhost"}),
           QString("a dotless site gets no www, got %1").arg(local.join(' ')));
     check(sites.storageOrigins("", {"https://example.com/"}).isEmpty(), "no site, no origins");
     check(sites.cookieCount("example.com") == 0 && sites.clearSite("example.com") == 0,

@@ -254,14 +254,20 @@ QStringList SiteData::storageOrigins(const QString &site, const QStringList &ope
             add(url.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)
                     .toString());
     }
+    // Storage is per origin, and http and https are two origins of one host: an http page
+    // (HTTPS-only off, "Continue over HTTP", a local name) keeps its own storage.
     const bool subdomains = hasSubdomains(site);
-    add("https://" + site);
+    auto addHost = [&](const QString &host) {
+        add("https://" + host);
+        add("http://" + host);
+    };
+    addHost(site);
     if (subdomains)
-        add("https://www." + site);
+        addHost("www." + site);
     for (const QNetworkCookie &cookie : m_cookies) {
         const QString host = cookieHost(cookie);
         if (hostInSite(host, site, subdomains))
-            add("https://" + host);
+            addHost(host);
     }
     return origins;
 }

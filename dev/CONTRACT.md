@@ -17,15 +17,21 @@ State: In progress
    2. The tabs are discarded. A closing page's `pagehide`/`visibilitychange` handlers can still
       run, send a last request with the site's cookies, and write storage; what they write is
       removed by the steps below.
-   3. Each origin's localStorage, sessionStorage, IndexedDB, Cache Storage and OPFS are cleared
-      from an empty page loaded at that origin. No request is sent and none of the site's
-      scripts run.
+   3. Each origin's localStorage, IndexedDB, Cache Storage and OPFS are cleared from an empty
+      page loaded at that origin. No request is sent and none of the site's scripts run.
+      sessionStorage belongs to each tab, where no other page can reach it: every tab and
+      popup window wipes the site's sessionStorage in ApplicationWorld at the creation of its
+      next document of each of the site's origins, before the page's own scripts. Once a page
+      of that origin has loaded in the tab, later documents keep what they write; a document
+      that leaves earlier (a script redirect while it parses) hands its writes on to the next.
+      A tab or popup opened from a tab inherits the wipes that tab still owes.
    4. The site's cookies (host-only, Domain, Secure, HttpOnly, any path, `__Host-`) and
       granted permissions are deleted, and any "Continue over HTTP" pass for its hosts is
       revoked.
    5. The tabs come back: the shown one reloads now, background ones when shown.
-4. Origins cleared: those of the site's open tabs, `https://site`, `https://www.site`, and
-   `https://<host>` for every host the site has cookies on.
+4. Origins cleared: those of the site's open tabs, every http(s) origin of the site in history
+   or visited this run (also in a private window, in memory), and `https://` and `http://`
+   of the site, its `www` and every host the site has cookies on.
 5. Not cleared: the shared HTTP cache (QtWebEngine clears it only whole), zoom, the blocker
    pause, history and bookmarks. Service workers of origins with no open tab stay registered,
    because QtWebEngine gives no API for them and a page made in place cannot reach them.
@@ -43,6 +49,11 @@ State: In progress
 | C07 | Runtime mutant: discard bound to the hiding flag instead of `!visible` | C03 fails (the write-back survives) | `run-mutant.log` |
 | C08 | Repair 1, the evaluator's fixture (`eval/site.py`, which also reports sessionStorage) | after the clear, the shown and the background tab report `ss:[]`; a later plain reload keeps what the page wrote after the clear | `c03.out`, `rs.out` |
 | C09 | Repair 1: set cookies, quit, start again on `site.example/plain`, clear | site info counts the cookies saved by the first run, the toast names them, the next request carries none, a third start does not bring them back; partitioned and expired rows are not counted | `rs.out`, `siteDataChecks` |
+| C10 | Repair 2: tab 1 on `site.example` goes to `other.example`; tab 2 on the site is cleared; Back in tab 1 | the Back load reports `ss:[]` (repair 1 reported the old `wbs`, `wbv`, `sk`) | `ss4.out` |
+| C11 | Repair 2: `/sethop` lands on `/hopc`, which writes `early` and redirects with `location.replace` while it parses; clear; the reload follows the same path | `/plain` reports `ss:["early"]`; the page never sees the browser's marker key | `ss3.out` |
+| C12 | Repair 2: a page with no unload handlers (`/bare`), left for another site, the site cleared, then Back | the Back load is requested again (no back/forward cache, `persisted:false`) and sees `ssAtLoad:[]`; Forward and Back again keep what it wrote after the clear | `bf.out` |
+| C13 | Repair 2: `http://plain.site.example` over "Continue over HTTP" stores data, the tab leaves for `other.example`, the site is cleared from an https tab, the http page is loaded again | `ls:[]`, `idb:[]`, `ss:[]` (before repair 2: `ls:["kept"]`, `idb:["db1"]`) | `http.out`, `siteDataChecks` |
+| C14 | Repair 2: C03 rerun on the repair | as C03 and C08, `other.example` keeps its `ss` | `c03.out` |
 
 ## Repair Policy
 

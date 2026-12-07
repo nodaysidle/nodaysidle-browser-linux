@@ -193,8 +193,23 @@ void Backend::flushHistory() {
     }
 }
 
+static QString originOf(const QString &url) {
+    return QUrl(url).adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)
+            .toString();
+}
+
+QStringList Backend::visitedOrigins() const {
+    QSet<QString> origins = m_visitedOrigins;
+    for (const auto &entry : m_history)
+        origins.insert(originOf(entry.toMap()["url"].toString()));
+    return QStringList(origins.cbegin(), origins.cend());
+}
+
 void Backend::recordVisit(const QString &url, const QString &title) {
-    if (m_privateSession || (!url.startsWith("http://") && !url.startsWith("https://")))
+    if (!url.startsWith("http://") && !url.startsWith("https://"))
+        return;
+    m_visitedOrigins.insert(originOf(url));
+    if (m_privateSession)
         return;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     // Same page again (reload, or the title arriving late): refresh the newest entry.

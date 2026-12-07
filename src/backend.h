@@ -8,6 +8,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 
 class QQuickItem;
@@ -75,6 +76,9 @@ public:
     static constexpr int secretClipboardMs = 30000;
     // History
     Q_INVOKABLE void recordVisit(const QString &url, const QString &title);
+    // Every http(s) origin in history or visited this run (also in a private window, in
+    // memory only): the origins that may hold site storage when a site's data is cleared.
+    Q_INVOKABLE QStringList visitedOrigins() const;
     Q_INVOKABLE QVariantList searchHistory(const QString &query, int limit);
     Q_INVOKABLE QVariantList suggest(const QString &query, int limit);
     Q_INVOKABLE void clearHistory();
@@ -125,6 +129,7 @@ private:
 
     QVariantList m_bookmarks;
     QVariantList m_history;
+    QSet<QString> m_visitedOrigins;
     QVariantList m_historyBackup;
     // Names of damaged data files that were moved aside while loading.
     QStringList m_setAside;
