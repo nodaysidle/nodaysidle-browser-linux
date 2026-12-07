@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFuture>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -22,6 +23,9 @@ class Importer : public QObject {
 
 public:
     Importer(Backend *backend, Vault *vault, QObject *parent = nullptr);
+    // Waits for a running import: its thread copies browser databases into temporary folders
+    // that must be removed, and uses Qt objects that are gone once main() returns.
+    ~Importer() override;
 
     // One entry per profile found: id, label.
     Q_INVOKABLE QVariantList sources() const;
@@ -41,4 +45,5 @@ private:
     Backend *m_backend;
     Vault *m_vault;
     bool m_importing = false;
+    QFuture<void> m_running;
 };

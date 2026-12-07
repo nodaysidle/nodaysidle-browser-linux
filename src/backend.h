@@ -36,7 +36,10 @@ public:
     // The open tabs from the last run, so a quit does not throw them away.
     Q_INVOKABLE void saveSession(const QVariantList &urls, int current);
 
-    Q_INVOKABLE QString normalizeUrl(const QString &input);
+    Q_INVOKABLE QString normalizeUrl(const QString &input) { return normalizeAddress(input); }
+    // The same, without an instance: a second launch forwards its URLs before any is built.
+    static QString normalizeAddress(const QString &input);
+    static QString startPage() { return QStringLiteral("qrc:/home.html"); }
     Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
@@ -90,6 +93,7 @@ private:
     void loadSession();
     void reindexBookmarks();
     void saveBookmarks();
+    void markHistoryChanged();
     void abortAskInternal();
     void abortScamInternal();
     QString findKeyInFish(const QString &target);
@@ -99,6 +103,13 @@ private:
     QVariantList m_historyBackup;
     // Names of damaged data files that were moved aside while loading.
     QStringList m_setAside;
+    // Files that are there but could not be read: never saved over this run, or a passing
+    // permission or mount error would replace the whole list with an empty one.
+    QStringList m_unreadable;
+    bool m_historyReadOnly = false;
+    bool m_bookmarksReadOnly = false;
+    bool m_historyDirty = false;
+    QByteArray m_lastSessionJson;
     QVariantMap m_bookmarkBackup;
     bool m_bookmarkBackupValid = false;
     QVariantList m_sessionTabs;

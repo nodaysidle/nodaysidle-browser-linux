@@ -1,7 +1,16 @@
 #include <QGuiApplication>
 #include <QLocalServer>
+#include <QUrl>
+#include <QFile>
+#include <QDir>
 #include <QLocalSocket>
+#include <QLockFile>
+#include <QSocketNotifier>
+#include <QThread>
+#include <QWindow>
+#include <csignal>
 #include <memory>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -47,6 +56,44 @@ int main(int argc, char *argv[]) {
         if (argv[i][0] != '-')
             args << QString::fromUtf8(argv[i]);
 
+    QStringList urls;
+    for (const auto &arg : args)
+        urls << Backend::normalizeAddress(arg);
+
+    // One instance owns the profile; later launches hand their URLs to it and exit. The socket
+    // lives in XDG_RUNTIME_DIR (0700, this user only): a relative name would put it in /tmp,
+    // where another account could create it first and receive every URL this one opens.
+    // A lock file decides who owns the profile, so two launches in the same instant cannot
+    // both start (and the second cannot unlink the first one's live socket).
+    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const QString serverName = runtimeDir.isEmpty()
+        ? QString("nodaysidle-browser-%1").arg(getuid())
+        : runtimeDir + "/nodaysidle-browser.sock";
+    const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    // Cookies, site storage and cache go under here: make it 0700 before the engine creates
+    // anything in it with the default umask.
+    QDir().mkpath(dataPath);
+    QFile::setPermissions(dataPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QLockFile instanceLock(dataPath + "/instance.lock");
+    // A crashed owner leaves its lock behind: QLockFile sees its PID is gone and takes it over.
+    if (!instanceLock.tryLock(0)) {
+        // The owner may still be starting up and not listening yet: give it a few seconds.
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            QLocalSocket client;
+            client.connectToServer(serverName);
+            if (client.waitForConnected(200)) {
+                client.write(urls.join('\n').toUtf8() + "\n");
+                client.waitForBytesWritten(1000);
+                client.disconnectFromServer();
+                return 0;
+            }
+            QThread::msleep(100);
+        }
+        qWarning("nodaysidle: another instance holds %s but does not answer on %s",
+                 qPrintable(instanceLock.fileName()), qPrintable(serverName));
+        return 1;
+    }
+
     Theme theme;
     Backend backend;
 
@@ -56,19 +103,7 @@ int main(int argc, char *argv[]) {
     };
     QObject::connect(&theme, &Theme::changed, &app, applyColorScheme);
     applyColorScheme();
-    QStringList urls;
-    for (const auto &arg : args)
-        urls << backend.normalizeUrl(arg);
 
-    // One instance owns the profile; later launches hand their URLs to it and exit.
-    const QString serverName = QString("nodaysidle-browser-%1").arg(getuid());
-    QLocalSocket client;
-    client.connectToServer(serverName);
-    if (client.waitForConnected(300)) {
-        client.write(urls.join('\n').toUtf8() + "\n");
-        client.waitForBytesWritten(1000);
-        return 0;
-    }
     QLocalServer::removeServer(serverName);
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -76,39 +111,55 @@ int main(int argc, char *argv[]) {
         qWarning("nodaysidle: could not listen on %s (%s); links from other apps will start a new window",
                  qPrintable(serverName), qPrintable(server.errorString()));
     QObject::connect(&server, &QLocalServer::newConnection, &backend, [&server, &backend] {
-        auto *socket = server.nextPendingConnection();
+      // Connections that arrive together come with one signal: take them all.
+      while (auto *socket = server.nextPendingConnection()) {
         // A URL can arrive split across reads, so only complete lines are handed over.
         auto buffer = std::make_shared<QByteArray>();
-        auto openedSomething = std::make_shared<bool>(false);
-        QObject::connect(socket, &QLocalSocket::disconnected, &backend,
-                         [socket, buffer, openedSomething, &backend] {
+        auto opened = std::make_shared<int>(0);
+        // Each line goes through the same normalising as a typed address, and only web pages,
+        // local files and the start page are opened: never javascript:, data: or internal pages.
+        // A flood of lines or one endless line is cut off.
+        constexpr int maxUrls = 50;
+        constexpr qsizetype maxBuffer = 64 * 1024;
+        const auto open = [&backend, opened](const QByteArray &line) {
+            if (*opened >= maxUrls)
+                return;
+            const QString url = Backend::normalizeAddress(QString::fromUtf8(line));
+            const QString scheme = QUrl(url).scheme();
+            if (scheme != "http" && scheme != "https" && scheme != "file" && url != Backend::startPage())
+                return;
+            emit backend.openRequested(url);
+            ++*opened;
+        };
+        QObject::connect(socket, &QLocalSocket::disconnected, &backend, [socket, buffer, opened, open, &backend] {
             const QByteArray rest = buffer->trimmed();
-            if (!rest.isEmpty()) {
-                emit backend.openRequested(QString::fromUtf8(rest));
-                *openedSomething = true;
-            } else if (!*openedSomething) {
-                emit backend.openRequested(backend.homeUrl());
-            }
+            if (!rest.isEmpty())
+                open(rest);
+            if (*opened == 0 && rest.isEmpty())
+                emit backend.openRequested(Backend::startPage());
             socket->deleteLater();
         });
-        QObject::connect(socket, &QLocalSocket::readyRead, &backend, [socket, buffer, openedSomething, &backend] {
+        QObject::connect(socket, &QLocalSocket::readyRead, &backend, [socket, buffer, open] {
             buffer->append(socket->readAll());
+            if (buffer->size() > maxBuffer) {
+                buffer->clear();
+                socket->abort();
+                return;
+            }
             qsizetype newline;
             while ((newline = buffer->indexOf('\n')) >= 0) {
                 const QByteArray line = buffer->left(newline).trimmed();
                 buffer->remove(0, newline + 1);
-                if (line.isEmpty())
-                    continue;
-                emit backend.openRequested(QString::fromUtf8(line));
-                *openedSomething = true;
+                if (!line.isEmpty())
+                    open(line);
             }
         });
+      }
     });
     backend.setInitialUrls(urls);
 
     // The default QtWebEngine profile is off-the-record, so logins would vanish on exit.
     // A named profile with an explicit storage path keeps cookies, cache and site data on disk.
-    const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     auto *profile = new QQuickWebEngineProfile(&app);
     profile->setStorageName("nodaysidle-browser");
     profile->setOffTheRecord(false);
@@ -122,7 +173,7 @@ int main(int argc, char *argv[]) {
                                       "Chrome/%1.0.0.0 Safari/537.36").arg(chromeMajor));
     profile->setHttpAcceptLanguage("en-US,en;q=0.9");
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
-    auto *adBlocker = new AdBlocker(profile);
+    auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile);
     profile->setUrlRequestInterceptor(adBlocker);
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written
@@ -130,6 +181,32 @@ int main(int argc, char *argv[]) {
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::flushHistory);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::clearSecretClipboard);
+
+    // A logout, reboot or `kill` sends SIGTERM: close the window as if asked, so the session,
+    // the last visits and a copied password are dealt with instead of lost mid-debounce.
+    static int quitSignalFds[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, quitSignalFds) == 0) {
+        auto *notifier = new QSocketNotifier(quitSignalFds[1], QSocketNotifier::Read, &app);
+        QObject::connect(notifier, &QSocketNotifier::activated, &app, [notifier] {
+            notifier->setEnabled(false);
+            char drain[16];
+            while (::read(quitSignalFds[1], drain, sizeof drain) > 0) {}
+            // close() runs the window's onClosing, which saves the open tabs.
+            for (QWindow *window : QGuiApplication::topLevelWindows())
+                window->close();
+            QCoreApplication::quit();
+        });
+        struct sigaction action {};
+        action.sa_handler = [](int) {
+            const char byte = 1;
+            [[maybe_unused]] const ssize_t written = ::write(quitSignalFds[0], &byte, 1);
+        };
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_RESTART;
+        ::sigaction(SIGTERM, &action, nullptr);
+        ::sigaction(SIGINT, &action, nullptr);
+        ::sigaction(SIGHUP, &action, nullptr);
+    }
 
     Vault vault(dataPath + "/passwords.vault");
     Importer importer(&backend, &vault);

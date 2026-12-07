@@ -18,8 +18,10 @@ Rectangle {
     readonly property color inkColor: area.pressed && enabled ? theme.onTintStrong
                                                               : (active ? theme.onTintLink : theme.textStrong)
 
-    width: label.length > 0 ? labelText.implicitWidth + 24 : buttonSize
-    height: buttonSize
+    // Implicit, so a layout that sizes the button does not cut the binding: a label that
+    // changes later ("Send" to "Stop", the zoom level) still resizes it.
+    implicitWidth: label.length > 0 ? labelText.implicitWidth + 24 : buttonSize
+    implicitHeight: buttonSize
     radius: cornerRadius
     color: area.pressed && root.enabled
            ? Qt.alpha(theme.accent, 0.34)
@@ -35,8 +37,9 @@ Rectangle {
 
     Keys.onPressed: function(event) {
         if (root.enabled && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
-            root.clicked();
+            // Accepted first: clicked() may destroy this button's row.
             event.accepted = true;
+            root.clicked();
         }
     }
 

@@ -176,12 +176,24 @@ void Theme::reload() {
     QString ancestor = m_directory;
     while (!QFileInfo::exists(ancestor) && ancestor != "/")
         ancestor = QFileInfo(ancestor).absolutePath();
-    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", colorsPath()};
+    // The theme folder's parent is watched so a swap of the folder itself is seen; when the
+    // folder does not exist yet, the nearest existing ancestor is enough to see it appear.
+    // Watching that ancestor's parent too would mean ~/.local, and a reload on every write there.
+    QStringList candidates{ancestor, m_directory, m_directory + "/theme", colorsPath()};
+    if (ancestor == m_directory)
+        candidates.append(QFileInfo(ancestor).absolutePath());
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
+
+    // Every open tab re-applies its scripts when the palette changes: only say so when it did.
+    const auto palette = [this] {
+        return QStringList{m_accent, m_background, m_surface, m_chrome, m_text, m_textStrong, m_line,
+                           m_mutedText, m_linkText, m_inputBorder, m_onTintStrong, m_onTintMuted,
+                           m_onTintLink, m_onTintRed, m_focusRing, m_red, m_green, m_dark ? "dark" : "light"};
+    };
+    const QStringList before = palette();
 
     // One fallback table: these values are the starting point whether or not a file exists.
     m_accent = fallbackAccent;
@@ -260,5 +272,6 @@ void Theme::reload() {
     m_onTintRed = ensureContrast(QColor(m_red), redGrounds, 4.5).name();
     m_focusRing = ensureContrast(QColor(m_accent), bases, 3.0).name();
 
-    emit changed();
+    if (palette() != before)
+        emit changed();
 }

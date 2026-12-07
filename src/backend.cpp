@@ -24,6 +24,8 @@
 #include <utility>
 
 Backend::Backend(QObject *parent) : QObject(parent) {
+    // The API key travels in a header: never follow a redirect to another origin with it.
+    m_nam.setRedirectPolicy(QNetworkRequest::SameOriginRedirectPolicy);
     loadKeys();
     loadBookmarks();
     loadHistory();
@@ -40,6 +42,10 @@ Backend::Backend(QObject *parent) : QObject(parent) {
             + m_setAside.join(" and ");
         QTimer::singleShot(0, this, [this, text]() { emit notice(text); });
     }
+    if (!m_unreadable.isEmpty()) {
+        const QString text = m_unreadable.join(" and ") + " could not be read, so changes to it are not saved this time";
+        QTimer::singleShot(0, this, [this, text]() { emit notice(text); });
+    }
 }
 
 static void ensurePrivateDir(const QString &dirPath) {
@@ -51,12 +57,24 @@ constexpr int maxHistoryEntries = 5000;
 
 // Reads a file that holds one JSON array. A file with anything else in it is moved aside
 // first: it would load as an empty list, and the next save would then replace it for good.
-static QJsonArray readArrayFile(const QString &path, QStringList *setAside) {
+// A file that exists but cannot be read, or is damaged and cannot be moved aside, sets
+// *unreadable: the caller must then not save over it.
+static QJsonArray readArrayFile(const QString &path, QStringList *setAside, bool *unreadable) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
+    if (!file.exists())
         return {};
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning("nodaysidle: %s exists but could not be opened (%s)", qPrintable(path), qPrintable(file.errorString()));
+        *unreadable = true;
+        return {};
+    }
     const QByteArray bytes = file.readAll();
+    const bool readFailed = file.error() != QFileDevice::NoError;
     file.close();
+    if (readFailed) {
+        *unreadable = true;
+        return {};
+    }
     if (bytes.trimmed().isEmpty())
         return {};
     QJsonParseError error;
@@ -69,6 +87,7 @@ static QJsonArray readArrayFile(const QString &path, QStringList *setAside) {
         setAside->append(QFileInfo(kept).fileName());
     } else {
         qWarning("nodaysidle: %s is not readable as a list and could not be moved aside", qPrintable(path));
+        *unreadable = true;
     }
     return {};
 }
@@ -85,7 +104,8 @@ void Backend::loadSession() {
     QFile file(sessionPath());
     if (!file.open(QIODevice::ReadOnly))
         return;
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    m_lastSessionJson = file.readAll();
+    const QJsonObject root = QJsonDocument::fromJson(m_lastSessionJson).object();
     for (const auto &value : root.value("urls").toArray()) {
         const QString url = value.toString();
         if (!url.isEmpty())
@@ -95,27 +115,45 @@ void Backend::loadSession() {
 }
 
 void Backend::saveSession(const QVariantList &urls, int current) {
+    QJsonObject root;
+    root["urls"] = QJsonArray::fromVariantList(urls);
+    root["index"] = current;
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    // Tab switches and quit both save: skip the fsync when nothing changed.
+    if (payload == m_lastSessionJson)
+        return;
     const QString path = sessionPath();
     ensurePrivateDir(QFileInfo(path).absolutePath());
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return;
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    QJsonObject root;
-    root["urls"] = QJsonArray::fromVariantList(urls);
-    root["index"] = current;
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    if (file.commit())
+    if (file.write(payload) != payload.size()) {
+        file.cancelWriting();
+        return;
+    }
+    if (file.commit()) {
         QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        m_lastSessionJson = payload;
+    }
 }
 
 void Backend::loadHistory() {
-    for (const auto &entry : readArrayFile(historyPath(), &m_setAside))
+    for (const auto &entry : readArrayFile(historyPath(), &m_setAside, &m_historyReadOnly))
         m_history.append(entry.toObject().toVariantMap());
+    if (m_historyReadOnly)
+        m_unreadable << "history.json";
+}
+
+void Backend::markHistoryChanged() {
+    m_historyDirty = true;
+    m_historySave.start();
 }
 
 void Backend::flushHistory() {
     m_historySave.stop();
+    if (!m_historyDirty || m_historyReadOnly)
+        return;
     const QString path = historyPath();
     ensurePrivateDir(QFileInfo(path).absolutePath());
     QSaveFile file(path);
@@ -125,9 +163,15 @@ void Backend::flushHistory() {
     QJsonArray array;
     for (const auto &entry : m_history)
         array.append(QJsonObject::fromVariantMap(entry.toMap()));
-    file.write(QJsonDocument(array).toJson(QJsonDocument::Compact));
-    if (file.commit())
+    const QByteArray payload = QJsonDocument(array).toJson(QJsonDocument::Compact);
+    if (file.write(payload) != payload.size()) {
+        file.cancelWriting();
+        return;
+    }
+    if (file.commit()) {
         QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        m_historyDirty = false;
+    }
 }
 
 void Backend::recordVisit(const QString &url, const QString &title) {
@@ -138,10 +182,11 @@ void Backend::recordVisit(const QString &url, const QString &title) {
     if (!m_history.isEmpty()) {
         QVariantMap last = m_history.last().toMap();
         if (last["url"].toString() == url) {
-            if (!title.isEmpty())
-                last["title"] = title;
+            if (title.isEmpty() || last["title"].toString() == title)
+                return;
+            last["title"] = title;
             m_history.last() = last;
-            m_historySave.start();
+            markHistoryChanged();
             return;
         }
     }
@@ -152,7 +197,7 @@ void Backend::recordVisit(const QString &url, const QString &title) {
     m_history.append(entry);
     if (m_history.size() > maxHistoryEntries)
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
-    m_historySave.start();
+    markHistoryChanged();
 }
 
 int Backend::addImportedHistory(const QVariantList &items) {
@@ -180,6 +225,7 @@ int Backend::addImportedHistory(const QVariantList &items) {
     });
     if (m_history.size() > maxHistoryEntries)
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
+    m_historyDirty = true;
     flushHistory();
     return added;
 }
@@ -209,11 +255,12 @@ int Backend::addImportedBookmarks(const QString &folder, const QVariantList &ite
 QVariantList Backend::searchHistory(const QString &query, int limit) {
     QVariantList result;
     QSet<QString> seen;
-    const QString needle = query.trimmed().toLower();
+    const QString needle = query.trimmed();
     for (int i = m_history.size() - 1; i >= 0 && result.size() < limit; --i) {
         const QVariantMap entry = m_history[i].toMap();
         const QString url = entry["url"].toString();
-        if (!needle.isEmpty() && !url.toLower().contains(needle) && !entry["title"].toString().toLower().contains(needle))
+        if (!needle.isEmpty() && !url.contains(needle, Qt::CaseInsensitive)
+            && !entry["title"].toString().contains(needle, Qt::CaseInsensitive))
             continue;
         if (needle.isEmpty() || !seen.contains(url)) {
             seen.insert(url);
@@ -225,22 +272,23 @@ QVariantList Backend::searchHistory(const QString &query, int limit) {
 
 QVariantList Backend::suggest(const QString &query, int limit) {
     QVariantList result;
-    const QString needle = query.trimmed().toLower();
-    if (needle.isEmpty())
+    const QString needle = query.trimmed();
+    if (needle.isEmpty() || limit <= 0)
         return result;
+    // Runs on every keystroke: stop at the limit and compare without lower-cased copies.
     QSet<QString> seen;
     auto consider = [&](const QVariantMap &entry) {
         const QString url = entry["url"].toString();
-        if (seen.contains(url) || result.size() >= limit)
+        if (seen.contains(url))
             return;
-        if (url.toLower().contains(needle) || entry["title"].toString().toLower().contains(needle)) {
+        if (url.contains(needle, Qt::CaseInsensitive) || entry["title"].toString().contains(needle, Qt::CaseInsensitive)) {
             seen.insert(url);
             result.append(entry);
         }
     };
-    for (const auto &bookmark : m_bookmarks)
-        consider(bookmark.toMap());
-    for (int i = m_history.size() - 1; i >= 0; --i)
+    for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i)
+        consider(m_bookmarks[i].toMap());
+    for (int i = m_history.size() - 1; i >= 0 && result.size() < limit; --i)
         consider(m_history[i].toMap());
     return result;
 }
@@ -249,6 +297,7 @@ void Backend::clearHistory() {
     // Keep the list in memory so the toast's Undo can put it back.
     m_historyBackup = m_history;
     m_history.clear();
+    m_historyDirty = true;
     flushHistory();
 }
 
@@ -260,11 +309,12 @@ void Backend::undoClearHistory() {
     m_historyBackup.clear();
     if (m_history.size() > maxHistoryEntries)
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
+    m_historyDirty = true;
     flushHistory();
 }
 
 QString Backend::homeUrl() const {
-    return "qrc:/home.html";
+    return startPage();
 }
 
 void Backend::loadKeys() {
@@ -356,8 +406,10 @@ void Backend::loadBookmarks() {
     m_bookmarks.clear();
     m_bookmarkUrls.clear();
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    for (const auto &val : readArrayFile(dataPath + "/bookmarks.json", &m_setAside))
+    for (const auto &val : readArrayFile(dataPath + "/bookmarks.json", &m_setAside, &m_bookmarksReadOnly))
         m_bookmarks.append(val.toObject().toVariantMap());
+    if (m_bookmarksReadOnly)
+        m_unreadable << "bookmarks.json";
     reindexBookmarks();
 
     const QString markerPath = dataPath + "/.bookmarks_unseeded";
@@ -383,6 +435,8 @@ void Backend::loadBookmarks() {
 
 void Backend::saveBookmarks() {
     reindexBookmarks();
+    if (m_bookmarksReadOnly)
+        return;
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString path = dataPath + "/bookmarks.json";
     ensurePrivateDir(dataPath);
@@ -393,7 +447,11 @@ void Backend::saveBookmarks() {
         for (const auto &v : m_bookmarks) {
             arr.append(QJsonObject::fromVariantMap(v.toMap()));
         }
-        file.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+        const QByteArray payload = QJsonDocument(arr).toJson(QJsonDocument::Indented);
+        if (file.write(payload) != payload.size()) {
+            file.cancelWriting();
+            return;
+        }
         if (file.commit())
             QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
     }
@@ -496,6 +554,7 @@ void Backend::copySecret(const QString &text) {
     // password out of clipboard history.
     mime->setData("x-kde-passwordManagerHint", "secret");
     QGuiApplication::clipboard()->setMimeData(mime);
+    m_secretOnClipboard.fill(QChar(0));
     m_secretOnClipboard = text;
     m_secretClear.start();
 }
@@ -512,13 +571,21 @@ void Backend::clearSecretClipboard() {
     m_secretOnClipboard.clear();
 }
 
-QString Backend::normalizeUrl(const QString &input) {
-    const QString trimmed = input.trimmed();
+QString Backend::normalizeAddress(const QString &input) {
+    // A pasted or passed-on address never legitimately holds a line break, and one would
+    // split it into two lines on the single-instance socket.
+    QString cleaned = input;
+    cleaned.remove(QLatin1Char('\r'));
+    cleaned.remove(QLatin1Char('\n'));
+    const QString trimmed = cleaned.trimmed();
     if (trimmed.isEmpty())
         return "about:blank";
+    // The start page is the one internal page that may be opened by address.
+    if (trimmed == startPage())
+        return trimmed;
 
     const QString lower = trimmed.toLower();
-    static const QStringList schemes = {"http://", "https://", "about:", "qrc:", "file:"};
+    static const QStringList schemes = {"http://", "https://", "about:", "file:"};
     for (const QString &scheme : schemes) {
         if (lower.startsWith(scheme))
             return scheme + trimmed.mid(scheme.length());

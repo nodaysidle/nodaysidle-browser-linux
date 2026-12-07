@@ -1,6 +1,6 @@
 # Window-less checks of the browser's core, run by scripts/validate.sh.
 # Uses only modules the app already links; no test framework.
-QT += core gui network webenginecore
+QT += core gui network webenginecore concurrent
 CONFIG += c++17 console
 CONFIG -= app_bundle
 TARGET = nds-checks
@@ -11,4 +11,4 @@ INCLUDEPATH += $$ROOT/src
 DEFINES += NDS_TESTS_DIR=\\\"$$PWD\\\"
 
 HEADERS += $$ROOT/src/backend.h $$ROOT/src/theme.h $$ROOT/src/adblock.h
-SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp
+SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp $$ROOT/src/adblock.cpp

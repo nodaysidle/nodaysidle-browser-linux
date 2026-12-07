@@ -68,6 +68,14 @@ void urlChecks(Backend &b) {
     checkEq(host("http://[::1]:8080/x"), "[::1]", "IPv6 literal");
     checkEq(host("https://example.com:8443"), "example.com", "port is not host");
     checkEq(host("about:blank"), "", "no host outside http(s)");
+
+    // Addresses handed over by another launch go through normalizeAddress too.
+    checkEq(Backend::normalizeAddress("https://a.com/x\nhttps://b.com"), "https://a.com/xhttps://b.com",
+            "a line break cannot split one address into two");
+    checkEq(Backend::normalizeAddress("qrc:/home.html"), "qrc:/home.html", "the start page opens by address");
+    check(Backend::normalizeAddress("qrc:/Main.qml").startsWith("https://duckduckgo.com/?q="),
+          "other internal pages are searched, not opened");
+    check(Backend::normalizeAddress("file:///etc/hostname") == "file:///etc/hostname", "a file address opens");
 }
 
 // --- History -------------------------------------------------------------------------
@@ -122,6 +130,32 @@ void corruptFileCheck(const QString &dataDir) {
         QFile::remove(dataDir + "/" + name);
 }
 
+// A history file that is there but cannot be read is left alone: nothing saves over it.
+void unreadableFileCheck(const QString &dataDir) {
+    const QString path = dataDir + "/history.json";
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write history fixture");
+        f.write(R"([{"url":"https://kept.example/","title":"Kept","time":1}])");
+    }
+    QFile::setPermissions(path, QFileDevice::Permissions());
+    QFile probe(path);
+    if (probe.open(QIODevice::ReadOnly)) {
+        // Running as root: permissions do not stop the read, so there is nothing to test.
+        probe.close();
+    } else {
+        Backend b;
+        b.recordVisit("https://new.example/", "New");
+        b.flushHistory();
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        QFile f(path);
+        check(f.open(QIODevice::ReadOnly) && f.readAll().contains("kept.example"),
+              "an unreadable history file is not overwritten");
+    }
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    QFile::remove(path);
+}
+
 // --- Password clipboard --------------------------------------------------------------
 
 void clipboardChecks(Backend &b) {
@@ -149,6 +183,44 @@ void adblockChecks() {
     checkEq(AdBlocker::blockedDomain("example.com"), "", "unlisted domain");
     checkEq(AdBlocker::blockedDomain(""), "", "empty host");
     checkEq(AdBlocker::normalizeHost("HTTPS://WWW.Example.com/x"), "www.example.com", "host from URL");
+    checkEq(AdBlocker::normalizeHost("ads.example.com."), "ads.example.com", "a trailing dot is the same host");
+    checkEq(AdBlocker::blockedDomain("stats.doubleclick.net."), "doubleclick.net", "trailing dot does not escape the list");
+
+    // The three list formats, exceptions, and rules this blocker cannot honour.
+    BlockRules r;
+    r.parseList("# hosts file\n0.0.0.0 tracker.one\n127.0.0.1 tracker.two # note\n0.0.0.0 localhost\n:: ip6.three\n");
+    checkEq(QString::fromLatin1(r.match("tracker.one")), "tracker.one", "hosts file 0.0.0.0 entry");
+    checkEq(QString::fromLatin1(r.match("cdn.tracker.two")), "tracker.two", "hosts file entry covers subdomains");
+    checkEq(QString::fromLatin1(r.match("ip6.three")), "ip6.three", "hosts file :: entry");
+    checkEq(QString::fromLatin1(r.match("localhost")), "", "local names are never blocked");
+
+    BlockRules abp;
+    abp.parseList("[Adblock Plus 2.0]\n! comment\n||ads.four^\n||pixel.five^$third-party\n"
+                  "||only.scripts^$script\n@@||ok.ads.four^\nexample.com##.banner\n/banner/*\n");
+    checkEq(QString::fromLatin1(abp.match("x.ads.four")), "ads.four", "||host^ rule");
+    checkEq(QString::fromLatin1(abp.match("pixel.five")), "pixel.five", "$third-party rule (always third party here)");
+    checkEq(QString::fromLatin1(abp.match("only.scripts")), "", "a rule limited to some request types is skipped");
+    checkEq(QString::fromLatin1(abp.match("ok.ads.four")), "", "@@ exception wins");
+    checkEq(QString::fromLatin1(abp.match("deep.ok.ads.four")), "", "@@ exception covers its subdomains");
+    check(abp.skippedRules >= 2, QString("unsupported rules are counted, got %1").arg(abp.skippedRules));
+
+    BlockRules plain;
+    plain.parseList("six.example\nseven.example\nnot a domain\n");
+    checkEq(QString::fromLatin1(plain.match("six.example")), "six.example", "plain domain list");
+    checkEq(QString::fromLatin1(plain.match("not")), "", "junk lines are ignored");
+
+    // A folder of lists, read off the GUI thread, on top of the built-in core.
+    QTemporaryDir lists;
+    {
+        QFile f(lists.path() + "/mine.txt");
+        check(f.open(QIODevice::WriteOnly), "write list fixture");
+        f.write("0.0.0.0 tracker.eight\n");
+    }
+    AdBlocker blocker(lists.path());
+    blocker.waitForLists();
+    checkEq(blocker.matchedDomain("a.tracker.eight"), "tracker.eight", "a list in the folder is used");
+    checkEq(blocker.matchedDomain("doubleclick.net"), "doubleclick.net", "the built-in core stays on");
+    check(blocker.listFiles() == 1, QString("one list file counted, got %1").arg(blocker.listFiles()));
 }
 
 // --- Theme contrast ------------------------------------------------------------------
@@ -246,6 +318,7 @@ int main(int argc, char **argv) {
         clipboardChecks(b);
     }
     corruptFileCheck(dataDir);
+    unreadableFileCheck(dataDir);
     adblockChecks();
 
     const QStringList dirs = themeDirs(fixtures);

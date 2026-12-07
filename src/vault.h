@@ -3,6 +3,9 @@
 #include <QByteArray>
 #include <QJsonArray>
 #include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QTimer>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -47,7 +50,8 @@ public:
     Q_INVOKABLE QString fillScriptForId(int id, const QString &documentOrigin, bool fillUsernameOnly);
     // "new", "update", "same", "never" or "off" for a login the page just submitted.
     Q_INVOKABLE QString offerState(const QString &pageUrl, const QString &username, const QString &password) const;
-    Q_INVOKABLE void save(const QString &pageUrl, const QString &username, const QString &password);
+    // False when the vault is off or could not be written.
+    Q_INVOKABLE bool save(const QString &pageUrl, const QString &username, const QString &password);
     Q_INVOKABLE void never(const QString &pageUrl);
     Q_INVOKABLE QStringList neverList() const;
     Q_INVOKABLE void removeNever(const QString &origin);
@@ -56,7 +60,10 @@ public:
     Q_INVOKABLE void remove(int id);
 
     // Adds logins that are not already stored (same origin and username). Returns how many were added.
+    // -1 when the vault could not be written (nothing is added then).
     int addImported(const QList<Login> &logins);
+    // Writes a pending "last used" update now (called at quit).
+    void flushPending();
 
 signals:
     void changed();
@@ -84,4 +91,9 @@ private:
     bool m_available = false;
     QList<Entry> m_logins;
     QStringList m_never;
+    // "Last used" only orders the account list: written a few seconds later, not on every fill.
+    QTimer m_usedFlush;
+    bool m_usedDirty = false;
+    QPointer<QProcess> m_keyring;
+    void watchKeyring(QProcess *process);
 };

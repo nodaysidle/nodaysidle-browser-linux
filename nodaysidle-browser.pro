@@ -16,6 +16,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/adblock.cpp \
     src/theme.cpp \
     src/vault.cpp \
     src/importer.cpp

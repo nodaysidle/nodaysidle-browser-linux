@@ -9,6 +9,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
@@ -106,16 +107,41 @@ Vault::Vault(const QString &path, const QString &keyKind, QObject *parent)
     // The keyring can sit locked behind its own prompt for up to 30 s, so it is opened
     // from the event loop: the window is on screen before secret-tool is even started.
     m_problem = "Unlocking the keyring…";
+    m_usedFlush.setSingleShot(true);
+    m_usedFlush.setInterval(5000);
+    connect(&m_usedFlush, &QTimer::timeout, this, &Vault::flushPending);
     QTimer::singleShot(0, this, &Vault::unlock);
 }
 
 Vault::~Vault() {
+    flushPending();
+    if (m_keyring && m_keyring->state() != QProcess::NotRunning) {
+        m_keyring->kill();
+        m_keyring->waitForFinished(1000);
+    }
     cleanse(m_key);
+}
+
+// A keyring that never answers (no Secret Service on D-Bus, a prompt nobody sees) would
+// leave "Unlocking the keyring…" up for good: give it the 30 s a prompt needs, then stop.
+void Vault::watchKeyring(QProcess *process) {
+    m_keyring = process;
+    QTimer::singleShot(30000, process, [process]() {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+}
+
+void Vault::flushPending() {
+    m_usedFlush.stop();
+    if (m_available && m_usedDirty)
+        persist();
 }
 
 void Vault::unlock() {
     const QStringList attributes{"service", "nodaysidle-browser", "kind", m_keyKind};
     auto *lookup = new QProcess(this);
+    watchKeyring(lookup);
     connect(lookup, &QProcess::errorOccurred, this, [this, lookup](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
@@ -125,7 +151,7 @@ void Vault::unlock() {
     });
     connect(lookup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, lookup, attributes](int code, QProcess::ExitStatus status) {
-        const QByteArray out = lookup->readAllStandardOutput();
+        QByteArray out = lookup->readAllStandardOutput();
         const QString err = QString::fromUtf8(lookup->readAllStandardError()).trimmed();
         lookup->deleteLater();
         if (status != QProcess::NormalExit) {
@@ -134,6 +160,7 @@ void Vault::unlock() {
             return;
         }
         const QByteArray stored = QByteArray::fromHex(out.trimmed());
+        cleanse(out);
         if (code == 0 && stored.size() == 32) {
             m_key = stored;
             finishUnlock();
@@ -157,6 +184,7 @@ void Vault::unlock() {
 void Vault::createKey(const QStringList &attributes) {
     const QByteArray fresh = randomBytes(32);
     auto *store = new QProcess(this);
+    watchKeyring(store);
     connect(store, &QProcess::errorOccurred, this, [this, store](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
@@ -177,7 +205,9 @@ void Vault::createKey(const QStringList &attributes) {
         finishUnlock();
     });
     store->start("secret-tool", QStringList{"store", "--label", "nodaysidle vault key"} + attributes);
-    store->write(fresh.toHex());
+    QByteArray hex = fresh.toHex();
+    store->write(hex);
+    cleanse(hex);
     store->closeWriteChannel();
 }
 
@@ -250,6 +280,8 @@ bool Vault::persist() {
     if (file.write(blob) != blob.size() || !file.commit())
         return false;
     QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    m_usedDirty = false;
+    m_usedFlush.stop();
     return true;
 }
 
@@ -300,10 +332,9 @@ QString Vault::fillScript(const QString &documentOrigin, const QString &typedUse
 
     Entry &entry = m_logins[chosen];
     if (!fillUsernameOnly) {
-        const qint64 previousUsed = entry.used;
         entry.used = QDateTime::currentSecsSinceEpoch();
-        if (!persist())
-            entry.used = previousUsed;
+        m_usedDirty = true;
+        m_usedFlush.start();
     }
     return makeFillScript(entry.login, fillUsernameOnly, documentOrigin);
 }
@@ -337,10 +368,9 @@ QString Vault::fillScriptForId(int id, const QString &documentOrigin, bool fillU
         if (entry.login.origin != origin)
             return QString();
         if (!fillUsernameOnly) {
-            const qint64 previousUsed = entry.used;
             entry.used = QDateTime::currentSecsSinceEpoch();
-            if (!persist())
-                entry.used = previousUsed;
+            m_usedDirty = true;
+            m_usedFlush.start();
         }
         return makeFillScript(entry.login, fillUsernameOnly, documentOrigin);
     }
@@ -365,10 +395,10 @@ QString Vault::offerState(const QString &pageUrl, const QString &username, const
     return m_logins[index].login.password == password ? "same" : "update";
 }
 
-void Vault::save(const QString &pageUrl, const QString &username, const QString &password) {
+bool Vault::save(const QString &pageUrl, const QString &username, const QString &password) {
     const QString origin = originOf(pageUrl);
     if (!m_available || origin.isEmpty() || password.isEmpty())
-        return;
+        return false;
     const QList<Entry> snapshot = m_logins;
     const int index = find(origin, username);
     const qint64 now = QDateTime::currentSecsSinceEpoch();
@@ -380,9 +410,10 @@ void Vault::save(const QString &pageUrl, const QString &username, const QString 
     }
     if (!persist()) {
         m_logins = snapshot;
-        return;
+        return false;
     }
     emit changed();
+    return true;
 }
 
 void Vault::never(const QString &pageUrl) {
@@ -459,19 +490,26 @@ int Vault::addImported(const QList<Login> &logins) {
     if (!m_available)
         return 0;
     const QList<Entry> snapshot = m_logins;
+    // A set and a running id: a CSV of thousands of rows must not be quadratic on the GUI thread.
+    QSet<QString> known;
+    for (const Entry &e : m_logins)
+        known.insert(e.login.origin + QChar(0) + e.login.username);
+    int id = nextId();
     int added = 0;
     for (const Login &login : logins) {
         const QString origin = originOf(login.origin);
-        if (origin.isEmpty() || login.password.isEmpty() || find(origin, login.username) >= 0)
+        const QString key = origin + QChar(0) + login.username;
+        if (origin.isEmpty() || login.password.isEmpty() || known.contains(key))
             continue;
-        m_logins.append({nextId(), {origin, login.username, login.password}, 0});
+        known.insert(key);
+        m_logins.append({id++, {origin, login.username, login.password}, 0});
         ++added;
     }
     if (added == 0)
         return 0;
     if (!persist()) {
         m_logins = snapshot;
-        return 0;
+        return -1;
     }
     emit changed();
     return added;

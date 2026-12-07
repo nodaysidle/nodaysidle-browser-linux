@@ -22,7 +22,8 @@ Rectangle {
     color: theme.surface
     border.color: theme.line
 
-    onVisibleChanged: if (!visible) confirmDelete = -1
+    // Shown passwords are not kept in memory once the panel is closed.
+    onVisibleChanged: if (!visible) { confirmDelete = -1; revealed = ({}); }
 
     Timer {
         id: confirmResetTimer
@@ -59,6 +60,11 @@ Rectangle {
         } else {
             confirmDelete = -1;
             confirmResetTimer.stop();
+            if (revealed[id] !== undefined) {
+                const next = Object.assign({}, revealed);
+                delete next[id];
+                revealed = next;
+            }
             vault.remove(id);
         }
     }
@@ -291,16 +297,34 @@ Rectangle {
 
                     Repeater {
                         model: [
-                            { label: row.shown ? "Hide" : "Show", act: "toggle" },
+                            { label: "Show", act: "toggle" },
                             { label: "Copy", act: "copy" },
                             { label: "Delete", act: "delete" }
                         ]
 
                         Text {
+                            id: actButton
                             required property var modelData
-                            text: modelData.act === "delete" && root.confirmDelete === row.modelData.id ? "Sure?" : modelData.label
+                            // Worked out here rather than in the model, so Show/Hide does not rebuild the three.
+                            readonly property string verb: modelData.act === "toggle" ? (row.shown ? "Hide" : "Show") : modelData.label
+                            readonly property bool armed: modelData.act === "delete" && root.confirmDelete === row.modelData.id
+                            function activate() {
+                                const id = row.modelData.id;
+                                if (modelData.act === "toggle") {
+                                    const next = Object.assign({}, root.revealed);
+                                    if (row.shown) delete next[id]; else next[id] = vault.reveal(id);
+                                    root.revealed = next;
+                                } else if (modelData.act === "copy") {
+                                    backend.copySecret(vault.reveal(id));
+                                    backend.notice("Password copied; cleared from the clipboard in 30 s");
+                                } else {
+                                    root.armOrDelete(id);
+                                }
+                            }
+                            text: armed ? "Sure?" : verb
                             Accessible.role: Accessible.Button
-                            Accessible.name: modelData.label + " the password for " + row.modelData.origin.replace(/^https?:\/\//, "")
+                            Accessible.name: (armed ? "Confirm deleting" : verb) + " the password for " + row.modelData.origin.replace(/^https?:\/\//, "")
+                            Accessible.onPressAction: activate()
                             font.pixelSize: 11
                             font.bold: true
                             // Only shown on a tinted row.
@@ -315,19 +339,7 @@ Rectangle {
                                 anchors.leftMargin: -5
                                 anchors.rightMargin: -5
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    const id = row.modelData.id;
-                                    if (modelData.act === "toggle") {
-                                        const next = Object.assign({}, root.revealed);
-                                        if (row.shown) delete next[id]; else next[id] = vault.reveal(id);
-                                        root.revealed = next;
-                                    } else if (modelData.act === "copy") {
-                                        backend.copySecret(vault.reveal(id));
-                                        backend.notice("Password copied; cleared from the clipboard in 30 s");
-                                    } else {
-                                        root.armOrDelete(id);
-                                    }
-                                }
+                                onClicked: actButton.activate()
                             }
                         }
                     }

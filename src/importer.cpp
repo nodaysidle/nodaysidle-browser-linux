@@ -340,18 +340,27 @@ Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
 
 Gathered gatherCsv(const QString &path) {
     Gathered g;
+    // Only a regular file: a FIFO would block this thread for good, and /dev/zero reports
+    // a size of 0 and never ends.
+    if (!QFileInfo(path).isFile()) {
+        g.ok = false;
+        g.error = "That is not a file that can be imported.";
+        return g;
+    }
+    constexpr qint64 maxCsv = 20 * 1024 * 1024;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         g.ok = false;
         g.error = "That file could not be opened.";
         return g;
     }
-    if (file.size() > 20 * 1024 * 1024) {
+    const QByteArray bytes = file.read(maxCsv + 1);
+    if (bytes.size() > maxCsv) {
         g.ok = false;
         g.error = "That CSV file is too large to import.";
         return g;
     }
-    QString content = QString::fromUtf8(file.readAll());
+    QString content = QString::fromUtf8(bytes);
     if (content.startsWith(QChar(0xFEFF)))
         content.remove(0, 1);
     const QList<QStringList> rows = parseCsv(content);
@@ -385,6 +394,10 @@ Gathered gatherCsv(const QString &path) {
 }  // namespace
 
 Importer::Importer(Backend *backend, Vault *vault, QObject *parent) : QObject(parent), m_backend(backend), m_vault(vault) {}
+
+Importer::~Importer() {
+    m_running.waitForFinished();
+}
 
 QVariantList Importer::sources() const {
     QVariantList result;
@@ -448,6 +461,7 @@ void Importer::importSource(const QString &id) {
         const int bookmarkCount = m_backend->addImportedBookmarks("Imported from " + g.name, g.bookmarks);
         const int historyCount = m_backend->addImportedHistory(g.history);
         const int passwordCount = m_vault->addImported(g.logins);
+        const bool vaultWriteFailed = passwordCount < 0;
 
         // A count is only given for what was read: "0 history entries" would be untrue for a
         // history file that could not be opened.
@@ -457,10 +471,12 @@ void Importer::importSource(const QString &id) {
         if (!g.unreadable.contains("history"))
             parts.append(count(historyCount, "history entry", "history entries"));
         if (!g.logins.isEmpty() || g.undecryptable > 0)
-            parts.append(count(passwordCount, "password", "passwords"));
+            parts.append(count(std::max(passwordCount, 0), "password", "passwords"));
         QString message = "Imported from " + g.name + (parts.isEmpty() ? QString() : ": " + parts.join(", ")) + ".";
         if (!g.unreadable.isEmpty())
             message += " Its " + listWords(g.unreadable) + " could not be read.";
+        if (vaultWriteFailed)
+            message += " Passwords were not saved: the vault file could not be written.";
         if (!g.logins.isEmpty() && !m_vault->available())
             message += " Passwords were skipped: " + m_vault->problem();
         if (g.undecryptable > 0)
@@ -469,7 +485,8 @@ void Importer::importSource(const QString &id) {
             message += " For passwords, export them from " + g.name + " as CSV and use Import CSV.";
         finish({{"ok", true}, {"message", message}});
     });
-    watcher->setFuture(QtConcurrent::run([gathered, chosen, dir]() { *gathered = gatherSource(chosen, dir); }));
+    m_running = QtConcurrent::run([gathered, chosen, dir]() { *gathered = gatherSource(chosen, dir); });
+    watcher->setFuture(m_running);
 }
 
 void Importer::importPasswordsCsv(const QString &fileOrUrl) {
@@ -490,9 +507,14 @@ void Importer::importPasswordsCsv(const QString &fileOrUrl) {
             return;
         }
         const int added = m_vault->addImported(gathered->logins);
+        if (added < 0) {
+            finish({{"ok", false}, {"message", "Nothing was imported: the password vault could not be written."}});
+            return;
+        }
         finish({{"ok", true}, {"message", "Imported " + count(added, "password", "passwords") + " (" +
                                                  QString::number(gathered->logins.size() - added) +
                                                  " already saved or skipped)."}});
     });
-    watcher->setFuture(QtConcurrent::run([gathered, path]() { *gathered = gatherCsv(path); }));
+    m_running = QtConcurrent::run([gathered, path]() { *gathered = gatherCsv(path); });
+    watcher->setFuture(m_running);
 }

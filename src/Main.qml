@@ -10,7 +10,9 @@ ApplicationWindow {
     width: 1200
     height: 800
     title: {
-        const t = tabsModel.count > 0 ? tabsModel.get(currentTabIndex).title : "";
+        // closeTab() removes the row before it moves currentTabIndex: guard the read.
+        const item = currentTabIndex >= 0 && currentTabIndex < tabsModel.count ? tabsModel.get(currentTabIndex) : null;
+        const t = item ? item.title : "";
         return t.length > 0 && t !== "nodaysidle" ? t + " | nodaysidle" : "nodaysidle";
     }
     color: theme.background
@@ -46,7 +48,9 @@ ApplicationWindow {
         injectionPoint: WebEngineScript.DocumentCreation,
         worldId: WebEngineScript.MainWorld,
         runsOnSubFrames: false,
-        sourceCode: "window.__ndTheme = {" +
+        // Only the start page gets the palette: on any other site it would tell every page this
+        // browser and the person's desktop theme.
+        sourceCode: "if (location.href === 'qrc:/home.html') window.__ndTheme = {" +
             "'--bg':'" + theme.background + "'," +
             "'--surface':'" + theme.surface + "'," +
             "'--line':'" + theme.line + "'," +
@@ -63,8 +67,37 @@ ApplicationWindow {
             resetAskConversation();
         if (accountChoices && accountChoices.view !== activeView)
             accountChoices = null;
+        // The scam verdict and the find count belong to the tab that was left.
+        if (scamBusy)
+            cancelScamCheck();
+        scamScores = null;
+        if (findVisible) {
+            if (findInput.text.length > 0)
+                runFind(false);
+            else
+                findStatus = "";
+        }
     }
+    // A page's own fullscreen ends with its tab: leaving the tab must not leave the window
+    // without its chrome and with Escape aimed at a view that is not fullscreen.
+    function exitPageFullScreen() {
+        var view = fullScreenView;
+        fullScreenView = null;
+        if (!pageFullScreen)
+            return;
+        pageFullScreen = false;
+        appWindow.visibility = Window.Windowed;
+        if (view)
+            view.fullScreenCancelled();
+    }
+    // Set while closeTab() renumbers the current tab after removing one to its left: the
+    // tab on screen did not change, so neither should the address field or the focus.
+    property bool shiftingTabIndex: false
     onCurrentTabIndexChanged: {
+        if (shiftingTabIndex)
+            return;
+        if (pageFullScreen)
+            exitPageFullScreen();
         // The address field showed the tab that was left. Let go of it, so it shows this tab's
         // address and the keyboard can go to this tab's page.
         if (urlInput.activeFocus)
@@ -81,9 +114,14 @@ ApplicationWindow {
     onScamVisibleChanged: if (!scamVisible) Qt.callLater(focusPage)
     onAskVisibleChanged: if (!askVisible) Qt.callLater(focusPage)
     onQuitPromptVisibleChanged: if (!quitPromptVisible) Qt.callLater(focusPage)
+    onPendingLoginChanged: if (!pendingLogin) Qt.callLater(focusPage)
+    onAccountChoicesChanged: if (!accountChoices) Qt.callLater(focusPage)
     property bool bookmarksBarVisible: true
     property bool scamVisible: false
     property bool scamBusy: false
+    // Bumped by every start and cancel: a page read that comes back late is dropped.
+    property int scamSeq: 0
+    property int askSeq: 0
     property var scamScores: null
     property bool askVisible: false
     property bool askBusy: false
@@ -91,7 +129,12 @@ ApplicationWindow {
     property string askUrl: ""
     property string askPending: ""
     property int adBlockTick: 0
+    property int bookmarksTick: 0
     property bool pageFullScreen: false
+    // The tab whose page asked for fullscreen; Escape and leaving the tab hand it back.
+    property var fullScreenView: null
+    // A context menu that is open: Escape closes it before anything behind it.
+    property var activeMenu: null
     property bool findVisible: false
     property bool historyVisible: false
     property bool passwordsVisible: false
@@ -129,9 +172,6 @@ ApplicationWindow {
     property int suggestIndex: -1
     property string findStatus: ""
     property var closedTabs: []
-    // A window.open request waiting for its new tab's view to exist.
-    property var pendingOpenIn: null
-    property int pendingOpenInIndex: -1
     // A permission request belongs to the tab that asked, so the bar only shows the
     // current tab's; webView.permissionRequest holds each one.
     // The prompt never takes focus: a page can ask while the person is typing, and the
@@ -177,17 +217,19 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (backend.initialUrls.length > 0) {
-            for (let i = 0; i < backend.initialUrls.length; ++i)
-                newTab(backend.initialUrls[i]);
-        } else if (backend.sessionTabs.length > 0) {
+        // The last session comes back even when the browser was started by a link from
+        // another app; the link opens after it, in front. Opening only the link would save
+        // over the session half a second later.
+        if (backend.sessionTabs.length > 0) {
             let saved = backend.sessionTabs;
             for (let j = 0; j < saved.length; ++j)
                 newTab(saved[j]);
             currentTabIndex = Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
-        } else {
-            newTab(backend.homeUrl);
         }
+        for (let i = 0; i < backend.initialUrls.length; ++i)
+            newTab(backend.initialUrls[i]);
+        if (tabsModel.count === 0)
+            newTab(backend.homeUrl);
         restoringSession = false;
     }
 
@@ -212,7 +254,7 @@ ApplicationWindow {
 
     Connections {
         target: webViewRepeater
-        function onItemAdded() { refreshActiveView(); applyPendingOpenIn(); }
+        function onItemAdded() { refreshActiveView(); }
         function onItemRemoved() { Qt.callLater(refreshActiveView); }
     }
 
@@ -272,10 +314,11 @@ ApplicationWindow {
         currentTabIndex = target < 0 ? tabsModel.count - 1 : Math.min(target, tabsModel.count - 1);
     }
 
-    // Opens a window.open request in a real tab. The request is answered once the new
-    // view exists, so window.opener, postMessage and POST bodies survive.
+    // Opens a window.open request in a real tab, so window.opener, postMessage and POST
+    // bodies survive. The Repeater builds the tab's view inside append(), and the request
+    // lives only as long as this signal handler: it must be answered here, not later.
     function openRequestInTab(request, inBackground) {
-        var previous = currentTabIndex;
+        var newIndex = tabsModel.count;
         tabsModel.append({
             title: "New Tab",
             url: "about:blank",
@@ -284,21 +327,11 @@ ApplicationWindow {
             audible: false,
             muted: false
         });
-        pendingOpenIn = request;
-        pendingOpenInIndex = tabsModel.count - 1;
-        currentTabIndex = inBackground ? previous : pendingOpenInIndex;
-        Qt.callLater(applyPendingOpenIn);
-    }
-
-    function applyPendingOpenIn() {
-        if (!pendingOpenIn || pendingOpenInIndex < 0)
-            return;
-        var view = webViewRepeater.itemAt(pendingOpenInIndex);
-        if (!view)
-            return;
-        pendingOpenIn.openIn(view);
-        pendingOpenIn = null;
-        pendingOpenInIndex = -1;
+        var view = webViewRepeater.itemAt(newIndex);
+        if (view)
+            request.openIn(view);
+        if (!inBackground)
+            currentTabIndex = newIndex;
     }
 
     function closeTab(index) {
@@ -321,14 +354,28 @@ ApplicationWindow {
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
+        const closingActive = index === currentTabIndex;
         const wasBefore = index < currentTabIndex;
+        if (closingActive) {
+            if (pageFullScreen)
+                exitPageFullScreen();
+            // The next tab takes this index without currentTabIndex changing: the address
+            // field must not keep showing (or editing) the closed tab's address.
+            if (urlInput.activeFocus) {
+                suggestions = [];
+                suggestIndex = -1;
+                urlInput.focus = false;
+            }
+        }
         tabsModel.remove(index);
         if (tabsModel.count === 0) {
             newTab(backend.homeUrl);
         } else if (currentTabIndex >= tabsModel.count) {
             currentTabIndex = tabsModel.count - 1;
         } else if (wasBefore) {
+            shiftingTabIndex = true;
             currentTabIndex = currentTabIndex - 1;
+            shiftingTabIndex = false;
         } else {
             Qt.callLater(refreshActiveView);
         }
@@ -433,7 +480,7 @@ ApplicationWindow {
                 view.runJavaScript(js, WebEngineScript.ApplicationWorld);
             } else {
                 let accounts = vault.accountsFor(pageUrl);
-                if (accounts.length > 1)
+                if (accounts.length > 1 && view === activeView)
                     accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts };
             }
         } else if (m.t === "save") {
@@ -465,8 +512,8 @@ ApplicationWindow {
         if (!pendingLogin)
             return;
         if (action === "save") {
-            vault.save(pendingLogin.url, pendingLogin.user, pendingLogin.pass);
-            backend.notice("Password saved");
+            backend.notice(vault.save(pendingLogin.url, pendingLogin.user, pendingLogin.pass)
+                           ? "Password saved" : "Could not save the password: " + (vault.problem || "the vault file could not be written"));
         } else if (action === "never") {
             vault.never(pendingLogin.url);
         }
@@ -502,6 +549,7 @@ ApplicationWindow {
     }
 
     function cancelScamCheck() {
+        scamSeq++;
         scamBusy = false;
         scamWatchdog.stop();
         backend.cancelScam();
@@ -511,15 +559,22 @@ ApplicationWindow {
         var v = activeView;
         if (scamBusy || !backend.hasJevKey || !v)
             return;
+        var seq = ++scamSeq;
         scamBusy = true;
         scamScores = null;
         scamOutput.text = "Sending this page's text to TypeSafe…\n";
         scamWatchdog.restart();
         var title = v.title;
         var pageUrl = v.url.toString();
-        v.runJavaScript("document.body ? document.body.innerText : ''", function(res) {
-            if (!scamBusy)
+        v.runJavaScript("document.body ? document.body.innerText : ''", WebEngineScript.ApplicationWorld, function(res) {
+            if (seq !== scamSeq || !scamBusy)
                 return;
+            // The tab went to another page while its text was read: that text is not this page's.
+            if (v.url.toString() !== pageUrl) {
+                cancelScamCheck();
+                scamOutput.text += "\nThe page changed before it was read. Run the check again.\n";
+                return;
+            }
             backend.checkScam(title, pageUrl, res || "");
         });
     }
@@ -536,6 +591,7 @@ ApplicationWindow {
     }
 
     function resetAskConversation() {
+        askSeq++;
         var wasBusy = askBusy;
         askBusy = false;
         askPending = "";
@@ -546,11 +602,44 @@ ApplicationWindow {
             backend.cancelAsk();
     }
 
+    // Ends the current answer, keeping what streamed in so far (or dropping the question if
+    // nothing did).
+    function finishAsk() {
+        if (!askBusy)
+            return;
+        if (askPending.length > 0) {
+            let next = askMessages.slice();
+            next.push({ role: "assistant", content: askPending });
+            askMessages = next;
+        } else {
+            if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user")
+                askMessages = askMessages.slice(0, -1);
+            if (askTurnsModel.count > 0 && askTurnsModel.get(askTurnsModel.count - 1).role === "assistant" &&
+                askTurnsModel.get(askTurnsModel.count - 1).content === "…") {
+                askTurnsModel.remove(askTurnsModel.count - 1);
+            }
+        }
+        askPending = "";
+        askBusy = false;
+    }
+
+    // Stop works while the page is still being read too, before any request exists.
+    function stopAsk() {
+        askSeq++;
+        finishAsk();
+        backend.cancelAsk();
+    }
+
     function askAboutSelection() {
         var v = activeView;
         if (askBusy || !backend.hasDeepSeekKey || !v)
             return;
-        v.runJavaScript("window.getSelection ? window.getSelection().toString().trim() : ''", function(sel) {
+        var seq = askSeq;
+        var pageUrl = v.url.toString();
+        v.runJavaScript("window.getSelection ? window.getSelection().toString().trim() : ''", WebEngineScript.ApplicationWorld, function(sel) {
+            // A selection from a tab or page that is no longer the one on screen is not asked about.
+            if (seq !== askSeq || askBusy || activeView !== v || v.url.toString() !== pageUrl)
+                return;
             if (!sel || sel.length === 0) {
                 backend.notice("Select some text on the page first");
                 return;
@@ -578,10 +667,15 @@ ApplicationWindow {
         askTurnsModel.append({ role: "assistant", content: "…" });
         askList.positionViewAtEnd();
         askBusy = true;
+        var seq = ++askSeq;
         var title = v.title;
-        v.runJavaScript("document.body ? document.body.innerText : ''", function(res) {
-            if (!askBusy || askUrl !== currentUrl)
+        v.runJavaScript("document.body ? document.body.innerText : ''", WebEngineScript.ApplicationWorld, function(res) {
+            if (seq !== askSeq || !askBusy)
                 return;
+            if (activeView !== v || v.url.toString() !== currentUrl) {
+                resetAskConversation();
+                return;
+            }
             backend.askPage(title, currentUrl, res || "", askMessages);
         });
         return true;
@@ -635,11 +729,13 @@ ApplicationWindow {
     }
 
     function dismissDownload(item) {
-        if (item && item.req && (item.req.downloadState === WebEngineDownloadRequest.DownloadRequested ||
-                                 item.req.downloadState === WebEngineDownloadRequest.DownloadInProgress)) {
+        if (item && item.req && (item.req.state === WebEngineDownloadRequest.DownloadRequested ||
+                                 item.req.state === WebEngineDownloadRequest.DownloadInProgress)) {
             item.req.cancel();
         }
         downloads = downloads.filter(function (d) { return d !== item; });
+        if (downloads.length === 0)
+            Qt.callLater(focusPage);
     }
 
     function printPage() {
@@ -678,13 +774,23 @@ ApplicationWindow {
         findVisible = true;
         findInput.forceActiveFocus();
         findInput.selectAll();
+        if (findInput.text.length > 0)
+            runFind(false);
     }
 
     function closeFind() {
         findVisible = false;
         findStatus = "";
+        // Highlights stay on every tab that was searched, not only this one.
+        // qmllint disable missing-property
+        for (let i = 0; i < webViewRepeater.count; ++i) {
+            const view = webViewRepeater.itemAt(i);
+            if (view)
+                view.findText("");
+        }
+        // qmllint enable missing-property
         var v = activeView;
-        if (v) { v.findText(""); v.forceActiveFocus(); }
+        if (v) v.forceActiveFocus();
     }
 
     function permissionLabel(type) {
@@ -730,7 +836,14 @@ ApplicationWindow {
             color: theme.background
             title: popupView.title && popupView.title.length > 0 ? popupView.title + " | nodaysidle" : "nodaysidle"
             // A popup closed by the window manager must be destroyed, not just hidden.
-            onClosing: destroy()
+            // A sign-in popup's save or account prompt goes with it.
+            function clearPopupState() {
+                if (accountChoices && accountChoices.view === popupView)
+                    accountChoices = null;
+                if (pendingLogin && pendingLogin.view === popupView)
+                    pendingLogin = null;
+            }
+            onClosing: { clearPopupState(); destroy(); }
 
             property alias webView: popupView
 
@@ -766,10 +879,8 @@ ApplicationWindow {
                 onNewWindowRequested: function(req) {
                     req.openIn(popupView);
                 }
-                onWindowCloseRequested: {
-                    popupWin.close();
-                    popupWin.destroy();
-                }
+                // close() runs onClosing, which destroys the window.
+                onWindowCloseRequested: popupWin.close()
             }
         }
     }
@@ -815,8 +926,9 @@ ApplicationWindow {
     // never compete for it. With none open the shortcut is off and the page gets the key.
     readonly property string escapeTarget: pageFullScreen ? "fullscreen"
         : quitPromptVisible ? "quit"
+        : activeMenu !== null ? "menu"
         : siteInfoPopup.visible ? "siteInfo"
-        : accountChoices !== null ? "accounts"
+        : (accountChoices !== null && accountChoices.view === activeView) ? "accounts"
         : urlInput.activeFocus ? "address"
         : currentPermission !== null ? "permission"
         : findVisible ? "find"
@@ -830,9 +942,9 @@ ApplicationWindow {
         var view = currentView();
         switch (escapeTarget) {
         case "fullscreen":
-            if (view)
-                view.fullScreenCancelled();
+            exitPageFullScreen();
             break;
+        case "menu": if (activeMenu) activeMenu.close(); break;
         case "quit": quitPromptVisible = false; break;
         case "siteInfo": siteInfoPopup.close(); break;
         case "accounts": accountChoices = null; break;
@@ -851,6 +963,7 @@ ApplicationWindow {
     // Drops what was typed in the address field and goes back to the page.
     function leaveAddressField() {
         suggestions = [];
+        suggestIndex = -1;
         urlInput.focus = false;
         syncUrlField();
         var v = currentView();
@@ -1215,7 +1328,7 @@ ApplicationWindow {
                                 clip: true
                                 background: null
 
-                                onActiveFocusChanged: if (!activeFocus) { suggestions = []; syncUrlField(); }
+                                onActiveFocusChanged: if (!activeFocus) { suggestions = []; suggestIndex = -1; syncUrlField(); }
                                 Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
                                 Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
                                 onTextEdited: {
@@ -1224,8 +1337,10 @@ ApplicationWindow {
                                 }
 
                                 onAccepted: {
-                                    var target = suggestIndex >= 0 ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
+                                    var target = suggestIndex >= 0 && suggestIndex < suggestions.length
+                                        ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
                                     suggestions = [];
+                                    suggestIndex = -1;
                                     var v = currentView();
                                     if (v) {
                                         v.url = target;
@@ -1290,8 +1405,9 @@ ApplicationWindow {
 
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
-                            // Reads backend.bookmarks so it is worked out again when the list changes.
-                            readonly property bool starred: (activeView && backend.bookmarks) ? backend.isBookmarked(activeView.url.toString()) : false
+                            // bookmarksTick is read so this is worked out again when the list changes,
+                            // without copying every bookmark into JavaScript to find that out.
+                            readonly property bool starred: (activeView && appWindow.bookmarksTick >= 0) ? backend.isBookmarked(activeView.url.toString()) : false
                             Accessible.name: starred ? "Remove bookmark" : "Bookmark this page"
                             Accessible.onPressAction: toggleCurrentBookmark()
                             Keys.onPressed: function(event) {
@@ -1426,6 +1542,33 @@ ApplicationWindow {
                                     if (v) v.reload();
                                 }
                             }
+
+                            // Filter lists are files the person puts in a folder: no download
+                            // happens behind their back, and any hosts or Adblock Plus list works.
+                            Text {
+                                Layout.fillWidth: true
+                                visible: addressBar.isHttps || addressBar.isHttp
+                                text: adBlocker.listFiles > 0
+                                      ? "Filter lists: " + adBlocker.listFiles + (adBlocker.listFiles === 1 ? " file, " : " files, ")
+                                        + adBlocker.listDomains.toLocaleString(Qt.locale(), "f", 0) + " domains, plus the built-in list."
+                                      : "Built-in list only. Drop hosts files or Adblock Plus lists in the filter list folder to block more."
+                                textFormat: Text.PlainText
+                                color: theme.mutedText
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+
+                            IconButton {
+                                visible: addressBar.isHttps || addressBar.isHttp
+                                Layout.fillWidth: true
+                                label: "Open filter list folder"
+                                accessibleName: "Open the folder the ad blocker reads filter lists from"
+                                cornerRadius: appWindow.cornerRadius
+                                onClicked: {
+                                    siteInfoPopup.close();
+                                    backend.openPath(adBlocker.listsDirectory);
+                                }
+                            }
                         }
                     }
 
@@ -1499,6 +1642,7 @@ ApplicationWindow {
                                             v.forceActiveFocus();
                                         }
                                         suggestions = [];
+                                        suggestIndex = -1;
                                         urlInput.focus = false;
                                     }
                                 }
@@ -1685,7 +1829,7 @@ ApplicationWindow {
                     border.color: theme.line
 
                     readonly property var req: modelData.req
-                    readonly property int dlState: req.downloadState
+                    readonly property int dlState: req.state
                     readonly property bool pending: dlState === WebEngineDownloadRequest.DownloadRequested
                     readonly property bool running: dlState === WebEngineDownloadRequest.DownloadInProgress
                     readonly property bool done: dlState === WebEngineDownloadRequest.DownloadCompleted
@@ -1757,7 +1901,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
-            visible: certificateProblem !== null && !pageFullScreen
+            visible: certificateProblem !== null && activeView !== null && !activeView.certificateDismissed && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
             Accessible.name: certificateProblem ? "Certificate problem on " + certificateProblem.host : ""
@@ -1791,7 +1935,7 @@ ApplicationWindow {
                     buttonSize: 24
                     accessibleName: "Dismiss the certificate warning"
                     cornerRadius: appWindow.cornerRadius
-                    onClicked: if (activeView) activeView.certificateProblem = null
+                    onClicked: if (activeView) activeView.certificateDismissed = true
                 }
             }
         }
@@ -1874,7 +2018,7 @@ ApplicationWindow {
 
                     IconButton {
                         required property var modelData
-                        height: 24
+                        buttonSize: 24
                         label: modelData.username.length > 0 ? modelData.username : "Saved login"
                         active: true
                         cornerRadius: appWindow.cornerRadius
@@ -1937,7 +2081,7 @@ ApplicationWindow {
 
                     IconButton {
                         required property var modelData
-                        height: 24
+                        buttonSize: 24
                         label: modelData.label
                         active: modelData.primary
                         accessibleName: modelData.label + " this login"
@@ -2047,6 +2191,8 @@ ApplicationWindow {
                             property var permissionRequest: null
                             // Set when QtWebEngine rejected a certificate while this tab was loading.
                             property var certificateProblem: null
+                            // The banner can be closed; the lock stays red until the next load.
+                            property bool certificateDismissed: false
                             // Set when the renderer died; the overlay below explains it.
                             property bool crashed: false
                             property int crashStatus: 0
@@ -2063,6 +2209,8 @@ ApplicationWindow {
                             // Popup blocker: windows open only from a click or key press.
                             settings.javascriptCanOpenWindows: false
                             settings.localContentCanAccessFileUrls: false
+                            // Off by default in QtWebEngine: without it a video's fullscreen button does nothing.
+                            settings.fullScreenSupportEnabled: true
                             settings.webGLEnabled: true
                             settings.accelerated2dCanvasEnabled: true
                             settings.dnsPrefetchEnabled: true
@@ -2070,8 +2218,12 @@ ApplicationWindow {
                             onUrlChanged: {
                                 if (index < tabsModel.count)
                                     tabsModel.setProperty(index, "url", url.toString());
-                                if (index === currentTabIndex)
+                                if (index === currentTabIndex) {
                                     syncUrlField();
+                                    // A conversation is about one page: following a link starts over.
+                                    if (askUrl.length > 0 && url.toString().split("#")[0] !== askUrl.split("#")[0])
+                                        resetAskConversation();
+                                }
                                 sessionSaveTimer.restart();
                             }
 
@@ -2091,7 +2243,16 @@ ApplicationWindow {
 
                             onLoadingChanged: function(loadRequest) {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
+                                    // A reload by any route brings a crashed tab back: drop its overlay.
+                                    webView.crashed = false;
                                     webView.certificateProblem = null;
+                                    webView.certificateDismissed = false;
+                                    // A question the last page asked must not be answered for the next one.
+                                    if (webView.permissionRequest) {
+                                        webView.permissionRequest.deny();
+                                        webView.permissionRequest.reset();
+                                        webView.permissionRequest = null;
+                                    }
                                     adBlocker.resetBlockedCount(loadRequest.url.toString());
                                     if (pendingLogin && pendingLogin.view === webView)
                                         pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
@@ -2138,7 +2299,8 @@ ApplicationWindow {
                             }
 
                             onFindTextFinished: function(result) {
-                                if (index === currentTabIndex)
+                                // Clearing the search answers too, with 0 matches: that is not "No matches".
+                                if (index === currentTabIndex && findVisible && findInput.text.length > 0)
                                     findStatus = result.numberOfMatches > 0
                                         ? result.activeMatch + " of " + result.numberOfMatches
                                         : "No matches";
@@ -2148,6 +2310,7 @@ ApplicationWindow {
                             onCertificateError: function(error) {
                                 error.rejectCertificate();
                                 var failedUrl = error.url.toString();
+                                webView.certificateDismissed = false;
                                 webView.certificateProblem = { host: backend.splitUrl(failedUrl).host || failedUrl,
                                                                description: error.description };
                             }
@@ -2174,7 +2337,13 @@ ApplicationWindow {
                             }
 
                             onFullScreenRequested: function(request) {
+                                // Only the tab on screen may take the whole screen.
+                                if (request.toggleOn && index !== currentTabIndex) {
+                                    request.reject();
+                                    return;
+                                }
                                 request.accept();
+                                fullScreenView = request.toggleOn ? webView : null;
                                 pageFullScreen = request.toggleOn;
                                 appWindow.visibility = request.toggleOn ? Window.FullScreen : Window.Windowed;
                             }
@@ -2234,8 +2403,13 @@ ApplicationWindow {
 
                                 ThemedMenuItem {
                                     text: "Open Link in New Tab"
-                                    visible: contextMenu.linkUrl.length > 0
-                                    onTriggered: newTab(contextMenu.linkUrl)
+                                    // A browser-opened tab skips the renderer's check that stops a web
+                                    // page linking to file: or internal pages, so only web links (or
+                                    // file links from a local page) are offered.
+                                    readonly property bool canOpen: /^https?:\/\//i.test(contextMenu.linkUrl)
+                                        || (/^file:\/\//i.test(contextMenu.linkUrl) && webView.url.toString().startsWith("file://"))
+                                    visible: canOpen
+                                    onTriggered: if (canOpen) newTab(contextMenu.linkUrl)
                                 }
                                 ThemedMenuItem {
                                     text: "Copy Link Address"
@@ -2968,7 +3142,7 @@ ApplicationWindow {
                                 cornerRadius: appWindow.cornerRadius
                                 onClicked: {
                                     if (askBusy)
-                                        backend.cancelAsk();
+                                        stopAsk();
                                     else if (askAboutPage(askInput.text))
                                         askInput.text = "";
                                 }
@@ -2993,7 +3167,7 @@ ApplicationWindow {
         interval: 30000
         onTriggered: {
             if (scamBusy) {
-                scamBusy = false;
+                cancelScamCheck();
                 scamOutput.text += "\nError: TypeSafe did not answer within 30 s.\n";
             }
         }
@@ -3070,21 +3244,28 @@ ApplicationWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 24
-        width: toastRow.implicitWidth + 24
+        // Never wider than the window: a long error or file name is cut, the Undo button is not.
+        width: Math.min(parent.width - 32, toastRow.implicitWidth + 24)
         height: 34
         radius: appWindow.cornerRadius
         color: theme.surface
         border.color: theme.line
         visible: false
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: toastText.text
 
         RowLayout {
             id: toastRow
-            anchors.centerIn: parent
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
             spacing: 12
 
             Text {
                 id: toastText
                 // Carries page titles, file names and service error text.
+                Layout.fillWidth: true
+                elide: Text.ElideRight
                 textFormat: Text.PlainText
                 color: theme.textStrong
                 font.pixelSize: 12
@@ -3113,6 +3294,8 @@ ApplicationWindow {
     Connections {
         target: backend
 
+        function onBookmarksChanged() { bookmarksTick++; }
+
         function onOpenRequested(url) {
             newTab(url);
             appWindow.raise();
@@ -3127,15 +3310,21 @@ ApplicationWindow {
         }
 
         function onAssistantError(err) {
+            // A check that was cancelled or timed out has already said so.
+            if (!scamBusy)
+                return;
             scamBusy = false;
             scamWatchdog.stop();
             scamOutput.text += "\nError: " + err + "\n";
+            appWindow.undoAction = null;
             toastText.text = err.split("\n")[0];
             toast.visible = true;
             toastTimer.restart();
         }
 
         function onScamResult(verdict, imp, cred, press, host) {
+            if (!scamBusy)
+                return;
             scamBusy = false;
             scamWatchdog.stop();
             scamScores = { verdict: verdict, imp: imp, cred: cred, press: press, host: host };
@@ -3156,24 +3345,7 @@ ApplicationWindow {
             }
         }
 
-        function onAskDone() {
-            if (!askBusy)
-                return;
-            if (askPending.length > 0) {
-                let next = askMessages.slice();
-                next.push({ role: "assistant", content: askPending });
-                askMessages = next;
-            } else {
-                if (askMessages.length > 0 && askMessages[askMessages.length - 1].role === "user")
-                    askMessages = askMessages.slice(0, -1);
-                if (askTurnsModel.count > 0 && askTurnsModel.get(askTurnsModel.count - 1).role === "assistant" &&
-                    askTurnsModel.get(askTurnsModel.count - 1).content === "…") {
-                    askTurnsModel.remove(askTurnsModel.count - 1);
-                }
-            }
-            askPending = "";
-            askBusy = false;
-        }
+        function onAskDone() { finishAsk(); }
 
         function onAskError(err) {
             if (!askBusy)
