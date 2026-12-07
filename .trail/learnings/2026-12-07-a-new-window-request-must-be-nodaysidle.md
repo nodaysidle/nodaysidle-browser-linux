@@ -3,7 +3,7 @@ title: "A new-window request must be answered inside its signal handler, and vid
 author: Nodaysidle
 date: 2026-12-07
 branch: polish-2026-12-07
-cost: { minutes: 133, tokens: 1882368 }
+cost: { minutes: 156, tokens: 2185959 }
 id: l-9594101d
 scope: repo
 status: active
@@ -42,6 +42,8 @@ A site is the registrable domain. Qt's Public Suffix List is reachable without a
 - Partitioned (third-party, CHIPS) rows are skipped (`top_frame_site_key = ''`): deleteCookie cannot reach them, so counting them would promise a clear that does not happen.
 - `loadAllCookies()` is still called, so a fixed QtWebEngine keeps working.
 - A cleared tab's sessionStorage is wiped by a one-shot DocumentCreation script in ApplicationWorld (`clearSessionSite` on the tab view), removed after the tab's first successful load of that site. The clearing page cannot reach it: sessionStorage belongs to the tab, and a discarded tab gets its namespace back on reload.
+- `--private` starts a separate process on an off-the-record profile, outside the instance lock and socket. Backend, Preferences and Vault take a `privateSession` flag at construction that stops every write: history (also in memory), session, bookmarks, settings, the vault and its `used` stamp, keyring key creation, moving a damaged file aside. The filter-list folder is not created, and `QSG_RHI_DISABLE_DISK_CACHE` keeps Qt's pipeline cache off disk.
+- Why: two processes share one data folder. Any write from the private one (even its stale in-memory copy of bookmarks or settings) would overwrite what the normal window saved meanwhile. "Write nothing at all" is the only rule that is safe and easy to test: snapshot everything under a scratch HOME before and after.
 
 ## Tried and ruled out
 Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine creates the request object on the stack in `adoptNewWindow` and destroys it when the signal returns. A deferred call acts on a dead object and leaves a blank tab.
@@ -53,6 +55,7 @@ Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine crea
 - Binding the discard to the flag that hides the tab: QtWebEngine refuses to discard a page that is still shown, and silently, so the binding must test `!visible`.
 - `loadAllCookies()` at start, after the first page load, or again on a timer: in QtWebEngine 6.140 `CookieMonsterDelegateQt::getAllCookies` passes a null callback to Chromium's GetAllCookies, and Chromium does not fire change notifications for cookies loaded from disk. So `cookieAdded` never fires for cookies saved by an earlier run (found by an independent evaluator; site info said 0 cookies and Clear deleted none after a restart).
 - Clearing sessionStorage only from the clearing page or only in the tab before the discard: the page's pagehide handler can write it again during the discard.
+- A `WindowManager` that creates several Main.qml windows in one process (a worker's draft). It reworks window creation, quit, session save and the socket protocol for the normal window too, and the hard part is freeing an off-the-record profile while views still exist. A process exit frees it for free. Rejected after advisor review.
 
 ## Watch out
 - `settings.fullScreenSupportEnabled` defaults to false in QtWebEngine. Without it a video's fullscreen button does nothing and `onFullScreenRequested` never fires.
@@ -79,3 +82,6 @@ In the code: `src/sitedata.cpp`, and `clearSiteData` in `src/Main.qml`. The fixt
 - A discarded tab still runs pagehide and visibilitychange handlers, which can send a last request with the site's cookies. The sweep after the discard removes what they write; do not claim nothing is sent.
 
 In the code: `src/sitedata.cpp` (`loadPersistedCookies`, constructor), `src/Main.qml` (`sessionClearScript`, `clearSessionSite`, `finishSiteClear`, `swUnregisterScript`), test `siteDataChecks` in `tests/checks.cpp`.
+- Any new store or file write must honour `privateSession`, or the snapshot check (`privateSessionChecks` in tests/checks.cpp) fails. The check also proves a normal window does write, so it cannot pass vacuously.
+
+In the code: `src/main.cpp` (`--private`), `Backend(bool privateSession)`, `Preferences(path, parent, privateSession)`, `Vault(..., privateSession)`, `AdBlocker(..., createDirectory)`, `Backend::openPrivateWindow`.
