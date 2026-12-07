@@ -77,10 +77,14 @@ ApplicationWindow {
             cancelScamCheck();
         scamScores = null;
         if (findVisible) {
-            if (findInput.text.length > 0)
-                runFind(false);
-            else
+            const shown = activeView;
+            // Searching again would move to the next match: show the tab's own last answer.
+            if (findInput.text.length === 0)
                 findStatus = "";
+            else if (shown && shown.findResult && shown.findResult.text === findInput.text)
+                findStatus = shown.findResult.status;
+            else
+                runFind(false);
         }
     }
     // A page's own fullscreen ends with its tab: leaving the tab must not leave the window
@@ -988,7 +992,8 @@ ApplicationWindow {
                                  item.req.state === WebEngineDownloadRequest.DownloadInProgress)) {
             item.req.cancel();
         }
-        downloads = downloads.filter(function (d) { return d !== item; });
+        // The Repeater hands its delegate a copy of the entry: compare the request, not the entry.
+        downloads = downloads.filter(function (d) { return !item || d.req !== item.req; });
         if (downloads.length === 0)
             Qt.callLater(focusPage);
     }
@@ -2462,6 +2467,8 @@ ApplicationWindow {
                             font.pixelSize: 12
                             color: theme.textStrong
                             textFormat: Text.PlainText
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: {
                                 const name = dlRow.req.downloadFileName;
                                 if (dlRow.pending)
@@ -2829,6 +2836,9 @@ ApplicationWindow {
 
                 Text {
                     text: findStatus
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: findStatus === "" ? "" : "Find: " + findStatus
                     color: findStatus === "No matches" ? theme.red : theme.text
                     font.pixelSize: 12
                 }
@@ -2874,6 +2884,8 @@ ApplicationWindow {
                             // Discarded by a clear while in the background: it reloads when shown.
                             property bool discarded: false
                             onVisibleChanged: if (visible) discarded = false
+                            // This tab's last find answer, shown again when the tab is shown: { text, status }.
+                            property var findResult: null
                             // Cleared sites whose sessionStorage this tab still holds: [{ site, token, done }].
                             property var clearedSessions: []
                             // This tab's own permission request, if the page is asking.
@@ -2941,6 +2953,8 @@ ApplicationWindow {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
                                     // A reload by any route brings a crashed tab back: drop its overlay.
                                     webView.crashed = false;
+                                    // The last find answer was about the page that is going away.
+                                    webView.findResult = null;
                                     // A conversation is about one page: loading another starts over. Only
                                     // a real load counts; pushState and #anchors do not come through here.
                                     if (index === currentTabIndex && askUrl.length > 0
@@ -3018,10 +3032,12 @@ ApplicationWindow {
 
                             onFindTextFinished: function(result) {
                                 // Clearing the search answers too, with 0 matches: that is not "No matches".
-                                if (index === currentTabIndex && findVisible && findInput.text.length > 0)
+                                if (index === currentTabIndex && findVisible && findInput.text.length > 0) {
                                     findStatus = result.numberOfMatches > 0
                                         ? result.activeMatch + " of " + result.numberOfMatches
                                         : "No matches";
+                                    findResult = { text: findInput.text, status: findStatus };
+                                }
                             }
 
                             // Keep rejecting a bad certificate, but say so instead of failing silently.
