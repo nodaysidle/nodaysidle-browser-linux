@@ -111,6 +111,7 @@ ApplicationWindow {
     // A panel or prompt that goes away must not leave the keyboard on something hidden.
     onHistoryVisibleChanged: if (!historyVisible) Qt.callLater(focusPage)
     onPasswordsVisibleChanged: if (!passwordsVisible) Qt.callLater(focusPage)
+    onSettingsVisibleChanged: if (!settingsVisible) Qt.callLater(focusPage)
     onScamVisibleChanged: if (!scamVisible) Qt.callLater(focusPage)
     onAskVisibleChanged: if (!askVisible) Qt.callLater(focusPage)
     onQuitPromptVisibleChanged: if (!quitPromptVisible) Qt.callLater(focusPage)
@@ -138,6 +139,7 @@ ApplicationWindow {
     property bool findVisible: false
     property bool historyVisible: false
     property bool passwordsVisible: false
+    property bool settingsVisible: false
     property var pendingLogin: null
     property var accountChoices: null
 
@@ -546,7 +548,14 @@ ApplicationWindow {
     // is still the focus item but no longer visible, and does not.
     function focusPage() {
         var held = appWindow.activeFocusItem;
-        if (quitPromptVisible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit)))
+        var inSettings = false;
+        for (let node = held; node; node = node.parent) {
+            if (node === settingsPanel) {
+                inSettings = true;
+                break;
+            }
+        }
+        if (quitPromptVisible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit || inSettings)))
             return;
         var v = currentView();
         if (!v)
@@ -604,14 +613,29 @@ ApplicationWindow {
         historyItems = backend.searchHistory(historySearch.text, 200);
     }
 
+    // The side panels share one place: opening one closes the others.
+    function showOnlyPanel(name) {
+        historyVisible = name === "history";
+        passwordsVisible = name === "passwords";
+        settingsVisible = name === "settings";
+        scamVisible = name === "scam";
+        askVisible = name === "ask";
+    }
+
     function togglePasswords() {
-        passwordsVisible = !passwordsVisible;
-        if (passwordsVisible) {
-            scamVisible = false;
-            askVisible = false;
-            historyVisible = false;
+        showOnlyPanel(passwordsVisible ? "" : "passwords");
+        if (passwordsVisible)
             passwordsPanel.open();
-        }
+    }
+
+    function toggleSettings() {
+        showOnlyPanel(settingsVisible ? "" : "settings");
+        if (settingsVisible)
+            settingsPanel.open();
+    }
+
+    function toggleScam() {
+        showOnlyPanel(scamVisible ? "" : "scam");
     }
 
     function loginMessage(view, message) {
@@ -690,11 +714,8 @@ ApplicationWindow {
     }
 
     function toggleHistory() {
-        historyVisible = !historyVisible;
+        showOnlyPanel(historyVisible ? "" : "history");
         if (historyVisible) {
-            scamVisible = false;
-            askVisible = false;
-            passwordsVisible = false;
             historySearch.text = "";
             refreshHistory();
             historySearch.forceActiveFocus();
@@ -733,11 +754,8 @@ ApplicationWindow {
     }
 
     function toggleAsk() {
-        askVisible = !askVisible;
+        showOnlyPanel(askVisible ? "" : "ask");
         if (askVisible) {
-            scamVisible = false;
-            historyVisible = false;
-            passwordsVisible = false;
             if (backend.hasDeepSeekKey)
                 askInput.forceActiveFocus();
         }
@@ -1045,6 +1063,8 @@ ApplicationWindow {
                 // Popup blocker: windows open only from a click or key press.
                 settings.javascriptCanOpenWindows: false
                 settings.localContentCanAccessFileUrls: false
+                settings.playbackRequiresUserGesture: prefs.blockAutoplay
+                settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
                 settings.webGLEnabled: true
                 settings.accelerated2dCanvasEnabled: true
 
@@ -1081,7 +1101,8 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+D"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
     Shortcut { sequence: "Ctrl+D"; onActivated: toggleCurrentBookmark() }
     Shortcut { sequence: "Ctrl+B"; onActivated: bookmarksBarVisible = !bookmarksBarVisible }
-    Shortcut { sequence: "Ctrl+Shift+A"; onActivated: { scamVisible = !scamVisible; if (scamVisible) { askVisible = false; historyVisible = false; passwordsVisible = false; } } }
+    Shortcut { sequence: "Ctrl+Shift+A"; onActivated: toggleScam() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: toggleSettings() }
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: toggleAsk() }
     Shortcut { sequence: "Alt+Left"; onActivated: { var v = currentView(); if (v && v.canGoBack) v.goBack(); } }
     Shortcut { sequence: "Alt+Right"; onActivated: { var v = currentView(); if (v && v.canGoForward) v.goForward(); } }
@@ -1109,6 +1130,7 @@ ApplicationWindow {
         : currentPermission !== null ? "permission"
         : findVisible ? "find"
         : passwordsVisible ? "passwords"
+        : settingsVisible ? "settings"
         : historyVisible ? "history"
         : scamVisible ? "scam"
         : askVisible ? "ask"
@@ -1131,6 +1153,7 @@ ApplicationWindow {
         case "find": closeFind(); break;
         // The panel first cancels a delete that is waiting for its second press.
         case "passwords": passwordsPanel.handleEscape(); break;
+        case "settings": settingsPanel.handleEscape(); break;
         case "history": historyVisible = false; break;
         case "scam": scamVisible = false; break;
         case "ask": askVisible = false; break;
@@ -1903,6 +1926,15 @@ ApplicationWindow {
                 }
 
                 IconButton {
+                    icon: "sliders"
+                    accessibleName: "Settings"
+                    accessibleDescription: "Search engine, HTTPS-only, WebRTC, autoplay and filter lists (Ctrl+,)"
+                    active: settingsVisible
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: toggleSettings()
+                }
+
+                IconButton {
                     icon: "key"
                     accessibleName: "Saved passwords"
                     active: passwordsVisible
@@ -1916,7 +1948,7 @@ ApplicationWindow {
                     accessibleName: "Scam check with TypeSafe"
                     active: scamVisible
                     cornerRadius: appWindow.cornerRadius
-                    onClicked: { scamVisible = !scamVisible; if (scamVisible) { askVisible = false; historyVisible = false; passwordsVisible = false; } }
+                    onClicked: toggleScam()
                 }
 
                 // Ask this page (DeepSeek) toggles the side panel
@@ -2544,6 +2576,8 @@ ApplicationWindow {
                             // Popup blocker: windows open only from a click or key press.
                             settings.javascriptCanOpenWindows: false
                             settings.localContentCanAccessFileUrls: false
+                            settings.playbackRequiresUserGesture: prefs.blockAutoplay
+                            settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
                             // Off by default in QtWebEngine: without it a video's fullscreen button does nothing.
                             settings.fullScreenSupportEnabled: true
                             settings.webGLEnabled: true
@@ -3007,6 +3041,15 @@ ApplicationWindow {
                     visible: passwordsVisible && !pageFullScreen
                     cornerRadius: appWindow.cornerRadius
                     onCloseRequested: passwordsVisible = false
+                }
+
+                SettingsPanel {
+                    id: settingsPanel
+                    Layout.preferredWidth: Math.min(360, parent.width * 0.4)
+                    Layout.fillHeight: true
+                    visible: settingsVisible && !pageFullScreen
+                    cornerRadius: appWindow.cornerRadius
+                    onCloseRequested: settingsVisible = false
                 }
 
                 // Scam check side panel: TypeSafe Jev.

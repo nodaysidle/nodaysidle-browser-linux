@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "prefs.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -571,13 +572,23 @@ void Backend::clearSecretClipboard() {
     m_secretOnClipboard.clear();
 }
 
-QString Backend::normalizeAddress(const QString &input) {
+QString Backend::cleanInput(const QString &input) {
     // A pasted or passed-on address never legitimately holds a line break, and one would
     // split it into two lines on the single-instance socket.
     QString cleaned = input;
     cleaned.remove(QLatin1Char('\r'));
     cleaned.remove(QLatin1Char('\n'));
-    const QString trimmed = cleaned.trimmed();
+    return cleaned.trimmed();
+}
+
+QString Backend::normalizeAddress(const QString &input, const QString &searchTemplate, bool allowRelativePaths) {
+    const QString address = addressFor(input, allowRelativePaths);
+    // Otherwise it is a search, with the engine chosen in the settings.
+    return address.isEmpty() ? Preferences::searchUrl(searchTemplate, cleanInput(input)) : address;
+}
+
+QString Backend::addressFor(const QString &input, bool allowRelativePaths) {
+    const QString trimmed = cleanInput(input);
     if (trimmed.isEmpty())
         return "about:blank";
     // The start page is the one internal page that may be opened by address.
@@ -591,7 +602,8 @@ QString Backend::normalizeAddress(const QString &input) {
             return scheme + trimmed.mid(scheme.length());
     }
 
-    const bool pathLike = trimmed.startsWith('/') || trimmed.startsWith("./") || trimmed.startsWith("../") || trimmed.startsWith("~/");
+    const bool pathLike = trimmed.startsWith('/') || trimmed.startsWith("~/")
+        || (allowRelativePaths && (trimmed.startsWith("./") || trimmed.startsWith("../")));
     if (pathLike) {
         const QString path = trimmed.startsWith("~/") ? QDir::homePath() + trimmed.mid(1) : trimmed;
         if (QFileInfo::exists(path))
@@ -619,12 +631,7 @@ QString Backend::normalizeAddress(const QString &input) {
         }
     }
 
-    // Otherwise, treat as search query (DuckDuckGo / Google)
-    QUrl searchUrl("https://duckduckgo.com/");
-    QUrlQuery query;
-    query.addQueryItem("q", trimmed);
-    searchUrl.setQuery(query);
-    return searchUrl.toString();
+    return {};
 }
 
 QVariantMap Backend::splitUrl(const QString &url) const {

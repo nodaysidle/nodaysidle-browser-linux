@@ -127,6 +127,15 @@ Rectangle {
                 c.moveTo(2.5, 6); c.lineTo(5.5, 6); c.lineTo(9, 3); c.lineTo(9, 13); c.lineTo(5.5, 10); c.lineTo(2.5, 10); c.closePath();
                 c.moveTo(11, 6); c.lineTo(14, 10); c.moveTo(14, 6); c.lineTo(11, 10);
                 break;
+            case "sliders":
+                // Three rails, each with its knob in a different place.
+                c.moveTo(2.5, 4); c.lineTo(8.2, 4); c.moveTo(11.8, 4); c.lineTo(13.5, 4);
+                c.moveTo(10, 5.8); c.arc(10, 4, 1.8, 0.5 * Math.PI, 2.5 * Math.PI);
+                c.moveTo(2.5, 8); c.lineTo(3.7, 8); c.moveTo(7.3, 8); c.lineTo(13.5, 8);
+                c.moveTo(5.5, 9.8); c.arc(5.5, 8, 1.8, 0.5 * Math.PI, 2.5 * Math.PI);
+                c.moveTo(2.5, 12); c.lineTo(7.2, 12); c.moveTo(10.8, 12); c.lineTo(13.5, 12);
+                c.moveTo(9, 13.8); c.arc(9, 12, 1.8, 0.5 * Math.PI, 2.5 * Math.PI);
+                break;
             case "copy":
                 c.moveTo(6, 5); c.lineTo(12.5, 5); c.lineTo(12.5, 13); c.lineTo(6, 13); c.closePath();
                 c.moveTo(10, 5); c.lineTo(10, 3); c.lineTo(3.5, 3); c.lineTo(3.5, 11); c.lineTo(6, 11);

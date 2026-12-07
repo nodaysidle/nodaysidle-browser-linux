@@ -36,9 +36,20 @@ public:
     // The open tabs from the last run, so a quit does not throw them away.
     Q_INVOKABLE void saveSession(const QVariantList &urls, int current);
 
-    Q_INVOKABLE QString normalizeUrl(const QString &input) { return normalizeAddress(input); }
+    Q_INVOKABLE QString normalizeUrl(const QString &input) { return normalizeAddress(input, m_searchTemplate); }
     // The same, without an instance: a second launch forwards its URLs before any is built.
-    static QString normalizeAddress(const QString &input);
+    // Text that is no address becomes a search with searchTemplate (empty: the default engine).
+    // allowRelativePaths: "./x" and "../x" may name a file (false for addresses another launch
+    // forwarded: those were resolved in the launcher's own working directory).
+    static QString normalizeAddress(const QString &input, const QString &searchTemplate = QString(),
+                                    bool allowRelativePaths = true);
+    // What the typed or passed text opens when it is an address; empty when it is a search.
+    static QString addressFor(const QString &input, bool allowRelativePaths = true);
+    // The text without line breaks or surrounding space.
+    static QString cleanInput(const QString &input);
+    // The search engine's address, with %s for the query (from the settings).
+    void setSearchTemplate(const QString &searchTemplate) { m_searchTemplate = searchTemplate; }
+    QString searchTemplate() const { return m_searchTemplate; }
     static QString startPage() { return QStringLiteral("qrc:/home.html"); }
     Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
@@ -87,6 +98,7 @@ signals:
     void askError(const QString &error);
 
 private:
+    QString m_searchTemplate;
     void loadKeys();
     void loadBookmarks();
     void loadHistory();

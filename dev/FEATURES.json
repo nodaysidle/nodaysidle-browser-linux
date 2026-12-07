@@ -90,8 +90,8 @@
     {
       "id": "F08",
       "title": "Settings panel",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "contracts/F08.md",
       "code_revision": null,
       "evidence": [],
       "note": "Ctrl+, panel for search engine, HTTPS-only, autoplay, WebRTC local addresses, and the filter-list folder."

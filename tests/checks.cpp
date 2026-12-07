@@ -265,6 +265,86 @@ void prefsChecks(const QString &dataDir) {
     QFile::remove(path);
 }
 
+// --- Search engine (F08) -------------------------------------------------------------
+
+void searchChecks(const QString &dataDir) {
+    // Valid and refused custom templates.
+    for (const char *good : {"https://example.com/search?q=%s", "https://search.example/%s", "https://a.example:8443/s?x=1&q=%s&y=2",
+                             "https://example.com/?q=%s&t=%25"}) {
+        check(Preferences::validSearchTemplate(good), QString("template accepted: %1").arg(good));
+    }
+    for (const char *bad : {"", "http://example.com/?q=%s", "https://example.com/?q=", "https://example.com/?q=%s&r=%s",
+                            "https://%s.example/", "https://user:pw@example.com/?q=%s", "javascript:%s", "https:///?q=%s",
+                            "ftp://example.com/%s", "https://example.com%s", "file:///tmp/%s",
+                            "https://@example.com/?q=%s", "https://example.com#/%s", "https://example.com/?q=%%s",
+                            "https://example.com/?q=%25s"}) {
+        check(!Preferences::validSearchTemplate(bad), QString("template refused: %1").arg(bad));
+    }
+    check(!Preferences::validSearchTemplate("https://example.com/?q=%s&p=" + QString(2100, 'a')), "an overlong template is refused");
+
+    // The query is percent-encoded into the template, never interpreted.
+    const QString t = "https://example.com/?q=%s&t=%25";
+    checkEq(Preferences::searchUrl(t, "c++"), "https://example.com/?q=c%2B%2B&t=%25", "plus signs stay plus signs");
+    checkEq(Preferences::searchUrl(t, "a&b #1"), "https://example.com/?q=a%26b%20%231&t=%25", "& and # stay in the query");
+    checkEq(Preferences::searchUrl(t, "ñandú 東京"), "https://example.com/?q=%C3%B1and%C3%BA%20%E6%9D%B1%E4%BA%AC&t=%25",
+            "non-ASCII is UTF-8");
+    checkEq(Preferences::searchUrl(t, "%s"), "https://example.com/?q=%25s&t=%25", "a typed %s is text");
+    checkEq(Preferences::searchUrl("http://bad/%s", "x"), "https://duckduckgo.com/?q=x", "a bad template falls back to the default");
+    checkEq(Preferences::searchUrl(QString(), "x y"), "https://duckduckgo.com/?q=x%20y", "no template is the default");
+
+    const QString path = dataDir + "/settings-search.json";
+    QFile::remove(path);
+    {
+        Preferences p(path);
+        checkEq(p.searchEngine(), "duckduckgo", "DuckDuckGo by default");
+        checkEq(p.searchTemplate(), Preferences::defaultSearchTemplate(), "default template");
+        check(p.searchEngines().size() >= 4, "several engines to pick from");
+        p.setSearchEngine("nonsense");
+        checkEq(p.searchEngine(), "duckduckgo", "an unknown engine is ignored");
+        p.setSearchEngine("custom");
+        checkEq(p.searchEngine(), "duckduckgo", "custom without a template is ignored");
+        check(!p.setCustomSearch("http://example.com/?q=%s"), "an http template is refused");
+        checkEq(p.searchEngine(), "duckduckgo", "a refused template changes nothing");
+        p.setSearchEngine("brave");
+        checkEq(p.searchTemplate(), "https://search.brave.com/search?q=%s", "Brave chosen");
+        check(p.blockAutoplay() == false && p.webrtcPublicOnly() == true, "autoplay allowed and WebRTC public-only by default");
+        p.setBlockAutoplay(true);
+        p.setWebrtcPublicOnly(false);
+
+        Backend b;
+        b.setSearchTemplate(p.searchTemplate());
+        checkEq(b.normalizeUrl("what is qt"), "https://search.brave.com/search?q=what%20is%20qt", "the address bar searches with Brave");
+        checkEq(b.normalizeUrl("github.com"), "https://github.com", "an address is still an address");
+        check(b.normalizeUrl("javascript:alert(1)").startsWith("https://search.brave.com/search?q=javascript%3A"),
+              "a hostile address is a search with the chosen engine");
+        check(Backend::normalizeAddress("./.", p.searchTemplate(), false).startsWith("https://search.brave.com/search?q=.%2F."),
+              "a forwarded relative path is searched, not resolved in the receiver's working directory");
+        check(Backend::normalizeAddress("./.").startsWith("file://"), "a local relative path opens as a file");
+        check(p.setCustomSearch("  https://kagi.example/search?q=%s  "), "a custom template is kept");
+        checkEq(p.searchEngine(), "custom", "custom selected");
+    }
+    {
+        QFile f(path);
+        const QFileDevice::Permissions mode = f.permissions() & ~(QFile::ReadUser | QFile::WriteUser | QFile::ExeUser);
+        check(mode == (QFile::ReadOwner | QFile::WriteOwner), "settings file is still 0600");
+        Preferences p(path);
+        checkEq(p.searchTemplate(), "https://kagi.example/search?q=%s", "the custom engine survives a restart");
+        check(p.blockAutoplay() && !p.webrtcPublicOnly(), "autoplay and WebRTC choices survive a restart");
+    }
+    // A hand-edited file with a broken custom template reads as the default, never as empty.
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write search fixture");
+        f.write(R"({"searchEngine":"custom","customSearch":"http://evil.example/?q=%s"})");
+    }
+    {
+        Preferences p(path);
+        checkEq(p.searchEngine(), "duckduckgo", "a broken stored template falls back to the default");
+        checkEq(p.searchTemplate(), Preferences::defaultSearchTemplate(), "and searches with it");
+    }
+    QFile::remove(path);
+}
+
 // --- Password clipboard --------------------------------------------------------------
 
 void clipboardChecks(Backend &b) {
@@ -589,6 +669,7 @@ int main(int argc, char **argv) {
     corruptFileCheck(dataDir);
     unreadableFileCheck(dataDir);
     prefsChecks(dataDir);
+    searchChecks(dataDir);
     adblockChecks();
     httpsOnlyChecks();
     siteDataChecks();

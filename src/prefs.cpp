@@ -115,6 +115,117 @@ void Preferences::setFlag(const char *key, bool on) {
     emit changed();
 }
 
+namespace {
+
+struct Engine {
+    const char *id;
+    const char *name;
+    const char *address;
+};
+
+// Engines that need no account; Kagi does, and says so on its own page.
+constexpr Engine engines[] = {
+    {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s"},
+    {"brave", "Brave Search", "https://search.brave.com/search?q=%s"},
+    {"startpage", "Startpage", "https://www.startpage.com/do/search?query=%s"},
+    {"kagi", "Kagi", "https://kagi.com/search?q=%s"},
+    {"google", "Google", "https://www.google.com/search?q=%s"},
+};
+
+const Engine *engineById(const QString &id) {
+    for (const Engine &engine : engines)
+        if (id == QLatin1String(engine.id))
+            return &engine;
+    return nullptr;
+}
+
+}  // namespace
+
+QString Preferences::defaultSearchTemplate() {
+    return QString::fromLatin1(engines[0].address);
+}
+
+bool Preferences::validSearchTemplate(const QString &searchTemplate) {
+    if (searchTemplate.size() > 2048 || searchTemplate.count(QLatin1String("%s")) != 1)
+        return false;
+    if (!searchTemplate.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+        return false;
+    const QUrl url(QString(searchTemplate).replace(QLatin1String("%s"), QLatin1String("query")), QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QLatin1String("https") || url.host().isEmpty() || !url.userInfo().isEmpty())
+        return false;
+    // The query goes in the path or the query string: never in the host, the user info (an
+    // empty "@" too) or a fragment that comes before any path or query.
+    const qsizetype hostStart = QStringLiteral("https://").size();
+    const qsizetype at = searchTemplate.indexOf(QLatin1String("%s"));
+    const qsizetype pathStart = searchTemplate.indexOf('/', hostStart);
+    const qsizetype queryStart = searchTemplate.indexOf('?', hostStart);
+    const qsizetype afterHost = pathStart < 0 ? queryStart : (queryStart < 0 ? pathStart : std::min(pathStart, queryStart));
+    if (afterHost < 0)
+        return false;
+    const qsizetype fragment = searchTemplate.indexOf('#', hostStart);
+    const qsizetype atSign = searchTemplate.indexOf('@', hostStart);
+    if ((fragment >= 0 && fragment < afterHost) || (atSign >= 0 && atSign < afterHost))
+        return false;
+    return at > afterHost;
+}
+
+QString Preferences::searchUrl(const QString &searchTemplate, const QString &query) {
+    const QString address = validSearchTemplate(searchTemplate) ? searchTemplate : defaultSearchTemplate();
+    return QString(address).replace(QLatin1String("%s"), QString::fromLatin1(QUrl::toPercentEncoding(query)));
+}
+
+QString Preferences::searchEngine() const {
+    const QString id = m_root.value(QLatin1String("searchEngine")).toString();
+    if (engineById(id))
+        return id;
+    if (id == QLatin1String("custom") && validSearchTemplate(customSearch()))
+        return id;
+    return QString::fromLatin1(engines[0].id);
+}
+
+void Preferences::setSearchEngine(const QString &id) {
+    if (!engineById(id) && !(id == QLatin1String("custom") && validSearchTemplate(customSearch())))
+        return;
+    if (m_root.value(QLatin1String("searchEngine")).toString() == id)
+        return;
+    m_root.insert(QLatin1String("searchEngine"), id);
+    markChanged();
+    emit changed();
+}
+
+QString Preferences::customSearch() const {
+    return m_root.value(QLatin1String("customSearch")).toString();
+}
+
+bool Preferences::setCustomSearch(const QString &searchTemplate) {
+    const QString trimmed = searchTemplate.trimmed();
+    if (!validSearchTemplate(trimmed))
+        return false;
+    if (customSearch() != trimmed || m_root.value(QLatin1String("searchEngine")).toString() != QLatin1String("custom")) {
+        m_root.insert(QLatin1String("customSearch"), trimmed);
+        m_root.insert(QLatin1String("searchEngine"), QStringLiteral("custom"));
+        markChanged();
+        emit changed();
+    }
+    return true;
+}
+
+QString Preferences::searchTemplate() const {
+    const QString id = searchEngine();
+    if (id == QLatin1String("custom"))
+        return customSearch();
+    return QString::fromLatin1(engineById(id)->address);
+}
+
+QVariantList Preferences::searchEngines() const {
+    QVariantList list;
+    for (const Engine &engine : engines)
+        list.append(QVariantMap{{"id", QString::fromLatin1(engine.id)},
+                                {"name", QString::fromLatin1(engine.name)},
+                                {"address", QString::fromLatin1(engine.address)}});
+    return list;
+}
+
 double Preferences::zoomFor(const QString &url) const {
     const QString host = zoomKey(url);
     return host.isEmpty() ? 1.0 : m_zoom.value(host, 1.0);

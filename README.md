@@ -54,7 +54,7 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 
 **Browsing**
 - Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, `Alt+1` to `Alt+9` tab jumping, audio mute button on audible tabs, right-click tab menu (duplicate, mute, close other or right tabs, reopen closed tab), a tab switcher (`Ctrl+K`) that finds an open tab by title or address, and your tabs restored after a restart
-- Omnibox: URL or DuckDuckGo search (the start page search box also opens addresses), local hosts over http, highlighted domain when not editing, suggestions from bookmarks and history, a zoom reset button when not at 100%, a thin load progress bar, and star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
+- Omnibox: URL or search with the engine chosen in Settings (the start page search box also opens addresses), local hosts over http, highlighted domain when not editing, suggestions from bookmarks and history, a zoom reset button when not at 100%, a thin load progress bar, and star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
 - HTTPS-only by default: a page asked for over http is loaded over https instead. Local names, IP addresses and non-standard ports are left alone. If a site has no working https (or sends you straight back to http), a bar says so and **Continue over HTTP** loads it and allows http for that site until you quit
 - A clickable security badge beside the address: green for https, red for plain http or a rejected certificate, neutral when the page did not load. Clicking it opens site info with connection status, any certificate error, the count of blocked requests, a pause/resume toggle for the ad blocker on that site and **Clear cookies and site data**. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
 - Clear cookies and site data, from site info, for the whole site (the registrable domain, so `mail.example.co.uk` clears `example.co.uk` and every subdomain, and `you.github.io` never touches another `github.io` site). It asks once more, because it signs you out. It removes the site's cookies, its granted permissions, its "Continue over HTTP" pass, and the localStorage, IndexedDB, Cache Storage and file-system storage of the site, its `www` and every host it has cookies on. Service workers are removed for the site's pages open in a tab. The site's tabs are discarded first and reload afterwards; a closing page may still send a last request, and anything it writes is removed afterwards. The shared HTTP cache is kept
@@ -70,6 +70,7 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 - **Passwords:** after a sign-in the browser offers to save, update or never save the login. Back on the site, clicking or typing in a login field fills it in, including two-step sign-ins that ask for the account first; if more than one login matches the site, a bar lets you pick which account to fill. A login is filled only on the exact site it was saved for, only into the field you clicked or typed in, and only if that field is visible; nothing is filled over plain `http` except on your own machine. `Ctrl+Shift+K` lists, shows, copies and deletes logins (with a second press to confirm), and lets you remove sites from the "Never saved" list
 - **Import:** bookmarks and history from Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, Zen, LibreWolf, Floorp and Waterfox profiles; passwords straight from the Chromium family; any browser's passwords CSV export. If part of a profile cannot be read, the result says which part
 - **Bookmarks bar** starts empty and shows only what you add or import; each import becomes its own folder. Middle-click, `Ctrl+Click` or `Ctrl+Enter` opens a bookmark in a new tab. Removing a bookmark, from the star, `Ctrl+D`, the bar or its menu, offers Undo
+- **Settings** (`Ctrl+,` or the sliders button): the search engine (DuckDuckGo by default, Brave Search, Startpage, Kagi, Google, or any https address with `%s` where the words go), HTTPS-only, keeping WebRTC off the local network (on by default: pages learn no local address, not even a masked one), blocking autoplay (off by default; when on, sound and muted video wait for a click or key press, on open pages too), and the filter-list folder. Saved at once in `settings.json`
 - **History** in a searchable panel (`Ctrl+H`), the last 5,000 visits, stored with mode 0600. Middle-click, `Ctrl+Click` or `Ctrl+Enter` opens an entry in a new tab. Clear all offers Undo
 - A history or bookmarks file that can no longer be read is set aside as `<name>.corrupt-<date>-<time>`, and the browser says so at startup, instead of overwriting it
 - Cookies, cache and site data persist, so you stay signed in
@@ -186,6 +187,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+F`, `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` | Find, next match / previous match (`Shift+Enter` in the find field also goes to previous match) |
 | `Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset (remembered per site) |
 | `Ctrl+H` | History panel |
+| `Ctrl+,` | Settings panel |
 | `Ctrl+Shift+K` | Passwords panel |
 | `Ctrl+Shift+E` | Ask this page (DeepSeek) |
 | `Ctrl+Shift+A` | Scam check (TypeSafe) |
@@ -279,7 +281,8 @@ Non-blank lines, comment-only lines left out.
 | `src/importer.{h,cpp}` | Imports from Chromium and Firefox family profiles and passwords CSV |
 | `src/theme.{h,cpp}` | Omarchy `colors.toml` watcher, contrast adjustment, Hyprland rounding |
 | `src/adblock.{h,cpp}` | The request interceptor: ad and tracker blocking (built-in list plus filter-list folder, per-site pause, blocked counter) and the HTTPS-only upgrade |
-| `src/prefs.{h,cpp}` | Settings store (`settings.json`): per-site zoom, HTTPS-only |
+| `src/prefs.{h,cpp}` | Settings store (`settings.json`): per-site zoom, HTTPS-only, search engine, WebRTC, autoplay |
+| `src/SettingsPanel.qml` | The settings side panel (`Ctrl+,`) |
 | `src/sitedata.{h,cpp}` | What a site has stored: its registrable domain (Qt's copy of the Public Suffix List), cookie count, and the clear of its cookies and permissions |
 | `src/Main.qml` | Window, tabs, toolbar, find, permission, download and save-login bars; History, Ask this page and Scam check panels |
 | `src/PasswordsPanel.qml` | Saved logins and import panel |
@@ -302,6 +305,7 @@ Non-blank lines, comment-only lines left out.
 - Passwords are encrypted at rest and the key lives in your keyring. A saved login is filled only on the exact site it was saved for, after your own click or key press in the field
 - A copied password is marked as secret, so Omarchy's clipboard history (and KDE-style managers) do not keep it, and it is cleared from the clipboard after 30 seconds or when the browser quits, unless you copied something else since
 - The Chromium renderer sandbox is always on
+- WebRTC offers pages no local network address by default, so a page cannot learn your LAN address through a call setup. Searches go only to the engine you pick; the browser sends no suggestions while you type
 - Text from pages is never rendered as markup in the browser's own interface
 - History, bookmarks, session, settings, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over
 - Clearing a site empties each origin's storage from a blank page with no request and none of the site's scripts, after its open tabs are discarded. A closing page may still send a last request as it is discarded; anything it writes is removed afterwards

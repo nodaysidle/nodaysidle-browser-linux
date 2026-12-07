@@ -59,9 +59,13 @@ int main(int argc, char *argv[]) {
         if (argv[i][0] != '-')
             args << QString::fromUtf8(argv[i]);
 
+    // Paths become file addresses here, where the working directory is the caller's. Search
+    // text stays text: the instance that opens it searches with its own engine.
     QStringList urls;
-    for (const auto &arg : args)
-        urls << Backend::normalizeAddress(arg);
+    for (const auto &arg : args) {
+        const QString address = Backend::addressFor(arg);
+        urls << (address.isEmpty() ? Backend::cleanInput(arg) : address);
+    }
 
     // One instance owns the profile; later launches hand their URLs to it and exit. The socket
     // lives in XDG_RUNTIME_DIR (0700, this user only): a relative name would put it in /tmp,
@@ -102,6 +106,8 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
     Preferences prefs;
+    backend.setSearchTemplate(prefs.searchTemplate());
+    QObject::connect(&prefs, &Preferences::changed, &backend, [&backend, &prefs] { backend.setSearchTemplate(prefs.searchTemplate()); });
     if (!prefs.setAside().isEmpty())
         QTimer::singleShot(0, &backend, [&backend, &prefs] { emit backend.notice("Damaged settings were kept as " + prefs.setAside()); });
     else if (prefs.readOnly())
@@ -134,7 +140,8 @@ int main(int argc, char *argv[]) {
         const auto open = [&backend, opened](const QByteArray &line) {
             if (*opened >= maxUrls)
                 return;
-            const QString url = Backend::normalizeAddress(QString::fromUtf8(line));
+            // Relative paths were resolved in the launcher's working directory, never here.
+            const QString url = Backend::normalizeAddress(QString::fromUtf8(line), backend.searchTemplate(), false);
             const QString scheme = QUrl(url).scheme();
             if (scheme != "http" && scheme != "https" && scheme != "file" && url != Backend::startPage())
                 return;
@@ -166,6 +173,8 @@ int main(int argc, char *argv[]) {
         });
       }
     });
+    for (QString &url : urls)
+        url = backend.normalizeUrl(url);
     backend.setInitialUrls(urls);
 
     // The default QtWebEngine profile is off-the-record, so logins would vanish on exit.
