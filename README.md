@@ -53,10 +53,11 @@ It is built to be a daily browser, not a demo: Google sign-in works and survives
 ## Core capabilities
 
 **Browsing**
-- Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, `Alt+1` to `Alt+9` tab jumping, audio mute button on audible tabs, right-click tab menu (duplicate, mute, close other or right tabs, reopen closed tab), and your tabs restored after a restart
+- Tabs with site icons, middle-click close, `Ctrl+Tab` cycling, `Alt+1` to `Alt+9` tab jumping, audio mute button on audible tabs, right-click tab menu (duplicate, mute, close other or right tabs, reopen closed tab), a tab switcher (`Ctrl+K`) that finds an open tab by title or address, and your tabs restored after a restart
 - Omnibox: URL or DuckDuckGo search (the start page search box also opens addresses), local hosts over http, highlighted domain when not editing, suggestions from bookmarks and history, a zoom reset button when not at 100%, a thin load progress bar, and star bookmark. Enter opens what you typed unless you picked a suggestion with the arrow keys
 - A clickable security badge beside the address: green for https, red for plain http or a rejected certificate. Clicking it opens site info with connection status, any certificate error, the count of blocked requests and a pause/resume toggle for the ad blocker on that site. A rejected certificate stays rejected, and a bar on that tab names the host and the reason
-- Find in page with match count, previous/next buttons and a red no-match indicator, zoom, full screen, print to PDF
+- Find in page with match count, previous/next buttons and a red no-match indicator, full screen, print to PDF
+- Zoom is remembered per site: zooming a page zooms every open tab on that site, and the next visit opens at the same zoom. `Ctrl+0` forgets it
 - Downloads ask first in a shelf that shows where the file comes from and its size, then land in the XDG Downloads folder without overwriting; dismissing a pending or active download cancels it
 - Popups for sign-in flows open in their own window and close themselves
 - Permission requests (camera, microphone, notifications, clipboard, screen) ask first through a bar; Allow lasts for the session and Deny is never stored. The bar never takes the keyboard, so a key meant for the page cannot answer it, and `Esc` answers No. Location requests are refused because QtWebEngine has no location service
@@ -173,6 +174,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 |---|---|
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+Shift+T` | Reopen closed tab |
+| `Ctrl+K` | Tab switcher: type to filter, `Up` / `Down` to pick, `Enter` to go, `Ctrl+W` or `Shift+Delete` to close the highlighted tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Alt+1` to `Alt+8` / `Alt+9` | Jump to tab 1 to 8 / last tab |
 | `Ctrl+L`, `Alt+D`, `F6` | Focus the address bar |
@@ -180,7 +182,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Ctrl+R`, `F5` / `Ctrl+Shift+R`, `Ctrl+F5` | Reload / reload ignoring cache |
 | `Ctrl+D` / `Ctrl+B` | Bookmark this page, or remove its bookmark (with Undo) / show or hide the bookmarks bar |
 | `Ctrl+F`, `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` | Find, next match / previous match (`Shift+Enter` in the find field also goes to previous match) |
-| `Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset |
+| `Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in, out, reset (remembered per site) |
 | `Ctrl+H` | History panel |
 | `Ctrl+Shift+K` | Passwords panel |
 | `Ctrl+Shift+E` | Ask this page (DeepSeek) |
@@ -190,7 +192,7 @@ The release is small because the engine is not bundled: it uses the Qt and QtWeb
 | `Up` / `Down` in the address bar | Pick a suggestion; `Enter` opens it |
 | `Enter` / `Ctrl+Enter` in the history list or on a bookmark | Open in this tab / in a new tab |
 | `Enter` or `Space` / `C` / `Delete` or `Backspace` in the passwords list | Show or hide password / copy password / delete (press twice to confirm) |
-| `Esc` | Closes the first of these that is open: page full screen, quit prompt, site info, account chooser, address bar editing, permission prompt (answers No), find bar, side panel (cancels a pending password delete first). With none open it goes to the page |
+| `Esc` | Closes the first of these that is open: page full screen, quit prompt, tab switcher, site info, account chooser, address bar editing, permission prompt (answers No), find bar, side panel (cancels a pending password delete first). With none open it goes to the page |
 | `Menu` or `Shift+F10` | Open the menu of the focused tab or bookmark |
 | `Delete` | Close the focused tab, or delete the focused bookmark (with Undo) |
 | `Ctrl+Q` | Quit (asks first when many tabs are open) |
@@ -275,8 +277,10 @@ Non-blank lines, comment-only lines left out.
 | `src/importer.{h,cpp}` | Imports from Chromium and Firefox family profiles and passwords CSV |
 | `src/theme.{h,cpp}` | Omarchy `colors.toml` watcher, contrast adjustment, Hyprland rounding |
 | `src/adblock.{h,cpp}` | Ad and tracker request blocker: built-in list plus filter-list folder, per-site pause, blocked counter |
+| `src/prefs.{h,cpp}` | Settings store (`settings.json`): per-site zoom |
 | `src/Main.qml` | Window, tabs, toolbar, find, permission, download and save-login bars; History, Ask this page and Scam check panels |
 | `src/PasswordsPanel.qml` | Saved logins and import panel |
+| `src/TabSwitcher.qml` | `Ctrl+K` tab switcher |
 | `src/IconButton.qml`, `ThemedMenu*.qml` | Toolbar icons drawn on one grid, themed menus |
 | `src/PanelScroller.qml` | Lets a side panel's content scroll when the window is too short for it |
 | `src/login.js`, `src/chrome_app.js` | Login agent, Google sign-in shim |
@@ -296,7 +300,7 @@ Non-blank lines, comment-only lines left out.
 - A copied password is marked as secret, so Omarchy's clipboard history (and KDE-style managers) do not keep it, and it is cleared from the clipboard after 30 seconds or when the browser quits, unless you copied something else since
 - The Chromium renderer sandbox is always on
 - Text from pages is never rendered as markup in the browser's own interface
-- History, bookmarks, session, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over
+- History, bookmarks, session, settings, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over
 - A page cannot read the desktop theme: the start page's colours are given to the start page only
 - A passwords CSV export is plain text. Delete it after importing
 

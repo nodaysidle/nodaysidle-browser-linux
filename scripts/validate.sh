@@ -25,3 +25,9 @@ CHECKS_DIR="${CHECKS_DIR:-/tmp/nds-browser-checks}"
 mkdir -p "$CHECKS_DIR"
 (cd "$CHECKS_DIR" && qmake6 "${ROOT}/tests/checks.pro" >/dev/null && make -j"$(nproc)" >/dev/null)
 QT_QPA_PLATFORM=offscreen "$CHECKS_DIR/nds-checks"
+
+# QML components driven by key presses (QtQuickTest, part of qt6-declarative).
+QMLTESTS_DIR="${QMLTESTS_DIR:-/tmp/nds-browser-qmltests}"
+mkdir -p "$QMLTESTS_DIR"
+(cd "$QMLTESTS_DIR" && qmake6 "${ROOT}/tests/qml/qmltests.pro" >/dev/null && make -j"$(nproc)" >/dev/null)
+QT_QPA_PLATFORM=offscreen "$QMLTESTS_DIR/nds-qmltests" -input "${ROOT}/tests/qml" -silent

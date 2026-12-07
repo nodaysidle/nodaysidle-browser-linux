@@ -912,7 +912,9 @@ ApplicationWindow {
 
     // Keyboard Shortcuts
     Shortcut { sequence: "Ctrl+T"; onActivated: newTab(backend.homeUrl) }
-    Shortcut { sequence: "Ctrl+W"; onActivated: closeTab(currentTabIndex) }
+    // In the tab switcher, Ctrl+W closes the highlighted tab instead.
+    Shortcut { sequence: "Ctrl+W"; onActivated: tabSwitcher.visible ? tabSwitcher.closeSelected() : closeTab(currentTabIndex) }
+    Shortcut { sequence: "Ctrl+K"; onActivated: tabSwitcher.visible ? tabSwitcher.close() : tabSwitcher.openSwitcher() }
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: { var v = currentView(); if (v) v.reload(); } }
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
@@ -952,6 +954,7 @@ ApplicationWindow {
     readonly property string escapeTarget: pageFullScreen ? "fullscreen"
         : quitPromptVisible ? "quit"
         : activeMenu !== null ? "menu"
+        : tabSwitcher.visible ? "tabSwitcher"
         : siteInfoPopup.visible ? "siteInfo"
         : (accountChoices !== null && accountChoices.view === activeView) ? "accounts"
         : urlInput.activeFocus ? "address"
@@ -971,6 +974,7 @@ ApplicationWindow {
             break;
         case "menu": if (activeMenu) activeMenu.close(); break;
         case "quit": quitPromptVisible = false; break;
+        case "tabSwitcher": tabSwitcher.close(); break;
         case "siteInfo": siteInfoPopup.close(); break;
         case "accounts": accountChoices = null; break;
         case "address": leaveAddressField(); break;
@@ -997,6 +1001,17 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Escape"; enabled: escapeTarget.length > 0; onActivated: handleEscape() }
+
+    TabSwitcher {
+        id: tabSwitcher
+        parent: Overlay.overlay
+        tabs: tabsModel
+        currentIndex: appWindow.currentTabIndex
+        cornerRadius: appWindow.cornerRadius
+        onActivate: function(index) { appWindow.currentTabIndex = index; }
+        onCloseTab: function(index) { appWindow.closeTab(index); }
+        onClosed: Qt.callLater(appWindow.focusPage)
+    }
 
     ColumnLayout {
         anchors.fill: parent

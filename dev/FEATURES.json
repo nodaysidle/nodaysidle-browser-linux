@@ -48,8 +48,8 @@
     {
       "id": "F05",
       "title": "Tab switcher (Ctrl+K)",
-      "status": "todo",
-      "contract": null,
+      "status": "in_progress",
+      "contract": "contracts/F05.md",
       "code_revision": null,
       "evidence": [],
       "note": "Search open tabs by title or address and jump, or close one, from the keyboard."
