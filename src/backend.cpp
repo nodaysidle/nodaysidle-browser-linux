@@ -978,19 +978,40 @@ void Backend::askPage(const QString &title, const QString &url, const QString &t
     });
 }
 
+// The item that turns Qt input into Chromium input for a WebEngineView: a private
+// QtWebEngineCore class, found by name (there is no public accessor).
+static QQuickItem *pageInputItem(QQuickItem *view) {
+    QList<QQuickItem *> todo = view->childItems();
+    while (!todo.isEmpty()) {
+        QQuickItem *item = todo.takeFirst();
+        if (QByteArray(item->metaObject()->className()).endsWith("RenderWidgetHostViewQtDelegateItem"))
+            return item;
+        todo += item->childItems();
+    }
+    return nullptr;
+}
+
 bool Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
     if (!item || !item->isVisible() || !item->window())
         return false;
     if (!(x >= 0 && y >= 0 && x < item->width() && y < item->height()))
         return false;
+    // Delivered to the page's own input item, not through the window: whatever the browser
+    // draws over the page there (a permission prompt, a bar) cannot receive this click.
+    QQuickItem *input = pageInputItem(item);
+    if (!input)
+        return false;
     QQuickWindow *window = item->window();
+    const QPointF local = input->mapFromItem(item, QPointF(x, y));
+    if (!input->contains(local))
+        return false;
     const QPointF scene = item->mapToScene(QPointF(x, y));
     const QPointF global = window->mapToGlobal(scene);
     // A fresh timestamp per event, so two hint clicks on one spot are never read as a double click.
     const auto send = [&](QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons) {
-        QMouseEvent event(type, scene, scene, global, button, buttons, Qt::NoModifier);
+        QMouseEvent event(type, local, scene, global, button, buttons, Qt::NoModifier);
         event.setTimestamp(quint64(QDateTime::currentMSecsSinceEpoch()));
-        QCoreApplication::sendEvent(window, &event);
+        QCoreApplication::sendEvent(input, &event);
     };
     send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
     send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);

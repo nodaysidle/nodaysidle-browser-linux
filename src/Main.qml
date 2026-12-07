@@ -1144,8 +1144,9 @@ ApplicationWindow {
             return;
         view.forceActiveFocus();
         // Zoom scales CSS pixels to the view's own; clickAt refuses a point outside the view.
-        if (res.status === "activated" && res.kind === "point")
-            backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
+        if (res.status === "activated" && res.kind === "point"
+                && !backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor))
+            view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
     }
 
     function closeHints(refocusPage) {

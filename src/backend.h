@@ -55,9 +55,9 @@ public:
     static QString startPage() { return QStringLiteral("qrc:/home.html"); }
     Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
-    // A real left click at (x, y) in item coordinates, as the window system would deliver it
-    // (link hints). Refused unless the point is inside the item, so it never reaches the
-    // browser's own controls.
+    // A real left click at (x, y) in a WebEngineView's coordinates (link hints), delivered to
+    // the page's input item itself, so nothing drawn over the page can receive it. False when
+    // the point is outside the view or the input item is not there.
     Q_INVOKABLE bool clickAt(QQuickItem *item, qreal x, qreal y);
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);

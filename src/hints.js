@@ -122,6 +122,10 @@
         ['contain', 'none']
     ];
 
+    // The element handed to the browser for a real click, kept for a script click if the
+    // browser cannot deliver one.
+    let pendingClick = null;
+
     let state = {
         active: false,
         newTab: false,
@@ -449,6 +453,7 @@
     }
 
     function start(opts) {
+        pendingClick = null;
         clear();
         if (!document.documentElement)
             return { count: 0 };
@@ -671,8 +676,10 @@
         }
         // A real mouse click from the browser: trusted, with user activation, so a popup the
         // click opens (a sign-in window) is allowed and sites that ignore script clicks react.
-        if (point)
+        if (point) {
+            pendingClick = el;
             return { status: 'activated', kind: 'point', x: point.x, y: point.y };
+        }
         if (typeof el.focus === 'function')
             el.focus({ preventScroll: true });
         if (typeof el.click === 'function') {
@@ -736,7 +743,19 @@
         return { status: 'filter', typed: state.typed, remaining: count };
     }
 
+    function clickPending() {
+        const el = pendingClick;
+        pendingClick = null;
+        if (!el || !el.isConnected)
+            return false;
+        if (typeof el.focus === 'function')
+            el.focus({ preventScroll: true });
+        el.click();
+        return true;
+    }
+
     window.__ndHints = {
+        clickPending: clickPending,
         start: start,
         key: key,
         backspace: backspace,
