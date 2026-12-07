@@ -3,7 +3,7 @@ title: "A new-window request must be answered inside its signal handler, and vid
 author: Nodaysidle
 date: 2026-12-07
 branch: polish-2026-12-07
-cost: { minutes: 65, tokens: 1248653 }
+cost: { minutes: 91, tokens: 1537375 }
 id: l-9594101d
 scope: repo
 status: active
@@ -31,12 +31,22 @@ Drive the real browser's QML (shortcuts, bars, panels) in a headless sway on its
 - Screenshots come from `grim -o HEADLESS-1`.
 - Buttons are pressed by accessible name over AT-SPI (python `gi` Atspi, with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`).
 - Page state is read over DevTools (`QTWEBENGINE_REMOTE_DEBUGGING`, Node's global WebSocket).
+QtWebEngine has no per-site storage clear, so this is the order:
+1. Unregister the site's service workers from its open tabs, in ApplicationWorld.
+2. Discard those tabs.
+3. `loadHtml(script, origin)` in a hidden view clears localStorage, IndexedDB, Cache Storage and OPFS. The page gets that origin, sends no request and runs none of the site's scripts.
+4. Delete the cookies and permissions, then reload the tabs.
+
+A site is the registrable domain. Qt's Public Suffix List is reachable without a new dependency through `QNetworkCookieJar::validateCookie`. Apply the list's implicit `*` rule yourself, because Qt does not treat an unlisted ending (.lan, .internal, .example) as a suffix.
 
 ## Tried and ruled out
 Deferring `openIn` with `Qt.callLater` until the view "exists". QtWebEngine creates the request object on the stack in `adoptNewWindow` and destroys it when the signal returns. A deferred call acts on a dead object and leaves a blank tab.
 - `QT_QPA_PLATFORM=offscreen`: the app never registers on the AT-SPI bus, and nothing outside it can send it a key.
 - DevTools `Input.dispatchKeyEvent`: it reaches only the page. QML `Shortcut`s never see it.
 - Plain `wtype -M ctrl -k k -m ctrl`: the headless seat has no keyboard. wtype's virtual keyboard is gone before the client reads its keymap, so the keys are lost. Keep it alive: `wtype -s 400 ... -s 400`.
+- Clear first and then reload: the page's pagehide handler writes storage and cookies back during the reload.
+- A service worker from the loadHtml page: getRegistrations throws InvalidStateError ("document is in an invalid state"), because only http(s) navigations get a container.
+- Binding the discard to the flag that hides the tab: QtWebEngine refuses to discard a page that is still shown, and silently, so the binding must test `!visible`.
 
 ## Watch out
 - `settings.fullScreenSupportEnabled` defaults to false in QtWebEngine. Without it a video's fullscreen button does nothing and `onFullScreenRequested` never fires.
@@ -55,3 +65,8 @@ In the code: `src/adblock.{h,cpp}`, `tests/checks.cpp` `adblockChecks`.
 - Stop test servers by PID. `pkill -f <pattern>` matches the shell running it and kills that too.
 
 In the code: `scripts/ui-seat.sh`; the F04, F05 and F06 contracts in `dev/` list the runs.
+- The hidden page asks for /favicon.ico (with cookies) unless it declares `<link rel=icon href='data:,'>`.
+- App logs go to the journal unless `QT_FORCE_STDERR_LOGGING=1` is set.
+- A scratch XDG_RUNTIME_DIR also moves the Wayland socket, so give WAYLAND_DISPLAY an absolute path.
+
+In the code: `src/sitedata.cpp`, and `clearSiteData` in `src/Main.qml`. The fixture is in artifacts (site.py, run.sh), and `dev/CONTRACT.md` is F07's contract.
