@@ -171,6 +171,8 @@ void privateSessionChecks(const QString &dataDir) {
         check(b.suggest("private", 5).isEmpty(), "a private visit is not recorded, not even in memory");
         check(b.visitedOrigins().contains("https://private.example"),
               "a private visit's origin is known in memory, so a site clear reaches its storage");
+        check(b.addImportedHistory({QVariantMap{{"url", "https://imported.example/"}, {"title", "I"}, {"time", 1}}}) == 0,
+              "a private window imports no history");
         b.toggleBookmark("Private", "https://private.example/");
         check(!b.isBookmarked("https://private.example/"), "a private window does not add a bookmark");
         b.saveSession({QString("https://private.example/")}, 0);

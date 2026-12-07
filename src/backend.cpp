@@ -235,6 +235,8 @@ void Backend::recordVisit(const QString &url, const QString &title) {
 }
 
 int Backend::addImportedHistory(const QVariantList &items) {
+    if (m_privateSession)
+        return 0;
     QSet<QString> known;
     for (const auto &entry : m_history) {
         const QVariantMap e = entry.toMap();

@@ -309,7 +309,7 @@ Non-blank lines, comment-only lines left out.
 - Passwords are encrypted at rest and the key lives in your keyring. A saved login is filled only on the exact site it was saved for, after your own click or key press in the field
 - A copied password is marked as secret, so Omarchy's clipboard history (and KDE-style managers) do not keep it, and it is cleared from the clipboard after 30 seconds or when the browser quits, unless you copied something else since
 - The Chromium renderer sandbox is always on
-- A private window writes nothing to disk: not the data folder, and no cache of any kind (QML, GPU pipeline, Mesa shaders). It sends none of the normal window's cookies
+- A private window writes nothing to disk: not the data folder, and no cache of any kind (QML, GPU pipeline, Mesa shaders). It sends none of the normal window's cookies. The one exception is Chromium's shared certificate store, `~/.pki/nssdb`: on a computer where no Chromium-based program has run yet, the first secure page creates it, empty
 - WebRTC offers pages no local network address by default, so a page cannot learn your LAN address through a call setup. Searches go only to the engine you pick; the browser sends no suggestions while you type
 - Text from pages is never rendered as markup in the browser's own interface
 - History, bookmarks, session, settings, the vault, cookies and cache are local files under `~/.local/share/nodaysidle-browser/` (mode 0700), stored with mode 0600. A history or bookmarks file that cannot be read is left untouched rather than saved over
