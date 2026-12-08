@@ -7,7 +7,7 @@
 // can run them.
 namespace Launch {
 
-inline constexpr char version[] = "0.6.0";
+inline constexpr char version[] = "0.7.0";
 
 // What the command line asks for.
 struct Options {

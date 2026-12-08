@@ -207,11 +207,14 @@
     {
       "id": "F16",
       "title": "DevTools",
-      "status": "todo",
+      "status": "done",
       "contract": "contracts/F16.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "code_revision": "81bd348",
+      "evidence": [
+        "artifacts/eval-f16-34fcc44/REPORT.md",
+        "artifacts/eval-f16-81bd348/REPORT.md"
+      ],
+      "note": "Independent evaluation at 34fcc44 passed 7/8 checks (C01-C03, C05-C08: in-process DevTools window titled 'DevTools — <host>', Elements selection via Inspect, background tab stays Active, 0 listening TCP sockets / 0 remote-debugging flags, excluded from session/history, clean private-window diff) and caught a Qt Shortcut ambiguity in C04. Fixed in repair round 1 (81bd348: mutually exclusive enabled bindings); independent re-verification at 81bd348 passed C01 (6307 checks, 52 QML tests) and C04 (F12 closes DevTools from both DevTools and main window, Ctrl+W closes tab and DevTools, zero QML warnings)."
     },
     {
       "id": "F17",
@@ -219,8 +222,10 @@
       "status": "todo",
       "contract": "contracts/F17.md",
       "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "evidence": [
+        "docs/upstream/qtwebengine-extension-enable-crash/REPORT.md"
+      ],
+      "note": "Stopped at S1 spike per contract ('if S1 fails, the feature stops there and the owner is told why'): calling QWebEngineExtensionManager::setExtensionEnabled(info, true) from installFinished reproduces a SIGSEGV inside libQt6WebEngineCore.so.6 (qt6-webengine 6.140.0-2, fault 0x27, %rdi = -1, 8 crashes in 10 min). A timing-dependent 500ms-deferred enable avoided it in one run. Owner decision owed: defer F17 to v0.7.1 after upstream Qt fix, or accept the timing-dependent 500ms workaround."
     }
   ]
 }
