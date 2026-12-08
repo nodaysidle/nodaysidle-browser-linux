@@ -145,18 +145,23 @@
       "title": "Three defects left open by v0.6.0: service workers after a site clear, download partials, history Undo",
       "status": "todo",
       "contract": "contracts/F11.md",
-      "code_revision": null,
+      "code_revision": "a17de58",
       "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "note": "Code-complete on v0.7-work at a17de58 (2026-12-08 takeover): behaviour 3 (history Undo, multi-level) from w/core; behaviour 1 (service workers of every origin, via a hidden in-process DevTools inspector, workerclear.js, 11 QML tests) adapted from w/clear, its abandoned hook-install path and TIMING debug fixed; behaviour 2 (download partials, partialDownloadFor + hardened removePartialDownload, C07 window-less checks) implemented. validate.sh green (5611 checks, 52 QML tests). STILL TODO: independent seat evaluation of C02-C05 and C09 (service-worker removal against a real engine, download C06, F07 reruns, Undo UI); needs a sealed headless seat."
     },
     {
       "id": "F12",
       "title": "No GUI-thread stall for suggestions, history writes or list reloads",
       "status": "todo",
       "contract": "contracts/F12.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "code_revision": "a17de58",
+      "evidence": [
+        "artifacts/takeover-2026-12-08/validate-v07work-f12bench.log",
+        "artifacts/takeover-2026-12-08/bench-suggest.out",
+        "artifacts/takeover-2026-12-08/bench-history.out",
+        "artifacts/takeover-2026-12-08/bench-swap.out"
+      ],
+      "note": "Code-complete on v0.7-work at a17de58 (2026-12-08 takeover): suggestions folded index + history off-thread writes from w/core, filter-list reload off-thread from w/adblock. C02 equivalence (2000+ queries vs committed v0.6.0 reference), C04/C05 write-order+destructor hooks, C07 swap, C08 private all pass window-less. Benchmarks added (NDS_BENCH_SUGGEST/HISTORY/SWAP) and run at a17de58: suggest median 38us p95 280us (<1ms/<2ms); history GUI-thread 3us vs v0.6.0 16426us; swap GUI 8us, old set freed off-thread. STILL TODO: independent evaluator re-runs validate + the three benchmarks against a17de58 to mark PASS (all seat-free)."
     },
     {
       "id": "F13",

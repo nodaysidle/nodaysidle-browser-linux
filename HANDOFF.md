@@ -25,16 +25,22 @@ before marking PASS.
 
 | ID | Scope | Where the work is | State |
 |---|---|---|---|
-| F11 | SW-after-clear, download partials, history Undo | Undo: **on `v0.7-work`**. SW-clear: `w/clear` WIP (`src/workerclear.js` 174 ln, `tst_workerclear.qml`). Partials: no owner found | Undo integrated+checks green; SW-clear WIP not built/verified; download-partial-rename case unstarted |
-| F12 | No GUI stall: suggestions, history writes, list reload | suggest+history: **on `v0.7-work`**. list reload: `w/adblock` committed (`3aab5fb`) | logic integrated+checks green; bench evidence + eval owed; adblock reload commit not yet integrated |
+| F11 | SW-after-clear, download partials, history Undo | **all three on `v0.7-work`** at `a17de58` | **code-complete, validate-green**; all 3 behaviours done (SW-clear hook-install + debug fixed, partials via `partialDownloadFor`); owes independent **seat** eval (C02–C05, C09) |
+| F12 | No GUI stall: suggestions, history writes, list reload | **all three on `v0.7-work`** at `a17de58` | **code-complete, validate-green + benchmarks pass** (suggest 38µs, history 3µs, swap 8µs GUI); owes independent re-run to mark PASS (seat-free) |
 | F13 | Adblock path/type rules, element hiding, opt-in updates | `w/adblock` WIP (`src/adfilter.cpp` 500 ln + 257 chg) and `w/lists` WIP (`src/listupdater.cpp` 688 ln + 694 chg) | substantial WIP, uncommitted, not built/verified |
 | F14 | Web notifications via org.freedesktop.Notifications | `w/notify` WIP (`src/notifier.{cpp,h}` 529 ln + 573 chg) | substantial WIP, uncommitted, not built/verified |
 | F15 | More than one window (spike-first) | `w/windows` WIP (`src/windows.{cpp,h}` 185 ln + 87 chg), has `artifacts/v07-windows/inventory.md` | started; S1/S2 spike completeness unconfirmed |
 | F16 | DevTools | none | not started (waits on F15 window-creation design) |
 | F17 | uBO Lite as loadable MV3 extension | `w/ext` tiny WIP (`src/main.cpp` +64 ln) | **blocked-ish**: spike hit a QtWebEngine SIGSEGV in `setExtensionEnabled` from `installFinished` (`docs/upstream/qtwebengine-extension-enable-crash/`); a 500ms-deferred enable avoided it but is timing-dependent. Owner decision owed |
 
+**Progress log (takeover run):** `v0.7-work` now carries, in clean linear history, F11 (all three
+behaviours) + F12 (all three + reproducible benchmarks), each `validate.sh`-green (5611 window-less
+checks, 52 QML tests). Commits `6ebf363`→`a17de58`. The "not fixed" list that made the owner reject
+v0.6.0 is code-complete; what remains for F11/F12 is **independent evaluation** (F11 needs a seat).
+
 **Plan (advisor-blessed order), integrate one branch at a time, validate after each:**
-1. Finish the "not fixed" list: F11 (SW-clear + partials) and fold in F12's `w/adblock` reload commit, then produce F12 benchmarks.
+1. ~~Finish the "not fixed" list: F11 (SW-clear + partials) and fold in F12's `w/adblock` reload
+   commit, then produce F12 benchmarks.~~ **DONE (code); evaluation pending.**
 2. F13 (treat `w/adblock` + `w/lists` as one unit — same files, one contract).
 3. F14, then the F15 spike → F15 → F16, then F17 last.
 Mark a feature PASS only after an independent evaluator runs its contract checks against a commit.
