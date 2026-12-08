@@ -5218,7 +5218,7 @@ ApplicationWindow {
                 if (u.indexOf(targetOrigin) === 0
                         && (u.length === targetOrigin.length || u.charAt(targetOrigin.length) === "/"
                             || u.charAt(targetOrigin.length) === "?" || u.charAt(targetOrigin.length) === "#")) {
-                    selectTab(i);
+                    currentTabIndex = i;
                     appWindow.raise();
                     appWindow.requestActivate();
                     return;
