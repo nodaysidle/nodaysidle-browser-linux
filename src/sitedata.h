@@ -45,6 +45,8 @@ public:
     Q_INVOKABLE bool inSite(const QString &urlOrHost, const QString &site) const;
     // Cookies stored for the site, counting every subdomain.
     Q_INVOKABLE int cookieCount(const QString &site) const;
+    // Those cookies themselves: the ones clearSite() deletes.
+    QList<QNetworkCookie> siteCookies(const QString &site) const;
     // Origins whose page storage a clear should reach: the site and www, the hosts its cookies
     // name, and the origins of the given open addresses that are in the site. Always ASCII.
     Q_INVOKABLE QStringList storageOrigins(const QString &site, const QStringList &openUrls) const;
