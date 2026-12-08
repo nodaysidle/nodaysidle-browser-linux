@@ -1,10 +1,29 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 // Decisions main() makes before the window exists, kept free of side effects so the checks
 // can run them.
 namespace Launch {
+
+inline constexpr char version[] = "0.6.0";
+
+// What the command line asks for.
+struct Options {
+    bool privateWindow = false;
+    bool help = false;
+    bool version = false;
+    // URLs, files or search text, in order.
+    QStringList addresses;
+    // Options this program does not know (launchers pass Chromium's through); ignored.
+    QStringList unknownFlags;
+};
+
+// arguments: argv without the program name.
+Options parseArguments(const QStringList &arguments);
+// The --help text.
+QString usage();
 
 // Where the single-instance socket lives: an absolute path in runtimeDir (XDG_RUNTIME_DIR as
 // Qt verified it, empty when unset) or else in dataPath (the profile's 0700 data folder),

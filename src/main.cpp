@@ -33,6 +33,21 @@
 #include "vault.h"
 
 int main(int argc, char *argv[]) {
+    // --help and --version answer before anything else runs: no window, no engine, no
+    // profile and no instance lock. Launchers probe --help to tell browser families apart.
+    QStringList rawArguments;
+    for (int i = 1; i < argc; ++i)
+        rawArguments << QString::fromUtf8(argv[i]);
+    const Launch::Options early = Launch::parseArguments(rawArguments);
+    if (early.help) {
+        std::fputs(qPrintable(Launch::usage()), stdout);
+        return 0;
+    }
+    if (early.version) {
+        std::printf("nodaysidle-browser %s\n", Launch::version);
+        return 0;
+    }
+
     // 1. Prefer native Wayland (zero XWayland overhead), but never override a platform the
     //    caller chose: offscreen and xcb are how this is driven in tests.
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
@@ -46,14 +61,12 @@ int main(int argc, char *argv[]) {
             "--enable-zero-copy "
             + qgetenv("QTWEBENGINE_CHROMIUM_FLAGS"));
 
-    // --private: a private window, its own process on an off-the-record profile. It takes no
-    // part in the single-instance handoff and writes nothing to the data folder, so the normal
-    // window's files are never overwritten by a stale copy from this process. Read before the
-    // scene graph starts, so its pipeline cache stays in memory too.
-    bool privateSession = false;
-    for (int i = 1; i < argc; ++i)
-        if (qstrcmp(argv[i], "--private") == 0)
-            privateSession = true;
+    // --private (or --incognito, --private-window): a private window, its own process on an
+    // off-the-record profile. It takes no part in the single-instance handoff and writes
+    // nothing to the data folder, so the normal window's files are never overwritten by a stale
+    // copy from this process. Read before the scene graph starts, so its pipeline cache stays in
+    // memory too.
+    const bool privateSession = early.privateWindow;
     if (privateSession) {
         qputenv("QSG_RHI_DISABLE_DISK_CACHE", "1");
         qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
@@ -68,15 +81,17 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("nodaysidle-browser");
     app.setApplicationDisplayName("nodaysidle");
-    app.setApplicationVersion("0.6.0");
+    app.setApplicationVersion(QString::fromLatin1(Launch::version));
     app.setDesktopFileName("com.nodaysidle.Browser");
 
     QQuickStyle::setStyle("Basic");
 
-    QStringList args;
+    // Read again now that Qt has taken its own options (-platform, -style) out of argv, so their
+    // values are not opened as addresses.
+    QStringList appArguments;
     for (int i = 1; i < argc; ++i)
-        if (argv[i][0] != '-')
-            args << QString::fromUtf8(argv[i]);
+        appArguments << QString::fromUtf8(argv[i]);
+    const QStringList args = Launch::parseArguments(appArguments).addresses;
     if (privateSession)
         app.setApplicationDisplayName("nodaysidle (Private)");
 

@@ -174,6 +174,54 @@ void launchChecks() {
     checkEq(Launch::instanceSocketPath("", ""), "", "no runtime dir and no data folder: no socket");
 }
 
+// --- Launch: command-line options ----------------------------------------------------
+
+void argumentChecks() {
+    const auto parse = [](const QStringList &arguments) { return Launch::parseArguments(arguments); };
+    // Omarchy's launcher asks for a private window with --incognito (Chromium) or
+    // --private-window (Firefox); each must open a private window, never a normal one.
+    for (const char *flag : {"--private", "--incognito", "--private-window"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag)});
+        check(o.privateWindow && !o.help && !o.version && o.addresses.isEmpty() && o.unknownFlags.isEmpty(),
+              QString("%1 opens a private window").arg(flag));
+        const Launch::Options mixed = parse({"--ozone-platform=wayland", QString::fromLatin1(flag), "https://a.example/"});
+        check(mixed.privateWindow, QString("%1 stays private next to an unknown flag").arg(flag));
+        check(mixed.addresses == QStringList{"https://a.example/"},
+              QString("%1 with an address keeps the address, got %2").arg(flag, mixed.addresses.join(' ')));
+        check(mixed.unknownFlags == QStringList{"--ozone-platform=wayland"}, QString("%1: the unknown flag is set aside").arg(flag));
+        check(parse({"https://a.example/", QString::fromLatin1(flag), "--bogus"}).privateWindow,
+              QString("%1 after an address and before an unknown flag is still private").arg(flag));
+    }
+    const Launch::Options plain = parse({"https://a.example/", "--enable-features=X", "b.example"});
+    check(!plain.privateWindow && !plain.help && !plain.version, "an unknown flag alone is ignored: a normal launch");
+    check(plain.addresses == QStringList({"https://a.example/", "b.example"}),
+          QString("addresses around an unknown flag are kept in order, got %1").arg(plain.addresses.join(' ')));
+    check(!parse({"--privateer"}).privateWindow && !parse({"--incognito-ish"}).privateWindow,
+          "only the exact private flags count");
+
+    for (const char *flag : {"--help", "-h"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag), "https://a.example/"});
+        check(o.help && !o.version, QString("%1 asks for help").arg(flag));
+    }
+    for (const char *flag : {"--version", "-v"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag)});
+        check(o.version && !o.help, QString("%1 asks for the version").arg(flag));
+    }
+    // "--" ends the options: what follows is an address even when it starts with a dash.
+    const Launch::Options dashed = parse({"--private", "--", "--help", "-v", "--incognito"});
+    check(dashed.privateWindow && !dashed.help && !dashed.version, "options after -- are not read as options");
+    check(dashed.addresses == QStringList({"--help", "-v", "--incognito"}),
+          QString("everything after -- is an address, got %1").arg(dashed.addresses.join(' ')));
+    check(!parse({"--", "--private"}).privateWindow, "--private after -- is an address, not a private window");
+
+    const QString text = Launch::usage();
+    for (const char *flag : {"--private", "--incognito", "--private-window", "--help", "-h", "--version", "-v"})
+        check(text.contains(QString::fromLatin1(flag)), QString("the help names %1").arg(flag));
+    // Omarchy's launcher greps --help for MOZ_LOG to spot Firefox-family browsers.
+    check(!text.isEmpty() && !text.contains("MOZ_LOG"), "the help never says MOZ_LOG, so the launcher passes --incognito");
+    check(QString::fromLatin1(Launch::version).count('.') == 2, "a version number");
+}
+
 // --- History -------------------------------------------------------------------------
 
 void historyChecks(Backend &b) {
@@ -1150,6 +1198,7 @@ int main(int argc, char **argv) {
         clipboardChecks(b);
     }
     launchChecks();
+    argumentChecks();
     corruptFileCheck(dataDir);
     privateSessionChecks(dataDir);
     unreadableFileCheck(dataDir);
