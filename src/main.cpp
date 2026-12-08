@@ -163,11 +163,12 @@ int main(int argc, char *argv[]) {
             QLocalSocket client;
             client.connectToServer(serverName);
             if (client.waitForConnected(200)) {
+                // Read the protocol-2 greeting before writing so the server never hits EPIPE
+                // before draining our payload; a legacy v0.6.0 server writes nothing and times out.
+                const bool proto2 = client.waitForReadyRead(150) && client.readLine().trimmed() == "nodaysidle 2";
                 QByteArray payload;
-                if (early.newWindow) {
-                    if (client.waitForReadyRead(150) && client.readLine().trimmed() == "nodaysidle 2")
-                        payload += "nodaysidle:new-window\n";
-                }
+                if (early.newWindow && proto2)
+                    payload += "nodaysidle:new-window\n";
                 payload += urls.join('\n').toUtf8() + "\n";
                 client.write(payload);
                 client.waitForBytesWritten(1000);
@@ -388,16 +389,18 @@ int main(int argc, char *argv[]) {
             windows.openUrls(*collected, *wantNewWindow || collected->isEmpty());
             socket->deleteLater();
         };
-        // Connect before writing the greeting: a fast client that sends its URL and closes
-        // immediately can otherwise transition to UnconnectedState before the slots attach.
         QObject::connect(socket, &QLocalSocket::readyRead, &windows, drain);
         QObject::connect(socket, &QLocalSocket::disconnected, &windows, finish);
-        socket->write("nodaysidle 2\n");
-        socket->flush();
+        // Drain any already-arrived bytes first and never call synchronous flush(): a legacy
+        // client that writes and closes immediately would otherwise trigger EPIPE and abort the
+        // socket before its unread rx buffer is drained.
         if (socket->bytesAvailable() > 0)
             drain();
-        if (socket->state() == QLocalSocket::UnconnectedState)
+        if (socket->state() == QLocalSocket::UnconnectedState) {
             finish();
+        } else {
+            socket->write("nodaysidle 2\n");
+        }
       }
     });
 
