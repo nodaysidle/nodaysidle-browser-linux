@@ -5207,6 +5207,29 @@ ApplicationWindow {
         function onChanged() { appWindow.siteDataTick++; }
     }
 
+    Connections {
+        target: notifier
+        function onActivated(origin) {
+            let targetOrigin = String(origin || "");
+            if (targetOrigin.length === 0)
+                return;
+            for (let i = 0; i < tabsModel.count; ++i) {
+                let u = tabsModel.get(i).url || "";
+                if (u.indexOf(targetOrigin) === 0
+                        && (u.length === targetOrigin.length || u.charAt(targetOrigin.length) === "/"
+                            || u.charAt(targetOrigin.length) === "?" || u.charAt(targetOrigin.length) === "#")) {
+                    selectTab(i);
+                    appWindow.raise();
+                    appWindow.requestActivate();
+                    return;
+                }
+            }
+            newTab(targetOrigin);
+            appWindow.raise();
+            appWindow.requestActivate();
+        }
+    }
+
     // Connect Backend Signals to UI
     Connections {
         target: backend

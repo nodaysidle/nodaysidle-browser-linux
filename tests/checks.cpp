@@ -7,6 +7,7 @@
 #include "importer.h"
 #include "launch.h"
 #include "listupdater.h"
+#include "notifier.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -15,7 +16,15 @@
 #include <QClipboard>
 #include <QColor>
 #include <QCryptographicHash>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusVirtualObject>
 #include <QDateTime>
+#include <QProcess>
+#include <csignal>
+#include <sys/prctl.h>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -3304,6 +3313,555 @@ void adblockBench(const QString &listDir) {
                 rules->skippedRules, static_cast<long long>(parseMs), blockedCount, medUs, p99Us);
 }
 
+// --- Desktop notifications -----------------------------------------------------------
+//
+// These talk D-Bus, so they run on a bus this process starts itself, never on the owner's:
+//  - the daemon gets a config with no service directories (nothing on that bus can be started
+//    on demand, so no real notification daemon can be launched by a Notify call) and a
+//    scrubbed environment (no display, no session bus address);
+//  - main() points DBUS_SESSION_BUS_ADDRESS at a dead socket before Qt starts, so a stray
+//    QDBusConnection::sessionBus() reaches nothing;
+//  - the checks refuse to run unless the bus address is a socket inside the scratch folder,
+//    differs from the owner's address and the runtime-dir bus, and nobody already owns
+//    org.freedesktop.Notifications on it.
+
+class PrivateBus {
+public:
+    ~PrivateBus() {
+        daemon.kill();
+        daemon.waitForFinished(2000);
+    }
+
+    // Returns an empty string and says why on stderr when the bus cannot be trusted.
+    QString start(const QString &dir, const QByteArray &ownerAddress) {
+        const QString socketPath = dir + "/nds-notify-bus";
+        QFile conf(dir + "/nds-notify-bus.conf");
+        if (!conf.open(QIODevice::WriteOnly))
+            return {};
+        conf.write("<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" "
+                   "\"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+                   "<busconfig><type>session</type><listen>unix:path=" + socketPath.toUtf8() + "</listen>"
+                   "<auth>EXTERNAL</auth>"
+                   "<policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>"
+                   "<allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n");
+        conf.close();
+
+        QProcessEnvironment clean;
+        clean.insert("PATH", "/usr/bin:/bin");
+        clean.insert("HOME", dir);
+        daemon.setProcessEnvironment(clean);
+        daemon.setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGKILL); });
+        daemon.start("dbus-daemon", {"--config-file=" + conf.fileName(), "--nofork", "--print-address=1"});
+        if (!daemon.waitForStarted(3000) || !daemon.waitForReadyRead(5000)) {
+            std::fprintf(stderr, "notification checks: dbus-daemon did not start\n");
+            return {};
+        }
+        // The daemon prints "unix:path=...,guid=..."; the guid is not part of where it listens.
+        const QString address = QString::fromUtf8(daemon.readLine()).trimmed().section(',', 0, 0);
+        const QString runtimeBus = qEnvironmentVariable("XDG_RUNTIME_DIR") + "/bus";
+        if (address != "unix:path=" + socketPath || address.toUtf8() == ownerAddress || address.contains(runtimeBus)) {
+            std::fprintf(stderr, "notification checks: refusing to run, bus %s is not the private one\n", qPrintable(address));
+            return {};
+        }
+        return address;
+    }
+
+    QProcess daemon;
+};
+
+// The service side of org.freedesktop.Notifications, recording every call it is made.
+class FakeNotifications : public QDBusVirtualObject {
+public:
+    enum class Mode { Answer, SilentCaps, SilentNotify };
+    struct Call {
+        QString member;
+        QVariantList args;
+    };
+    struct Notify {
+        QString app, icon, summary, body;
+        uint replaces = 0;
+        QStringList actions;
+        QVariantMap hints;
+        int expire = 0;
+    };
+
+    explicit FakeNotifications(const QDBusConnection &c) : QDBusVirtualObject(nullptr), conn(c) {}
+
+    QString introspect(const QString &) const override { return {}; }
+
+    bool handleMessage(const QDBusMessage &m, const QDBusConnection &c) override {
+        if (m.interface() != Notifier::service)
+            return false;
+        calls.append({m.member(), m.arguments()});
+        if (m.member() == "GetCapabilities") {
+            if (mode != Mode::SilentCaps)
+                c.send(m.createReply(QVariant::fromValue(caps)));
+        } else if (m.member() == "Notify") {
+            if (mode == Mode::SilentNotify)
+                return true;
+            const uint replaces = m.arguments().value(1).toUInt();
+            const uint id = replaces != 0 ? replaces : nextId++;
+            c.send(m.createReply(QVariant::fromValue(id)));
+        } else if (m.member() == "CloseNotification") {
+            c.send(m.createReply());
+        }
+        return true;
+    }
+
+    bool open() {
+        return conn.registerService(Notifier::service) && conn.registerVirtualObject(Notifier::path, this, QDBusConnection::SingleNode);
+    }
+    void close() {
+        conn.unregisterObject(Notifier::path);
+        conn.unregisterService(Notifier::service);
+    }
+    void emitSignal(const QString &name, uint id, const QVariant &second) {
+        QDBusMessage m = QDBusMessage::createSignal(Notifier::path, Notifier::service, name);
+        m << id << second;
+        conn.send(m);
+    }
+    void clearCalls() { calls.clear(); }
+    QList<Call> callsTo(const QString &member) const {
+        QList<Call> out;
+        for (const Call &c : calls)
+            if (c.member == member)
+                out.append(c);
+        return out;
+    }
+    static Notify parse(const Call &c) {
+        Notify n;
+        n.app = c.args.value(0).toString();
+        n.replaces = c.args.value(1).toUInt();
+        n.icon = c.args.value(2).toString();
+        n.summary = c.args.value(3).toString();
+        n.body = c.args.value(4).toString();
+        n.actions = qdbus_cast<QStringList>(c.args.value(5));
+        n.hints = qdbus_cast<QVariantMap>(c.args.value(6));
+        n.expire = c.args.value(7).toInt();
+        return n;
+    }
+
+    QDBusConnection conn;
+    QStringList caps{"body", "body-markup", "actions"};
+    Mode mode = Mode::Answer;
+    uint nextId = 41;
+    QList<Call> calls;
+};
+
+bool waitNotify(const std::function<bool()> &done, int milliseconds = 4000) {
+    QEventLoop loop;
+    QTimer poll;
+    QTimer limit;
+    limit.setSingleShot(true);
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] { if (done()) loop.quit(); });
+    QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+    poll.start(5);
+    limit.start(milliseconds);
+    if (!done())
+        loop.exec();
+    return done();
+}
+
+// A short wait for something that must NOT happen.
+void settle(int milliseconds = 150) {
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+struct Probe {
+    int shown = 0, clicked = 0, closed = 0, released = 0;
+    Notifier::Hooks hooks() {
+        Notifier::Hooks h;
+        h.shown = [this] { ++shown; };
+        h.clicked = [this] { ++clicked; };
+        h.closed = [this] { ++closed; };
+        h.released = [this] { ++released; };
+        return h;
+    }
+};
+
+QImage solidIcon(int width, int height) {
+    QImage image(width, height, QImage::Format_ARGB32);
+    image.fill(QColor(255, 0, 0, 255));
+    return image;
+}
+
+void notifierTextChecks() {
+    checkEq(Notifier::plainText("a\nb\tc", 100, false), "a b c", "newline and tab become spaces in a title");
+    checkEq(Notifier::plainText(QString("x") + QChar(0x202E) + QString("y") + QChar(0x07) + "z", 100, false), "xy z", "bidi override dropped, control char a space");
+    checkEq(Notifier::plainText("a\r\nb\n\n\n\nc", 100, true), "a\nb\n\nc", "body keeps line breaks, blank runs capped");
+    checkEq(Notifier::plainText("  padded  ", 100, false), "padded", "trimmed");
+    checkEq(Notifier::plainText(QString(300, 'a'), 100, false), QString(100, 'a') + QString::fromUtf8("…"), "cut with an ellipsis");
+    // A surrogate pair is never cut in half.
+    const QString emoji = QString::fromUtf8("\U0001F600");
+    const QString cut = Notifier::plainText(QString("ab") + emoji + emoji, 3, false);
+    check(!cut.isEmpty() && !cut.at(cut.size() - 1).isHighSurrogate() && QString::fromUtf8(cut.toUtf8()) == cut, "no split surrogate: " + cut);
+
+    checkEq(Notifier::hostLine(QUrl("https://example.com")), "example.com", "plain host");
+    checkEq(Notifier::hostLine(QUrl("https://example.com:443/x")), "example.com", "default https port not shown");
+    checkEq(Notifier::hostLine(QUrl("http://example.com:80")), "example.com", "default http port not shown");
+    checkEq(Notifier::hostLine(QUrl("https://example.com:8443")), "example.com:8443", "other port shown");
+    checkEq(Notifier::hostLine(QUrl("https://bücher.example")), "xn--bcher-kva.example", "an IDN host is shown as punycode");
+    checkEq(Notifier::hostLine(QUrl("http://[::1]:3000")), "[::1]:3000", "IPv6 literal bracketed");
+    const QString longHost = QString(60, 'a') + "." + QString(60, 'b') + ".example.com";
+    const QString shown = Notifier::hostLine(QUrl("https://" + longHost));
+    check(shown.size() <= 82 && shown.endsWith(".example.com") && shown.startsWith(QString::fromUtf8("…")),
+          "a long host keeps its end, which decides the site: " + shown);
+
+    const QImage big = Notifier::boundedIcon(solidIcon(500, 300));
+    check(big.width() <= 128 && big.height() <= 128 && big.width() == 128 && big.height() > 0, "big icon is bounded");
+    check(Notifier::boundedIcon(QImage()).isNull(), "no icon stays none");
+    check(Notifier::boundedIcon(solidIcon(16, 16)).width() == 16, "small icon is kept");
+}
+
+void notifierChecks(const QString &scratch, const QByteArray &ownerBus) {
+    notifierTextChecks();
+    const int failuresBefore = failures;
+
+    PrivateBus bus;
+    const QString address = bus.start(scratch, ownerBus);
+    check(!address.isEmpty(), "a private bus started");
+    if (address.isEmpty())
+        return;
+    QDBusConnection notifyConn = QDBusConnection::connectToBus(address, "nds-notifier");
+    QDBusConnection serviceConn = QDBusConnection::connectToBus(address, "nds-fake-service");
+    check(notifyConn.isConnected() && serviceConn.isConnected(), "both test connections reached the private bus");
+    if (!notifyConn.isConnected() || !serviceConn.isConnected())
+        return;
+    // Nothing may own the name before the fake does, and nothing on this bus may be startable.
+    check(!notifyConn.interface()->isServiceRegistered(Notifier::service), "no one owns the notification name on the private bus");
+    check(!notifyConn.interface()->activatableServiceNames().value().contains(Notifier::service),
+          "the notification service is not startable on the private bus");
+    if (failures != failuresBefore)
+        return;
+
+    const QUrl origin("https://xn--bcher-kva.example:8443");
+    const QString host = "xn--bcher-kva.example:8443";
+    const auto content = [&](const QString &title, const QString &message, const QString &tag = QString(),
+                             const QUrl &from = QUrl("https://xn--bcher-kva.example:8443")) {
+        return Notifier::Content{from, title, message, tag, QImage()};
+    };
+
+    // ---- C04 first half: no service on the bus. The call fails, the window shows a toast.
+    {
+        Notifier notifier(notifyConn, false);
+        notifier.setTimeout(400);
+        QStringList toasts;
+        QObject::connect(&notifier, &Notifier::fallback, &notifier, [&](const QString &title, const QString &from) { toasts << title + "|" + from; });
+        Probe probe;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        notifier.present(content("Hello", "World"), probe.hooks());
+        const qint64 blocked = elapsed.elapsed();
+        check(blocked < 50, QString("present() with no service returned in %1 ms").arg(blocked));
+        check(waitNotify([&] { return !toasts.isEmpty(); }), "no service: the fallback fired");
+        checkEq(toasts.value(0), "Hello|" + host, "fallback carries the title and the host");
+        check(probe.shown == 1 && probe.released == 1 && probe.clicked == 0, "no service: shown once, then released");
+    }
+
+    FakeNotifications fake(serviceConn);
+    const bool opened = fake.open();
+    check(opened, "the fake service took the name (no queueing, nobody else owned it)");
+    if (!opened)
+        return;
+
+    // ---- C02: what goes on the wire.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        const QString title = QString("Build <ok>\n") + QChar(0x202E) + QString("failed") + QChar(0x07);
+        const quint64 token = notifier.present({origin, title, "<b>bold</b> & more\nsecond", "t1", solidIcon(2, 2)}, probe.hooks());
+        check(token != 0, "present returns a token");
+        check(waitNotify([&] { return probe.shown == 1; }), "markup service: the page's notification was shown");
+        const auto notifies = fake.callsTo("Notify");
+        check(notifies.size() == 1, QString("one Notify call, got %1").arg(notifies.size()));
+        if (notifies.size() == 1) {
+            const auto n = FakeNotifications::parse(notifies.first());
+            checkEq(n.app, "nodaysidle", "app name is the browser's, not the page's");
+            checkEq(n.icon, "nodaysidle-browser", "icon name is the browser's");
+            checkEq(n.summary, "Build <ok> failed", "summary is the page's title as plain text, controls dropped");
+            check(n.replaces == 0, "first notification replaces nothing");
+            check(n.expire == -1, "server's own timeout");
+            checkEq(n.actions.join(","), "default,Open", "one constant default action");
+            const QStringList lines = n.body.split('\n');
+            checkEq(lines.value(0), host, "body line 1 is the host the browser took from the origin");
+            check(lines.value(0) != n.summary, "the host line is not the page's title");
+            checkEq(lines.mid(1).join("\n"), "&lt;b&gt;bold&lt;/b&gt; &amp; more\nsecond", "body is escaped when the service renders markup");
+            checkEq(n.hints.value("desktop-entry").toString(), "com.nodaysidle.Browser", "desktop entry hint");
+            check(!n.hints.contains("transient"), "a normal window's notification is not transient");
+            const QVariant image = n.hints.value("image-data");
+            check(image.canConvert<QDBusArgument>(), "image-data hint present");
+            if (image.canConvert<QDBusArgument>()) {
+                const QDBusArgument arg = image.value<QDBusArgument>();
+                checkEq(arg.currentSignature(), "(iiibiiay)", "image-data has the specified signature");
+                int w = 0, h = 0, stride = 0, bits = 0, channels = 0;
+                bool alpha = false;
+                QByteArray data;
+                arg.beginStructure();
+                arg >> w >> h >> stride >> alpha >> bits >> channels >> data;
+                arg.endStructure();
+                check(w == 2 && h == 2 && stride == 8 && alpha && bits == 8 && channels == 4 && data.size() == 16,
+                      QString("image-data fields %1x%2 stride %3 alpha %4 bits %5 ch %6 bytes %7").arg(w).arg(h).arg(stride).arg(alpha).arg(bits).arg(channels).arg(data.size()));
+                check(data.left(4) == QByteArray("\xff\x00\x00\xff", 4), "pixels are RGBA, red");
+            }
+        }
+        check(probe.released == 0, "a shown notification is not released yet");
+    }
+    fake.clearCalls();
+
+    // The same content on a service without markup: nothing is escaped, so nothing shows "&amp;".
+    {
+        fake.caps = {"body", "actions"};
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        notifier.present({origin, "T", "<b>bold</b> & more", QString(), QImage()}, probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "plain service: shown");
+        const auto n = FakeNotifications::parse(fake.callsTo("Notify").value(0));
+        checkEq(n.body, host + "\n<b>bold</b> & more", "no markup capability: the body stays raw text");
+        check(!n.hints.contains("image-data"), "no icon: no image-data hint");
+    }
+    fake.clearCalls();
+
+    // A service with no body at all: the host moves into the summary, still first.
+    {
+        fake.caps = {"actions"};
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        notifier.present({origin, "T", "message", QString(), QImage()}, probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "body-less service: shown");
+        const auto n = FakeNotifications::parse(fake.callsTo("Notify").value(0));
+        checkEq(n.summary, host + ": T", "no body capability: the host leads the summary");
+        checkEq(n.body, "", "no body capability: no body sent");
+    }
+    fake.clearCalls();
+    fake.caps = {"body", "body-markup", "actions"};
+
+    // A service without actions gets no action list; a private window's notification is transient;
+    // a page cannot make the lengths unbounded; a huge icon is scaled down.
+    {
+        fake.caps = {"body"};
+        Notifier notifier(notifyConn, true);
+        Probe probe;
+        notifier.present({origin, QString(500, 't'), QString(5000, 'm'), QString(), solidIcon(900, 450)}, probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "private window: shown");
+        const auto n = FakeNotifications::parse(fake.callsTo("Notify").value(0));
+        check(n.actions.isEmpty(), "no actions capability: no actions sent");
+        check(n.hints.value("transient").toBool(), "a private window's notification is transient, so no history keeps it");
+        check(n.summary.size() <= 101, QString("summary bounded: %1").arg(n.summary.size()));
+        check(n.body.size() <= 700, QString("body bounded: %1").arg(n.body.size()));
+        const QDBusArgument arg = n.hints.value("image-data").value<QDBusArgument>();
+        int w = 0, h = 0;
+        arg.beginStructure();
+        arg >> w >> h;
+        check(w == 128 && h == 64, QString("icon scaled to fit 128: %1x%2").arg(w).arg(h));
+    }
+    fake.clearCalls();
+    fake.caps = {"body", "body-markup", "actions"};
+
+    // ---- C03: the desktop answers, the page closes, tags replace.
+    {
+        Notifier notifier(notifyConn, false);
+        QStringList activations;
+        QObject::connect(&notifier, &Notifier::activated, &notifier, [&](const QString &o) { activations << o; });
+        Probe probe;
+        const quint64 token = notifier.present(content("A", "a"), probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "C03: shown");
+        const uint id = fake.nextId - 1;
+
+        fake.emitSignal("ActionInvoked", id + 1000, "default");
+        fake.emitSignal("ActionInvoked", id, "not-the-default");
+        settle();
+        check(probe.clicked == 0 && activations.isEmpty(), "another notification's id and another action key do nothing");
+        fake.emitSignal("ActionInvoked", id, "default");
+        check(waitNotify([&] { return probe.clicked == 1; }), "the default action is forwarded as a click");
+        check(activations.size() == 1 && QUrl(activations.value(0)).host() == origin.host(), "activation names the origin: " + activations.value(0));
+        check(probe.closed == 0, "a click alone does not close");
+
+        fake.emitSignal("NotificationClosed", id, QVariant::fromValue<uint>(2));
+        check(waitNotify([&] { return probe.closed == 1; }), "the desktop closing it reaches the page as close");
+        check(waitNotify([&] { return probe.released == 1; }), "and the page's object is released");
+        fake.emitSignal("NotificationClosed", id, QVariant::fromValue<uint>(2));
+        settle();
+        check(probe.closed == 1, "a second close signal for the same id is ignored");
+        notifier.pageClosed(token);
+        settle();
+        check(fake.callsTo("CloseNotification").isEmpty(), "closing something already closed sends nothing");
+    }
+    fake.clearCalls();
+
+    {
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        const quint64 token = notifier.present(content("B", "b"), probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "page close: shown");
+        const uint id = fake.nextId - 1;
+        notifier.pageClosed(token);
+        check(waitNotify([&] { return !fake.callsTo("CloseNotification").isEmpty(); }), "the page closing it closes the desktop one");
+        check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == id, "with the id the service gave");
+        fake.emitSignal("NotificationClosed", id, QVariant::fromValue<uint>(3));
+        settle();
+        check(probe.closed == 0 && probe.released == 1, "the echo of our own close is not told to the page again");
+    }
+    fake.clearCalls();
+
+    // Page closes before anything was sent (the capabilities are still being asked): nothing is sent at all.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        const quint64 token = notifier.present(content("C", "c"), probe.hooks());
+        notifier.pageClosed(token);
+        check(probe.released == 1 && probe.shown == 0, "closed while queued: released, never shown");
+        settle();
+        check(fake.callsTo("Notify").isEmpty() && fake.callsTo("CloseNotification").isEmpty(), "closed while queued: nothing reaches the service");
+    }
+    fake.clearCalls();
+
+    // Page closes after the call went out but before the service answered: closed on the answer.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe warm;
+        notifier.present(content("warm", "w"), warm.hooks());
+        check(waitNotify([&] { return warm.shown == 1; }), "capabilities cached by a first notification");
+        fake.clearCalls();
+        Probe probe;
+        const quint64 token = notifier.present(content("C", "c"), probe.hooks());
+        notifier.pageClosed(token);
+        check(waitNotify([&] { return !fake.callsTo("CloseNotification").isEmpty(); }), "closed before the reply: closed on the reply");
+        check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == fake.nextId - 1, "with the id the reply gave");
+        check(probe.shown == 0 && probe.released == 1, "and never reported as shown");
+    }
+    fake.clearCalls();
+
+    // Replacement: same origin and a non-empty tag reuse the id; anything else does not.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe first, second, other, plain1, plain2;
+        notifier.present(content("one", "1", "tag"), first.hooks());
+        check(waitNotify([&] { return first.shown == 1; }), "tag: first shown");
+        const uint firstId = fake.nextId - 1;
+        notifier.present(content("two", "2", "tag"), second.hooks());
+        check(waitNotify([&] { return second.shown == 1; }), "tag: second shown");
+        const auto notifies = fake.callsTo("Notify");
+        check(notifies.size() == 2 && FakeNotifications::parse(notifies.value(1)).replaces == firstId,
+              "same origin and tag: the second Notify replaces the first id");
+        check(first.released == 1 && first.closed == 0, "the replaced page object is released without a close");
+        fake.emitSignal("ActionInvoked", firstId, "default");
+        check(waitNotify([&] { return second.clicked == 1; }), "the id now belongs to the replacement");
+        check(first.clicked == 0, "and not to the replaced one");
+
+        fake.clearCalls();
+        notifier.present(content("x", "x", "tag", QUrl("https://other.example")), other.hooks());
+        notifier.present(content("p", "p"), plain1.hooks());
+        notifier.present(content("q", "q"), plain2.hooks());
+        check(waitNotify([&] { return other.shown == 1 && plain1.shown == 1 && plain2.shown == 1; }), "other origin and untagged: all shown");
+        for (const auto &call : fake.callsTo("Notify"))
+            check(FakeNotifications::parse(call).replaces == 0, "a different origin, or no tag, never replaces");
+        check(fake.callsTo("Notify").size() == 3, "three separate notifications");
+    }
+    fake.clearCalls();
+
+    // A burst with one tag before the first answer: the ones not yet sent are dropped for the last,
+    // and one that is already on its way is replaced by it. Only the last is ever reported.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe a, b, c;
+        notifier.present(content("a", "a", "burst"), a.hooks());
+        notifier.present(content("b", "b", "burst"), b.hooks());
+        notifier.present(content("c", "c", "burst"), c.hooks());
+        check(waitNotify([&] { return c.shown == 1; }), "cold burst: the last one is shown");
+        check(fake.callsTo("Notify").size() == 1, QString("cold burst: %1 Notify calls").arg(fake.callsTo("Notify").size()));
+        check(a.shown == 0 && b.shown == 0 && a.released == 1 && b.released == 1, "cold burst: the dropped ones were never shown and were released");
+    }
+    fake.clearCalls();
+    {
+        Notifier notifier(notifyConn, false);
+        Probe warm;
+        notifier.present(content("warm", "w"), warm.hooks());
+        check(waitNotify([&] { return warm.shown == 1; }), "warm burst: capabilities cached");
+        fake.clearCalls();
+        Probe a, b, c;
+        notifier.present(content("a", "a", "burst"), a.hooks());
+        notifier.present(content("b", "b", "burst"), b.hooks());
+        notifier.present(content("c", "c", "burst"), c.hooks());
+        check(waitNotify([&] { return c.shown == 1; }), "warm burst: the last one is shown");
+        const auto notifies = fake.callsTo("Notify");
+        check(notifies.size() == 2, QString("warm burst: %1 Notify calls").arg(notifies.size()));
+        const uint firstId = fake.nextId - 1;
+        check(notifies.size() == 2 && FakeNotifications::parse(notifies.value(1)).replaces == firstId,
+              "warm burst: the last replaces the one that was in flight");
+        check(a.shown == 0 && b.shown == 0 && a.released == 1 && b.released == 1, "warm burst: replaced ones never shown, released");
+        fake.emitSignal("ActionInvoked", firstId, "default");
+        check(waitNotify([&] { return c.clicked == 1; }), "warm burst: a click goes to the last one");
+        check(a.clicked == 0 && b.clicked == 0, "and to no other");
+    }
+    fake.clearCalls();
+
+    // Quit: what is still on the desktop is closed.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe a, b;
+        notifier.present(content("a", "a"), a.hooks());
+        notifier.present(content("b", "b"), b.hooks());
+        check(waitNotify([&] { return a.shown == 1 && b.shown == 1; }), "quit: both shown");
+        fake.clearCalls();
+        notifier.closeAll();
+        check(waitNotify([&] { return fake.callsTo("CloseNotification").size() == 2; }), "closeAll closes each live notification");
+    }
+    fake.clearCalls();
+
+    // The service goes away and comes back (a restarted daemon): what it showed is gone, and
+    // its capabilities are asked for again.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe probe;
+        notifier.present(content("a", "a"), probe.hooks());
+        check(waitNotify([&] { return probe.shown == 1; }), "restart: shown");
+        fake.close();
+        check(waitNotify([&] { return probe.closed == 1; }), "the service going away closes the page's notification");
+        fake.clearCalls();
+        fake.caps = {"body", "actions"};
+        check(fake.open(), "the fake came back");
+        Probe again;
+        notifier.present(content("b", "b"), again.hooks());
+        check(waitNotify([&] { return again.shown == 1; }), "restart: shown again");
+        check(fake.callsTo("GetCapabilities").size() == 1, QString("capabilities were asked for again, %1 times").arg(fake.callsTo("GetCapabilities").size()));
+        checkEq(FakeNotifications::parse(fake.callsTo("Notify").value(0)).body, host + "\nb", "with the new capabilities (no markup)");
+    }
+    fake.clearCalls();
+    fake.caps = {"body", "body-markup", "actions"};
+
+    // ---- C04 second half: a service that never answers. Never blocks; falls back after the timeout.
+    for (const auto mode : {FakeNotifications::Mode::SilentCaps, FakeNotifications::Mode::SilentNotify}) {
+        fake.mode = mode;
+        Notifier notifier(notifyConn, false);
+        notifier.setTimeout(300);
+        QStringList toasts;
+        QObject::connect(&notifier, &Notifier::fallback, &notifier, [&](const QString &title, const QString &from) { toasts << title + "|" + from; });
+        Probe probe;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        notifier.present(content("Slow", "x"), probe.hooks());
+        const qint64 blocked = elapsed.elapsed();
+        check(blocked < 50, QString("present() against a silent service returned in %1 ms").arg(blocked));
+        check(toasts.isEmpty(), "no fallback before the timeout");
+        check(waitNotify([&] { return !toasts.isEmpty(); }, 3000), "a silent service: the fallback fired after the timeout");
+        checkEq(toasts.value(0), "Slow|" + host, "silent service: fallback has the title and host");
+        check(probe.shown == 1 && probe.released == 1, "silent service: shown as a toast, then released");
+        // And it recovers when the service answers again.
+        fake.mode = FakeNotifications::Mode::Answer;
+        fake.clearCalls();
+        Probe later;
+        notifier.present(content("Later", "y"), later.hooks());
+        check(waitNotify([&] { return later.shown == 1; }), "after a silent spell the next notification goes through");
+        check(!fake.callsTo("Notify").isEmpty(), "and reached the service");
+    }
+    fake.mode = FakeNotifications::Mode::Answer;
+    fake.close();
+    QDBusConnection::disconnectFromBus("nds-notifier");
+    QDBusConnection::disconnectFromBus("nds-fake-service");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -3315,6 +3873,8 @@ int main(int argc, char **argv) {
     }
     qputenv("XDG_DATA_HOME", (scratch.path() + "/data").toUtf8());
     qputenv("XDG_CONFIG_HOME", (scratch.path() + "/config").toUtf8());
+    const QByteArray ownerBus = qgetenv("DBUS_SESSION_BUS_ADDRESS");
+    qputenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + scratch.path() + "/no-session-bus").toUtf8());
     qputenv("TYPESAFE_API_KEY", "");
     qputenv("DEEPSEEK_API_KEY", "");
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
@@ -3356,6 +3916,7 @@ int main(int argc, char **argv) {
     historyWriteChecks(dataDir);
     historyUndoChecks(dataDir);
     listUpdaterChecks(dataDir);
+    notifierChecks(scratch.path(), ownerBus);
     if (!qEnvironmentVariableIsEmpty("NDS_BENCH_ADBLOCK"))
         adblockBench(qEnvironmentVariable("NDS_BENCH_ADBLOCK"));
 

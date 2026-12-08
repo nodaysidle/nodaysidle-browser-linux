@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 webenginequick network sql concurrent
+QT += core gui qml quick quickcontrols2 webenginequick network sql concurrent dbus
 
 LIBS += -lcrypto
 
@@ -16,7 +16,8 @@ HEADERS += \
     src/sitedata.h \
     src/vault.h \
     src/importer.h \
-    src/launch.h
+    src/launch.h \
+    src/notifier.h
 
 SOURCES += \
     src/main.cpp \
@@ -29,6 +30,7 @@ SOURCES += \
     src/theme.cpp \
     src/vault.cpp \
     src/importer.cpp \
-    src/launch.cpp
+    src/launch.cpp \
+    src/notifier.cpp
 
 RESOURCES += src/resources.qrc

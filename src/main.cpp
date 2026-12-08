@@ -1,3 +1,4 @@
+#include <QDBusConnection>
 #include <QGuiApplication>
 #include <QRandomGenerator>
 #include <QLocalServer>
@@ -24,6 +25,8 @@
 #include <QtWebEngineCore/qtwebenginecoreglobal.h>
 #include <QWebEngineUrlScheme>
 #include <QQuickWebEngineProfile>
+#include <QWebEngineNotification>
+#include <QPointer>
 #ifdef NDS_LISTS_TEST_BUILD
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -37,6 +40,7 @@
 #include "importer.h"
 #include "launch.h"
 #include "listupdater.h"
+#include "notifier.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -286,6 +290,33 @@ int main(int argc, char *argv[]) {
         adBlocker->setSendGpc(prefs.sendGpc());
     });
     auto *siteData = new SiteData(profile, profile);
+    auto *webNotifier = new Notifier(QDBusConnection::sessionBus(), privateSession, profile);
+    QObject::connect(profile, &QQuickWebEngineProfile::presentNotification, webNotifier,
+                     [webNotifier](QWebEngineNotification *notification) {
+        if (!notification)
+            return;
+        notification->setParent(webNotifier);
+        QPointer<QWebEngineNotification> guard(notification);
+        Notifier::Content content;
+        content.origin = notification->origin();
+        content.title = notification->title();
+        content.message = notification->message();
+        content.tag = notification->tag();
+        content.icon = notification->icon();
+        Notifier::Hooks hooks;
+        hooks.shown = [guard] { if (guard) guard->show(); };
+        hooks.clicked = [guard] { if (guard) guard->click(); };
+        hooks.closed = [guard] { if (guard) guard->close(); };
+        hooks.released = [guard] { if (guard) guard->deleteLater(); };
+        const quint64 token = webNotifier->present(content, std::move(hooks));
+        QObject::connect(notification, &QWebEngineNotification::closed, webNotifier, [webNotifier, token] {
+            webNotifier->pageClosed(token);
+        });
+    });
+    QObject::connect(webNotifier, &Notifier::fallback, &backend, [&backend](const QString &title, const QString &host) {
+        emit backend.notice(host.isEmpty() ? title : (title + QStringLiteral(" — ") + host));
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, webNotifier, &Notifier::closeAll);
 
     // Opt-in downloads of public filter lists into the blocker's folder. Nothing is fetched
     // until a list is ticked in Settings or "Update lists now" is pressed. Its network object
@@ -360,6 +391,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("cosmeticToken", cosmeticToken);
     engine.rootContext()->setContextProperty("listUpdater", listUpdater);
     engine.rootContext()->setContextProperty("siteData", siteData);
+    engine.rootContext()->setContextProperty("notifier", webNotifier);
     engine.rootContext()->setContextProperty("vault", &vault);
     engine.rootContext()->setContextProperty("importer", &importer);
 

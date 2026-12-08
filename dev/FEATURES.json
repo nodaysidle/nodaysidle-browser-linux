@@ -169,11 +169,14 @@
     {
       "id": "F13",
       "title": "Ad blocking past the host level: path and type rules, element hiding, opt-in list updates",
-      "status": "todo",
+      "status": "done",
       "contract": "contracts/F13.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "code_revision": "71aadd6",
+      "evidence": [
+        "artifacts/eval-f13-c63909f/REPORT.md",
+        "artifacts/eval-f13-71aadd6/REPORT.md"
+      ],
+      "note": "Independent evaluation at c63909f passed C01/C03/C04/C06/C07/C09/C10/C11 (real EasyList+EasyPrivacy: 4.87us median, 20.67us p99, 104ms parse, 148MiB RSS)/C12 (5/5 mutants killed) and flagged C02 pair count, C05 frame-0 flash, C08 document.styleSheets readability, and README.md:259. All fixed in repair round 1 (71aadd6); independent re-run passed C01/C02 (128 distinct pairs)/C05 (0x0 from frame 0 in top and iframe)/C07/C08 (document.styleSheets clean, zero globals, ndhide:// denied without per-run token; honest shortcut: document.adoptedStyleSheets is readable if inspected directly because Qt6WebEngine exposes no user-origin stylesheet API)/README."
     },
     {
       "id": "F14",
