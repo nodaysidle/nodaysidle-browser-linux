@@ -39,8 +39,9 @@ earlier sessions decided and ruled out, including everything below in more depth
   - the release binary itself (`dist/v0.6.0/`), two short smokes: start, tabs, `Ctrl+K`, find,
     Settings and the GPC header, downloads, link hints, restart; flags, the private window,
     password save and fill, the popup offer, site clearing. All pass, no crash, no QML error.
-  - F09's last check, C21 (130% zoom against the old build), was unverified at the tag: see
-    `dev/FEATURES.json` for whether the full run that was requested has landed.
+  - F09's last check, C21 (130% zoom against the old build), finished after the tag and
+    passes: 419 ms median against 1116 ms. F09 is `done` in `dev/FEATURES.json`, so every
+    feature F01 to F10 is done. `master` is one documents-only commit past the tag for this.
 
 ## The six commits after the previous handoff (`e32c818..aba7e14`)
 
@@ -89,7 +90,7 @@ reviews it.
 | F06 | HTTPS-only, on by default | PASS (changed since: redirect path) | `dev/contracts/F06.md` | same |
 | F07 | Clear cookies and site data | PASS at `e32c818`, re-run PASS at `aba7e14` | `dev/CONTRACT.md` (C01–C16) | `artifacts/eval-f07-smoke-aba7e14/REPORT.md` |
 | F08 | Settings panel (Ctrl+,) | PASS at `13a4c03` (changed since: two toggles) | `dev/contracts/F08.md` | `artifacts/eval-r1-13a4c03/` |
-| F09 | Keyboard link hints (Alt+F) | **20 of 21, C09 unmet; owner's call** | `dev/contracts/F09.md` (C01–C21) | `artifacts/eval-f09-aba7e14/REPORT.md` |
+| F09 | Keyboard link hints (Alt+F) | PASS at `01e75eb` (C21 run on `cef05b6`) | `dev/contracts/F09.md` (C01–C21) | `artifacts/eval-f09-01e75eb/REPORT.md` |
 | F10 | Private window (Ctrl+Shift+N, `--private`) | PASS at `13a4c03` | `dev/contracts/F10.md` | `artifacts/eval-r1-13a4c03/` |
 
 **F07.** It removes, for every origin of the site in history, open tabs or cookies, over https
@@ -100,13 +101,11 @@ tab closes, and the confirmation text, README, release notes and contract say so
 clear in 0.97 s at `aba7e14`. The 2,004-origin case (27.8 s before the pool) was not
 re-measured.
 
-**F09.** At `aba7e14` C01–C08 and C10–C21 pass, with the three rough edges of repair 1 fixed.
-**C09 does not pass as written:** badges on a 5,000-link page must be on screen within
-0.70 s; five runs on the headless software-rendered seat gave 686, 701, 705, 706 and 735 ms
-(median 705 ms; the pre-repair build: 727 ms; a 10-link page: 277 ms). F09 is past its repair
-cap (repair 1, then the "Wave 2" changes). The choices are the owner's: accept C09 as measured
-on a seat without a GPU, order one more performance round, or hold F09. Do not reword the
-contract to get a PASS. `dev/FEATURES.json` keeps F09 `in_progress` until then.
+**F09.** At `aba7e14` C09 (badges on a 5,000-link page within 0.70 s) measured 705 ms median on
+the seat without a GPU and F09 was past its repair cap. The review wave's two paint changes
+(`4ad024d`) brought it to 538 to 574 ms (median 557 ms), and the independent evaluation at
+`01e75eb` passes all 21 checks. One mismatch is left for the owner: C09's text says
+three-letter labels, and 816 badges need four. Do not reword the contract without the owner.
 
 Release notes: `docs/releases/v0.6.0.md`, rewritten for the whole branch on 2026-12-08 (uncommitted
 at the time of writing), with the README.

@@ -111,16 +111,16 @@
     {
       "id": "F09",
       "title": "Keyboard link hints",
-      "status": "in_progress",
+      "status": "done",
       "contract": "contracts/F09.md",
-      "code_revision": null,
+      "code_revision": "01e75eb",
       "evidence": [
         "artifacts/20261208_002211_c047546/",
         "artifacts/eval-f09-aba7e14/REPORT.md",
         "artifacts/eval-f09-aba7e14/aba7e14_results.json",
         "artifacts/eval-f09-01e75eb/REPORT.md"
       ],
-      "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab, Alt+Y copies the link. Repair 1 (013a0a3) fixed the six round-1 findings; a second round of changes (b670b68, 473b870, be41141) fixed the three rough edges, moved the overlay to the CSS top layer and added the yank mode. Independent evaluation on aba7e14: C01-C08 and C10-C21 pass; C09 (badges within 0.70 s on 5000 links) is not met as written: 686, 701, 705, 706 and 735 ms on the headless software-rendered seat (median 705 ms; pre-repair build 727 ms; a 10-link page 277 ms). Past the repair cap: accepting C09 as measured, another performance round, or holding F09 is the owner's decision. Not marked done until then. Re-evaluated independently on 01e75eb (2026-12-08) after the overlay host became a plain div (f05728c) and the popover was shown before the badges (4ad024d): C01-C20 pass, and five extra hostile-page checks pass (a page pre-defining nd-hints-root, div::before/::after CSS, Alt+Y on web, mail and javascript: links, keyboard back on the page). C09 now measures 538, 551, 557, 571 and 574 ms (median 557 ms) against the 700 ms limit, with 816 badges carrying four-letter labels where the contract's text says three. C21 (130% zoom against 0a736d4) was cut short at two runs of the new build (414 and 416 ms, host in the DOM after 54 and 55 ms) and one of the old (1147 ms), so it is unverified at this commit; a full run was requested and its result decides the status. src/hints.js is unchanged between 01e75eb and the v0.6.0 tag."
+      "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab, Alt+Y copies the link. Repair 1 (013a0a3) fixed the six round-1 findings; a second round of changes (b670b68, 473b870, be41141) fixed the three rough edges, moved the overlay to the CSS top layer and added the yank mode. Independent evaluation on aba7e14: C01-C08 and C10-C21 pass; C09 (badges within 0.70 s on 5000 links) is not met as written: 686, 701, 705, 706 and 735 ms on the headless software-rendered seat (median 705 ms; pre-repair build 727 ms; a 10-link page 277 ms). That was past the repair cap and left to the owner; the review wave's two paint changes then brought it under the limit. Re-evaluated independently on 01e75eb (2026-12-08) after the overlay host became a plain div (f05728c) and the popover was shown before the badges (4ad024d): C01-C20 pass, and five extra hostile-page checks pass (a page pre-defining nd-hints-root, div::before/::after CSS, Alt+Y on web, mail and javascript: links, keyboard back on the page). C09 now measures 538, 551, 557, 571 and 574 ms (median 557 ms) against the 700 ms limit, with 816 badges carrying four-letter labels where the contract's text says three. C21 (130% zoom, both builds, five alternating runs each, run on cef05b6 whose src/hints.js is identical): first painted badges after 399, 429, 419, 420 and 399 ms (median 419 ms) against 1177, 1116, 1038, 1178 and 1057 ms (median 1116 ms) for 0a736d4; host in the DOM after 52 to 65 ms, under the 100 ms limit. All 21 checks pass, so F09 is done. One mismatch with the contract's wording is left for the owner: C09 says three-letter labels, and 816 badges need four."
     },
     {
       "id": "F10",
