@@ -15,6 +15,7 @@
 #include <QJsonParseError>
 #include <QMimeData>
 #include <QProcess>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -1133,6 +1134,24 @@ QString Backend::clickAt(QQuickItem *item, qreal x, qreal y) {
     send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
     send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
     return QStringLiteral("clicked");
+}
+
+bool Backend::sendKey(QObject *webView, int key, int modifiers, const QString &text) {
+    auto *item = qobject_cast<QQuickItem *>(webView);
+    if (!item || !item->isVisible() || !item->window())
+        return false;
+    QQuickItem *input = pageInputItem(item);
+    if (!input)
+        return false;
+    const auto mods = static_cast<Qt::KeyboardModifiers>(modifiers);
+    const auto send = [&](QEvent::Type type) {
+        QKeyEvent event(type, key, mods, text);
+        event.setTimestamp(quint64(QDateTime::currentMSecsSinceEpoch()));
+        QCoreApplication::sendEvent(input, &event);
+    };
+    send(QEvent::KeyPress);
+    send(QEvent::KeyRelease);
+    return true;
 }
 
 bool Backend::openPrivateWindow(const QString &url) {

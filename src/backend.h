@@ -70,6 +70,9 @@ public:
     // "clicked", "noinput" when the view has no input item (the only case a caller may fall back
     // to a script click), or "refused" when the view is hidden or the point is outside it.
     Q_INVOKABLE QString clickAt(QQuickItem *item, qreal x, qreal y);
+    // Delivers a key press and release directly to a WebEngineView's own input item
+    // (used to replay keys typed during link-hint key-release drain).
+    Q_INVOKABLE bool sendKey(QObject *webView, int key, int modifiers, const QString &text);
     Q_INVOKABLE void toggleBookmark(const QString &title, const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);
     Q_INVOKABLE void copyText(const QString &text);

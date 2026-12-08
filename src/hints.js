@@ -185,6 +185,7 @@
             hints: [],
             chosen: null,
             host: null,
+            popoverShown: false,
             observer: null,
             reattached: 0,
             nonce: '',
@@ -530,9 +531,12 @@
     function showHostPopover(host) {
         try {
             host.popover = 'manual';
-            if (typeof host.showPopover === 'function')
+            if (typeof host.showPopover === 'function') {
                 host.showPopover();
+                return true;
+            }
         } catch (e) {}
+        return false;
     }
 
     function reposition() {
@@ -626,13 +630,20 @@
             return;
         const host = state.host;
         const root = document.documentElement;
-        if (root && host.parentNode === root)
+        let inTopLayer = true;
+        if (state.popoverShown) {
+            try {
+                inTopLayer = typeof host.matches === 'function' ? host.matches(':popover-open') : true;
+            } catch (e) {}
+        }
+        if (root && host.parentNode === root && inTopLayer)
             return;
         if (state.reattached < MAX_REATTACH && root) {
             state.reattached++;
             state.observer.disconnect();
-            root.appendChild(host);
-            showHostPopover(host);
+            if (host.parentNode !== root)
+                root.appendChild(host);
+            state.popoverShown = showHostPopover(host);
             state.observer.takeRecords();
             observeHost();
             scheduleReposition();
@@ -737,18 +748,23 @@
         // Single DOM write pass, promoted to the CSS Top Layer so page pointer-events:none
         // covers cannot paint above the badges and no forced layout read follows insertion.
         document.documentElement.appendChild(host);
-        showHostPopover(host);
+        const popoverShown = showHostPopover(host);
 
         state.phase = 'active';
         state.mode = mode;
         state.typed = '';
         state.hints = hints;
         state.host = host;
+        state.popoverShown = popoverShown;
         state.nonce = nonce;
         state.seq = seq;
         state.observer = new MutationObserver(onHostMutation);
         observeHost();
 
+        addTrackedListener(host, 'toggle', function (e) {
+            if (e && e.newState === 'closed' && (state.phase === 'active' || state.phase === 'chosen'))
+                onHostMutation();
+        });
         addTrackedListener(window, 'scroll', scheduleReposition, { capture: true, passive: true });
         addTrackedListener(window, 'resize', scheduleReposition, { passive: true });
         ctx.frameWindows.forEach((fw) => {

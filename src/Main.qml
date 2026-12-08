@@ -184,6 +184,10 @@ ApplicationWindow {
     property var hintsView: null
     property int hintsSeq: 0
     property var hintsPendingKeys: []
+    // Keys typed while a chosen hint waits for key-up drain, replayed once the hint commits.
+    property var hintsReplayQueue: []
+    property string hintsCommitKind: ""
+    property var hintsCommitView: null
     // A complete label waits for its key's release before it is committed.
     property bool hintsChosen: false
     property int hintsCommitSeq: -1
@@ -353,7 +357,10 @@ ApplicationWindow {
             finishSiteClear();
             return;
         }
-        siteClearPoolCount = Math.min(6, Math.max(1, Math.ceil(job.origins.length / 4)));
+        const want = Math.min(6, Math.max(1, Math.ceil(job.origins.length / 4)));
+        if (siteClearPoolCount > 0)
+            siteClearPoolCount = 0;
+        siteClearPoolCount = want;
     }
 
     function assignNextSiteClearOrigin(worker) {
@@ -693,6 +700,10 @@ ApplicationWindow {
             pageContextMenu.close();
             pageContextMenu.targetView = null;
         }
+        if (tabContextMenu.visible) {
+            tabContextMenu.close();
+            tabContextMenu.tabIndex = -1;
+        }
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
@@ -869,7 +880,7 @@ ApplicationWindow {
         // While a tab loads another site, view.url already names the destination but the old
         // page still runs. Its fill and save requests are dropped unless the document that
         // sent them (m.o, its own location.origin) is the site the tab shows.
-        if ((m.t === "need" || m.t === "save-ready") && (typeof m.o !== "string" || !vault.sameOrigin(m.o, pageUrl)))
+        if ((m.t === "need" || m.t === "save-masked") && (typeof m.o !== "string" || !vault.sameOrigin(m.o, pageUrl)))
             return;
         if (m.t === "need") {
             let js = vault.fillScript(m.o, m.user, !m.pw);
@@ -881,37 +892,34 @@ ApplicationWindow {
                 if (accounts.length > 1 && (view === activeView || isPopup === true))
                     accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts, isPopup: isPopup === true };
             }
-        } else if (m.t === "save-ready") {
+        } else if (m.t === "save-masked") {
             // A private window never offers to save a login.
             if (backend.privateSession)
                 return;
-            const expectedOrigin = m.o;
-            const expectedUrl = pageUrl;
-            // Pull credentials once from the isolated ApplicationWorld closure so passwords
-            // never appear in console.log / DevTools history.
-            view.runJavaScript("window.__ndTakePendingSave ? window.__ndTakePendingSave() : null",
-                               WebEngineScript.ApplicationWorld, function(p) {
-                if (!view || view.url === undefined || !p || typeof p.pass !== "string" || p.pass.length === 0)
-                    return;
-                if (typeof p.origin !== "string" || !vault.sameOrigin(p.origin, expectedOrigin))
-                    return;
-                const user = typeof p.user === "string" ? p.user : "";
-                const curMine = pendingLogin !== null && pendingLogin.view === view;
-                let state = vault.offerState(expectedUrl, user, p.pass);
-                if (state === "new" || state === "update") {
-                    pendingLogin = {
-                        view: view,
-                        url: expectedUrl,
-                        user: user,
-                        pass: p.pass,
-                        state: state,
-                        ready: false,
-                        navigated: view.url.toString() !== expectedUrl
-                    };
-                } else if (curMine) {
-                    pendingLogin = null;
-                }
-            });
+            if (typeof m.s !== "string" || typeof m.d !== "string")
+                return;
+            const raw = vault.unmaskPayload(m.s, m.d);
+            if (!raw || raw.length === 0)
+                return;
+            let p;
+            try { p = JSON.parse(raw); } catch (e) { return; }
+            if (!p || typeof p.pass !== "string" || p.pass.length === 0)
+                return;
+            const user = typeof p.user === "string" ? p.user : "";
+            let state = vault.offerState(pageUrl, user, p.pass);
+            if (state === "new" || state === "update") {
+                pendingLogin = {
+                    view: view,
+                    url: pageUrl,
+                    user: user,
+                    pass: p.pass,
+                    state: state,
+                    ready: false,
+                    navigated: false
+                };
+            } else if (mine) {
+                pendingLogin = null;
+            }
         } else if (mine && m.t === "gone") {
             pendingLogin = Object.assign({}, pendingLogin, { ready: true });
         } else if (mine && m.t === "stuck") {
@@ -1465,6 +1473,7 @@ ApplicationWindow {
         var status = res ? res.status : "inactive";
         var pageUrl = view.url.toString();
         var targetUrl = (res && res.url) || "";
+        var queuedReplay = hintsReplayQueue;
         // The page script cleared its overlay itself, or clears it once the click below arrives.
         resetHints(false);
         if (status === "openNewTab" && canOpenHintUrl(targetUrl, pageUrl)) {
@@ -1494,11 +1503,16 @@ ApplicationWindow {
             drainThenFocusPage();
             return;
         }
-        if (res.kind !== "point") {
+        const commitKind = res.kind === "point" ? "point" : "focus";
+        if (commitKind !== "point") {
             if (Object.keys(hintsHeld).length === 0) {
                 endHintDrain(false);
                 view.forceActiveFocus();
+                replayHintsQueue(view, commitKind, queuedReplay);
             } else {
+                hintsReplayQueue = queuedReplay;
+                hintsCommitKind = commitKind;
+                hintsCommitView = view;
                 drainThenFocusPage();
             }
             return;
@@ -1511,8 +1525,24 @@ ApplicationWindow {
         } else if (sent !== "clicked") {
             view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
             backend.notice(hintRefusal("offscreen"));
+            drainThenFocusPage();
+            return;
         }
+        hintsReplayQueue = queuedReplay;
+        hintsCommitKind = commitKind;
+        hintsCommitView = view;
         drainThenFocusPage();
+    }
+
+    function replayHintsQueue(view, kind, queue) {
+        if ((kind !== "focus" && kind !== "point") || !queue || queue.length === 0)
+            return;
+        if (!view || view !== activeView || view.crashed)
+            return;
+        for (let i = 0; i < queue.length; ++i) {
+            const item = queue[i];
+            backend.sendKey(view, item.key, item.modifiers, item.text);
+        }
     }
 
     // Ends the hints session without touching the keyboard focus.
@@ -1526,6 +1556,9 @@ ApplicationWindow {
         hintsCount = 0;
         hintsPrefix = "";
         hintsPendingKeys = [];
+        hintsReplayQueue = [];
+        hintsCommitKind = "";
+        hintsCommitView = null;
         hintsView = null;
         hintReleaseTimer.stop();
         if (clearPage && v && wasActive && !v.crashed)
@@ -1558,12 +1591,22 @@ ApplicationWindow {
     }
 
     function endHintDrain(refocusPage) {
+        const replayKind = hintsCommitKind;
+        const replayView = hintsCommitView;
+        const replayQueue = hintsReplayQueue;
         hintsDraining = false;
         hintsHeld = ({});
+        hintsReplayQueue = [];
+        hintsCommitKind = "";
+        hintsCommitView = null;
         if (!hintsActive)
             hintReleaseTimer.stop();
-        if (refocusPage)
-            Qt.callLater(focusPage);
+        if (refocusPage) {
+            Qt.callLater(function() {
+                focusPage();
+                replayHintsQueue(replayView, replayKind, replayQueue);
+            });
+        }
     }
 
     function permissionLabel(type) {
@@ -1916,9 +1959,12 @@ ApplicationWindow {
     ThemedMenu {
         id: tabContextMenu
         property int tabIndex: -1
+        property int openTick: 0
         readonly property bool tabValid: tabIndex >= 0 && tabIndex < tabsModel.count
-        readonly property bool tabMuted: tabValid ? tabsModel.get(tabIndex).muted === true : false
-        readonly property bool tabUnloaded: tabValid ? tabsModel.get(tabIndex).unloaded === true : false
+        readonly property bool tabMuted: openTick >= 0 && tabValid ? tabsModel.get(tabIndex).muted === true : false
+        readonly property bool tabUnloaded: openTick >= 0 && tabValid ? tabsModel.get(tabIndex).unloaded === true : false
+        onAboutToShow: openTick++
+        onClosed: Qt.callLater(function() { if (!tabContextMenu.visible) tabContextMenu.tabIndex = -1; })
 
         ThemedMenuItem {
             text: "Duplicate Tab"
@@ -2005,9 +2051,11 @@ ApplicationWindow {
                     acceptedButtons: Qt.LeftButton
                     acceptedModifiers: Qt.ControlModifier
                     onTapped: {
-                        folderEntry.openedInNewTab = true;
+                        const entry = folderEntry;
+                        entry.openedInNewTab = true;
                         bookmarkFolderMenu.close();
-                        newTab(folderEntry.modelData.url);
+                        newTab(entry.modelData.url);
+                        Qt.callLater(function() { if (entry) entry.openedInNewTab = false; });
                     }
                 }
             }
@@ -2168,16 +2216,31 @@ ApplicationWindow {
             // draining or after commit is not swallowed into hintsHeld and never prolongs the drain.
             if (!event.isAutoRepeat && !isModifier && hintsActive && !hintsChosen)
                 hintsHeld[event.key] = true;
-            if (hintsDraining && !hintsActive) {
-                if (hintsHeld[event.key])
+            if (hintsChosen || hintsDraining) {
+                if (hintsHeld[event.key]) {
                     event.accepted = true;
+                    return;
+                }
+                const hasShortcutMod = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0;
+                if (!event.isAutoRepeat && !isModifier && !hasShortcutMod && event.key !== Qt.Key_Escape) {
+                    const isReplayable = (event.text && event.text.length > 0)
+                        || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete
+                        || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                        || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+                        || event.key === Qt.Key_Space
+                        || event.key === Qt.Key_Left || event.key === Qt.Key_Right
+                        || event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                        || event.key === Qt.Key_Home || event.key === Qt.Key_End;
+                    if (isReplayable) {
+                        event.accepted = true;
+                        if (hintsReplayQueue.length < 16)
+                            hintsReplayQueue = hintsReplayQueue.concat([{ key: event.key, modifiers: event.modifiers, text: event.text }]);
+                    }
+                }
                 return;
             }
-            if (!hintsActive || hintsChosen) {
-                if (hintsHeld[event.key])
-                    event.accepted = true;
+            if (!hintsActive)
                 return;
-            }
             // Browser shortcuts using Ctrl, Alt or Meta stay active.
             if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
                 return;
@@ -2207,7 +2270,7 @@ ApplicationWindow {
             if (!hintsActive && !hintsDraining)
                 return;
             if (!hintsHeld[event.key]) {
-                if (hintsActive && !hintsChosen)
+                if (hintsActive || hintsDraining)
                     event.accepted = true;
                 return;
             }
@@ -3632,11 +3695,11 @@ ApplicationWindow {
                             property bool discarded: false
                             onVisibleChanged: {
                                 if (visible) {
+                                    discarded = false;
                                     if (deferredLoad) {
                                         deferredLoad = false;
                                         url = model.url;
                                     }
-                                    discarded = false;
                                     if (index < tabsModel.count && model.unloaded)
                                         tabsModel.setProperty(index, "unloaded", false);
                                 }
@@ -4807,6 +4870,7 @@ ApplicationWindow {
             id: clearerView
             property string waitingFor: ""
             property int jobSeq: -1
+            property bool alive: true
             visible: false
             width: 1
             height: 1
@@ -4825,7 +4889,11 @@ ApplicationWindow {
                 workerWatchdog.stop();
             }
 
-            Component.onCompleted: Qt.callLater(function() { appWindow.assignNextSiteClearOrigin(clearerView); })
+            Component.onCompleted: Qt.callLater(function() {
+                if (clearerView && clearerView.alive)
+                    appWindow.assignNextSiteClearOrigin(clearerView);
+            })
+            Component.onDestruction: alive = false
 
             onTitleChanged: {
                 if (waitingFor.length > 0 && title === waitingFor) {

@@ -12,6 +12,7 @@
 
 #include <QClipboard>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -570,7 +571,7 @@ void adblockChecks() {
         checkEq(AdBlocker::blockedDomain(tracker), tracker, QString("bundled tracker blocked: %1").arg(tracker));
     }
     for (const char *safe : {"github.com", "google.com", "accounts.google.com", "stripe.com",
-                             "cloudflare.com", "youtube.com", "example.com"}) {
+                             "cloudflare.com", "youtube.com", "example.com", "yottaa.net"}) {
         checkEq(AdBlocker::blockedDomain(safe), "", QString("core site/auth/CDN not blocked: %1").arg(safe));
     }
 
@@ -877,6 +878,47 @@ void vaultChecks(const QString &dataDir) {
         }
         check(classesOk, "generatePassword guarantees upper, lower, digit and symbol classes");
         check(seenPw.size() == 25, "generatePassword produces distinct random passwords");
+
+        // Vault::unmaskPayload: SHA-256 CTR unmasking (ASCII, non-ASCII UTF-8, >64-byte multi-block, tamper/mismatch).
+        auto maskWith = [](const QString &nonce, const QString &saltHex, const QString &plainStr) -> QString {
+            QByteArray bytes = plainStr.toUtf8();
+            const QByteArray prefix = nonce.toUtf8() + ':' + saltHex.toUtf8() + ':';
+            for (qsizetype off = 0, counter = 0; off < bytes.size(); off += 32, ++counter) {
+                const QByteArray block = QCryptographicHash::hash(prefix + QByteArray::number(counter), QCryptographicHash::Sha256);
+                const qsizetype n = std::min<qsizetype>(32, bytes.size() - off);
+                for (qsizetype i = 0; i < n; ++i)
+                    bytes[off + i] = static_cast<char>(bytes[off + i] ^ block[i]);
+            }
+            return QString::fromLatin1(bytes.toBase64());
+        };
+        const QString salt = "0123456789abcdef0123456789abcdef";
+        const QString shortJson = R"({"user":"alice","pass":"s3cr3t!"})";
+        const QString shortB64 = maskWith(v->nonce(), salt, shortJson);
+        check(!shortB64.contains("s3cr3t!"), "masked save payload does not contain plaintext password");
+        checkEq(v->unmaskPayload(salt, shortB64), shortJson, "unmaskPayload round-trips ASCII payload");
+
+        // Multi-block (>64 bytes) + multi-byte UTF-8 characters (accented, CJK, 4-byte emoji).
+        const QString longUtf8Json = QString::fromUtf8(
+            "{\"user\":\"\xC3\xA9lise@\xE6\x9D\xB1\xE4\xBA\xAC.example\",\"pass\":\"p\xC3\xA4ssw\xC3\xB6rd\xF0\x9F\x94\x90"
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-extra-block-padding!\"}");
+        check(longUtf8Json.toUtf8().size() > 96, "UTF-8 multi-block payload spans >3 SHA-256 blocks");
+        const QString longB64 = maskWith(v->nonce(), salt, longUtf8Json);
+        checkEq(v->unmaskPayload(salt, longB64), longUtf8Json,
+                "unmaskPayload round-trips multi-block non-ASCII UTF-8 payload");
+
+        // Wrong salt or wrong nonce must garble the output (never recover plaintext).
+        const QString wrongSaltOut = v->unmaskPayload("fedcba9876543210fedcba9876543210", longB64);
+        check(wrongSaltOut != longUtf8Json && !wrongSaltOut.contains("extra-block-padding"),
+              "unmaskPayload with wrong salt does not recover plaintext");
+        auto otherVault = Vault::openWithKey(dataDir + "/check-other.vault", key, true);
+        const QString wrongNonceOut = otherVault->unmaskPayload(salt, longB64);
+        check(wrongNonceOut != longUtf8Json && !wrongNonceOut.contains("extra-block-padding"),
+              "unmaskPayload with wrong nonce does not recover plaintext");
+
+        // Invalid base64 / empty inputs return empty string.
+        checkEq(v->unmaskPayload("", shortB64), "", "unmaskPayload rejects empty salt");
+        checkEq(v->unmaskPayload(salt, ""), "", "unmaskPayload rejects empty payload");
+        checkEq(v->unmaskPayload(salt, "!!!not-valid-base64!!!"), "", "unmaskPayload rejects invalid base64");
     }
     {
         QFile f(vaultPath);

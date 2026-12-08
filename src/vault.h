@@ -52,6 +52,8 @@ public:
 
     // True when both are http(s) URLs or origins with the same scheme, host and port.
     Q_INVOKABLE bool sameOrigin(const QString &a, const QString &b) const;
+    // Unmasks a save-masked payload sent by login.js using a SHA-256 CTR keystream keyed by m_nonce + saltHex.
+    Q_INVOKABLE QString unmaskPayload(const QString &saltHex, const QString &b64) const;
     // Generates a cryptographically strong random password (clamped to 12..64 chars) with at least
     // one uppercase letter, lowercase letter, digit and symbol.
     Q_INVOKABLE QString generatePassword(int length = 20) const;

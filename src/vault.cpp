@@ -1,5 +1,6 @@
 #include "vault.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -342,6 +343,33 @@ int Vault::nextId() const {
 bool Vault::sameOrigin(const QString &a, const QString &b) const {
     const QString origin = originOf(a);
     return !origin.isEmpty() && origin == originOf(b);
+}
+
+QString Vault::unmaskPayload(const QString &saltHex, const QString &b64) const {
+    if (m_nonce.isEmpty() || saltHex.isEmpty() || saltHex.size() > 128 || b64.isEmpty())
+        return QString();
+    const auto decoded = QByteArray::fromBase64Encoding(b64.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded)
+        return QString();
+    QByteArray plain = decoded.decoded;
+    if (plain.isEmpty() || plain.size() > 65536) {
+        cleanse(plain);
+        return QString();
+    }
+    QByteArray prefix = m_nonce.toUtf8() + ':' + saltHex.toUtf8() + ':';
+    for (qsizetype offset = 0, counter = 0; offset < plain.size(); offset += 32, ++counter) {
+        QByteArray input = prefix + QByteArray::number(counter);
+        QByteArray block = QCryptographicHash::hash(input, QCryptographicHash::Sha256);
+        cleanse(input);
+        const qsizetype n = std::min<qsizetype>(32, plain.size() - offset);
+        for (qsizetype i = 0; i < n; ++i)
+            plain[offset + i] = static_cast<char>(plain[offset + i] ^ block[i]);
+        cleanse(block);
+    }
+    cleanse(prefix);
+    const QString result = QString::fromUtf8(plain);
+    cleanse(plain);
+    return result;
 }
 
 QString Vault::generatePassword(int length) const {
