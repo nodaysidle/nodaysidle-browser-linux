@@ -339,12 +339,11 @@ int main(int argc, char *argv[]) {
 
     QObject::connect(&server, &QLocalServer::newConnection, &windows, [&server, &backend, &windows] {
       while (auto *socket = server.nextPendingConnection()) {
-        socket->write("nodaysidle 2\n");
-        socket->flush();
         auto buffer = std::make_shared<QByteArray>();
         auto collected = std::make_shared<QStringList>();
         auto wantNewWindow = std::make_shared<bool>(false);
         auto sawFirstLine = std::make_shared<bool>(false);
+        auto finished = std::make_shared<bool>(false);
         constexpr int maxUrls = 50;
         constexpr qsizetype maxBuffer = 64 * 1024;
         const auto takeLine = [&backend, collected, wantNewWindow, sawFirstLine](const QByteArray &line) {
@@ -363,7 +362,7 @@ int main(int argc, char *argv[]) {
                 return;
             collected->append(url);
         };
-        QObject::connect(socket, &QLocalSocket::readyRead, &windows, [socket, buffer, takeLine] {
+        const auto drain = [socket, buffer, takeLine] {
             buffer->append(socket->readAll());
             if (buffer->size() > maxBuffer) {
                 buffer->clear();
@@ -377,14 +376,28 @@ int main(int argc, char *argv[]) {
                 if (!line.isEmpty())
                     takeLine(line);
             }
-        });
-        QObject::connect(socket, &QLocalSocket::disconnected, &windows, [socket, buffer, collected, wantNewWindow, takeLine, &windows] {
+        };
+        const auto finish = [socket, buffer, collected, wantNewWindow, finished, drain, takeLine, &windows] {
+            if (*finished)
+                return;
+            *finished = true;
+            drain();
             const QByteArray rest = buffer->trimmed();
             if (!rest.isEmpty())
                 takeLine(rest);
             windows.openUrls(*collected, *wantNewWindow || collected->isEmpty());
             socket->deleteLater();
-        });
+        };
+        // Connect before writing the greeting: a fast client that sends its URL and closes
+        // immediately can otherwise transition to UnconnectedState before the slots attach.
+        QObject::connect(socket, &QLocalSocket::readyRead, &windows, drain);
+        QObject::connect(socket, &QLocalSocket::disconnected, &windows, finish);
+        socket->write("nodaysidle 2\n");
+        socket->flush();
+        if (socket->bytesAvailable() > 0)
+            drain();
+        if (socket->state() == QLocalSocket::UnconnectedState)
+            finish();
       }
     });
 
