@@ -431,9 +431,14 @@ QByteArray AdBlocker::cosmeticStylesheet(const QUrl &frameUrl, const QUrl &topUr
 }
 
 void CosmeticSchemeHandler::requestStarted(QWebEngineUrlRequestJob *job) {
+    const QUrlQuery query(job->requestUrl());
+    const QString key = query.queryItemValue(QStringLiteral("k"), QUrl::FullyDecoded);
+    if (m_token.isEmpty() || key != m_token) {
+        job->fail(QWebEngineUrlRequestJob::RequestDenied);
+        return;
+    }
     const QUrl initiator = job->initiator();
     QUrl topUrl;
-    const QUrlQuery query(job->requestUrl());
     const QString topParam = query.queryItemValue(QStringLiteral("top"), QUrl::FullyDecoded);
     if (!topParam.isEmpty()) {
         const QUrl parsed(topParam);
@@ -442,7 +447,10 @@ void CosmeticSchemeHandler::requestStarted(QWebEngineUrlRequestJob *job) {
             topUrl = parsed;
     }
     const QByteArray css = m_blocker ? m_blocker->cosmeticStylesheet(initiator, topUrl) : QByteArray();
-    job->setAdditionalResponseHeaders({{QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")}});
+    job->setAdditionalResponseHeaders({
+        {QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")},
+        {QByteArrayLiteral("Access-Control-Allow-Origin"), QByteArrayLiteral("*")},
+    });
     auto *buf = new QBuffer(job);
     buf->setData(css);
     buf->open(QIODevice::ReadOnly);

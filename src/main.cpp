@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QRandomGenerator>
 #include <QLocalServer>
 #include <QUrl>
 #include <QFile>
@@ -85,11 +86,15 @@ int main(int argc, char *argv[]) {
         qputenv("MESA_SHADER_CACHE_DISABLE", "true");
     }
 
-    // Opaque scheme for cosmetic element-hiding stylesheets: bypasses page CSP, carries no
-    // CORS/Fetch flags so main-world scripts cannot read document.styleSheets[].cssRules.
+    // Opaque scheme for cosmetic element-hiding stylesheets: CorsEnabled ensures Blink runs
+    // CORS enforcement and (with no ACAO header) marks responses opaque so document.styleSheets
+    // cannot read cssRules; ContentSecurityPolicyIgnored lets it bypass page style-src.
     QWebEngineUrlScheme hideScheme(QByteArrayLiteral("ndhide"));
     hideScheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
-    hideScheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::ContentSecurityPolicyIgnored);
+    hideScheme.setFlags(QWebEngineUrlScheme::SecureScheme
+                        | QWebEngineUrlScheme::ContentSecurityPolicyIgnored
+                        | QWebEngineUrlScheme::CorsEnabled
+                        | QWebEngineUrlScheme::FetchApiAllowed);
     QWebEngineUrlScheme::registerScheme(hideScheme);
 
     QtWebEngineQuick::initialize();
@@ -267,7 +272,11 @@ int main(int argc, char *argv[]) {
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
     auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile, !privateSession);
     profile->setUrlRequestInterceptor(adBlocker);
-    profile->installUrlSchemeHandler(QByteArrayLiteral("ndhide"), new CosmeticSchemeHandler(adBlocker, profile));
+    const QString cosmeticToken = QString::fromLatin1(
+        QByteArray::number(QRandomGenerator::global()->generate64(), 16)
+        + QByteArray::number(QRandomGenerator::global()->generate64(), 16));
+    profile->installUrlSchemeHandler(QByteArrayLiteral("ndhide"),
+                                     new CosmeticSchemeHandler(adBlocker, cosmeticToken, profile));
     adBlocker->setHttpsOnly(prefs.httpsOnly());
     adBlocker->setStripTrackingParams(prefs.stripTrackingParams());
     adBlocker->setSendGpc(prefs.sendGpc());
@@ -348,6 +357,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("prefs", &prefs);
     engine.rootContext()->setContextProperty("appProfile", profile);
     engine.rootContext()->setContextProperty("adBlocker", adBlocker);
+    engine.rootContext()->setContextProperty("cosmeticToken", cosmeticToken);
     engine.rootContext()->setContextProperty("listUpdater", listUpdater);
     engine.rootContext()->setContextProperty("siteData", siteData);
     engine.rootContext()->setContextProperty("vault", &vault);

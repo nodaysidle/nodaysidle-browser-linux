@@ -56,6 +56,9 @@ ApplicationWindow {
         runsOnSubFrames: false,
         sourceCode: backend.readResource(":/hints.js")
     }]
+    // shortcut: Qt6WebEngine has no public user-origin stylesheet API, so adoptedStyleSheets
+    // keeps the hiding rules out of document.styleSheets and the DOM before first paint;
+    // upgrade if QtWebEngine exposes WebDocument::InsertStyleSheet.
     readonly property var cosmeticScripts: [{
         name: "nd-cosmetic",
         injectionPoint: WebEngineScript.DocumentCreation,
@@ -64,10 +67,9 @@ ApplicationWindow {
         sourceCode: "(function(){var p=location.protocol;if(p!=='http:'&&p!=='https:')return;"
             + "var t='';try{if(location.ancestorOrigins&&location.ancestorOrigins.length)"
             + "t='&top='+encodeURIComponent(location.ancestorOrigins[location.ancestorOrigins.length-1]);}catch(e){}"
-            + "var l=document.createElement('link');l.rel='stylesheet';"
-            + "l.href='ndhide://sheet/?t='+Date.now()+t;"
-            + "var r=document.head||document.documentElement;if(r)r.appendChild(l);"
-            + "else document.addEventListener('DOMContentLoaded',function(){var x=document.head||document.documentElement;if(x)x.appendChild(l);},{once:true});})();"
+            + "try{var x=new XMLHttpRequest();x.open('GET','ndhide://sheet/?k=" + cosmeticToken + "&t='+Date.now()+t,false);x.send();"
+            + "if(x.status===200&&x.responseText){var s=new CSSStyleSheet();s.replaceSync(x.responseText);"
+            + "document.adoptedStyleSheets=[...document.adoptedStyleSheets,s];}}catch(e){}})();"
     }]
     readonly property var pageScripts: chromeAppScripts.concat(loginScripts, hintsScripts, cosmeticScripts)
     readonly property string hintsSource: backend.readResource(":/hints.js")

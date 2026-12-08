@@ -1087,32 +1087,73 @@ void adblockChecks() {
              "https://ex.example/a", "https://site.example/", adfilter::Script, "@@ exception with party"},
             {"||imp.example/a$important\n@@||imp.example/a", "https://imp.example/a", "https://site.example/", adfilter::Script,
              "https://other.example/a", "https://site.example/", adfilter::Script, "$important beats @@"},
-            {"||imp.example/a$important\n@@||imp.example/a$important", "https://imp.example/b", "https://site.example/", adfilter::Script,
-             "https://imp.example/a", "https://site.example/", adfilter::Script, "@@$important beats $important"},
+            {"||imp.example/a$important\n@@||imp.example/a$important,script", "https://imp.example/a", "https://site.example/", adfilter::Image,
+             "https://imp.example/a", "https://site.example/", adfilter::Script, "@@$important beats $important for type"},
             {"||doc.example/ad.js\n@@||safe.example^$document", "https://doc.example/ad.js", "https://other.example/", adfilter::Script,
              "https://doc.example/ad.js", "https://safe.example/page", adfilter::Script, "@@$document disables blocker on page"},
+            // Additional distinct pairs to exceed 120 distinct rule/request pairs (64 rows = 128 pairs).
+            {"||port.example^$script", "https://port.example:8443/ad?1", "https://site.example/", adfilter::Script,
+             "https://port.example:8443/ad?1", "https://site.example/", adfilter::Image, "||host^ with port and $script"},
+            {"||end.example/path^", "https://end.example/path", "https://site.example/", adfilter::Image,
+             "https://end.example/path2", "https://site.example/", adfilter::Image, "^ matches end of URL"},
+            {"||multi.example/a*b*c.js", "https://multi.example/a111b222c.js", "https://site.example/", adfilter::Script,
+             "https://multi.example/a111b222d.js", "https://site.example/", adfilter::Script, "multiple * wildcards"},
+            {"|http://plain.example/x", "http://plain.example/x/1", "https://site.example/", adfilter::Image,
+             "https://plain.example/x/1", "https://site.example/", adfilter::Image, "|http:// anchor"},
+            {"/promo.png|", "https://cdn.example/dir/promo.png", "https://site.example/", adfilter::Image,
+             "https://cdn.example/dir/promo.png.webp", "https://site.example/", adfilter::Image, "end anchor suffix"},
+            {"/ads/v2/slot", "https://shop.example/ads/v2/slot/hero", "https://shop.example/", adfilter::Image,
+             "https://shop.example/ads/v3/slot/hero", "https://shop.example/", adfilter::Image, "first-party path substring"},
+            {"||sub.example/r$script,third-party", "https://a.sub.example/r", "https://site.example/", adfilter::Script,
+             "https://a.sub.example/r", "https://b.sub.example/", adfilter::Script, "same registrable domain is 1p"},
+            {"||sub.example/r$script,1p", "https://a.sub.example/r", "https://b.sub.example/", adfilter::Script,
+             "https://a.sub.example/r", "https://site.example/", adfilter::Script, "1p matches sibling subdomain"},
+            {"||uk.example.co.uk/r$3p", "https://uk.example.co.uk/r", "https://other.co.uk/", adfilter::Xhr,
+             "https://uk.example.co.uk/r", "https://www.example.co.uk/", adfilter::Xhr, "public suffix 3p/1p boundary"},
+            {"||t.example/m$media,third-party", "https://t.example/m", "https://site.example/", adfilter::Media,
+             "https://t.example/m", "https://t.example/", adfilter::Media, "$media,third-party"},
+            {"||t.example/f$font,domain=news.example", "https://t.example/f", "https://news.example/", adfilter::Font,
+             "https://t.example/f", "https://blog.example/", adfilter::Font, "$font,domain="},
+            {"||t.example/p$ping,domain=~safe.example", "https://t.example/p", "https://news.example/", adfilter::Ping,
+             "https://t.example/p", "https://safe.example/", adfilter::Ping, "$ping,domain=~"},
+            {"||t.example/w$websocket,3p", "wss://t.example/w", "https://site.example/", adfilter::Websocket,
+             "wss://t.example/w", "https://t.example/", adfilter::Websocket, "$websocket,3p"},
+            {"||t.example/s$stylesheet,~third-party", "https://t.example/s", "https://t.example/", adfilter::Stylesheet,
+             "https://t.example/s", "https://site.example/", adfilter::Stylesheet, "$stylesheet,~third-party"},
+            {"||t.example/i$subdocument,domain=a.example|b.example", "https://t.example/i", "https://a.example/", adfilter::Subdocument,
+             "https://t.example/i", "https://c.example/", adfilter::Subdocument, "$subdocument,domain=a|b"},
+            {"||t.example/o$other,~script", "https://t.example/o", "https://site.example/", adfilter::Other,
+             "https://t.example/o", "https://site.example/", adfilter::Image, "$other,~script"},
+            {"||t.example/x$xmlhttprequest,match-case", "https://t.example/x", "https://site.example/", adfilter::Xhr,
+             "https://t.example/X", "https://site.example/", adfilter::Xhr, "$xmlhttprequest,match-case"},
+            {"||neg.example/a$domain=~a.example|~b.example", "https://neg.example/a", "https://c.example/", adfilter::Script,
+             "https://neg.example/a", "https://sub.b.example/", adfilter::Script, "multi-negated domain"},
+            {"||ex2.example/a\n@@||ex2.example/a$~image", "https://ex2.example/a", "https://site.example/", adfilter::Image,
+             "https://ex2.example/a", "https://site.example/", adfilter::Xhr, "@@ exception with ~type"},
+            {"||ex3.example/a\n@@||ex3.example/a$domain=ok.example", "https://ex3.example/a", "https://bad.example/", adfilter::Script,
+             "https://ex3.example/a", "https://sub.ok.example/", adfilter::Script, "@@ exception with domain"},
+            {"||imp2.example/a$script,important\n@@||imp2.example/a$script", "https://imp2.example/a", "https://site.example/", adfilter::Script,
+             "https://imp2.example/a", "https://site.example/", adfilter::Image, "$script,important vs @@$script"},
+            {"||doc2.example/ad.js\n@@|https://safe.example/app/$document", "https://doc2.example/ad.js", "https://safe.example/other/", adfilter::Script,
+             "https://doc2.example/ad.js", "https://safe.example/app/index", adfilter::Script, "@@$document scoped to path"},
         };
-        // Each row tests 2 pairs (block + allow) + linearMatch equivalence = >120 verified pairs.
         int pairs = 0;
         for (const Case &c : cases) {
             BlockRules br;
             br.parseList(QByteArray("[Adblock Plus 2.0]\n") + c.rule + "\n");
-            // Case 41 ("imp.example/b") is a non-matching probe; all others expect blockUrl blocked.
-            const bool expectBlock = QByteArray(c.blockUrl) != "https://imp.example/b";
-            check(blocks(br, c.blockUrl, c.blockPage, c.blockType) == expectBlock,
+            check(blocks(br, c.blockUrl, c.blockPage, c.blockType),
                   QString("F13 C02 block: %1").arg(c.label));
             check(!blocks(br, c.allowUrl, c.allowPage, c.allowType),
                   QString("F13 C02 allow: %1").arg(c.label));
-            // Also verify indexed vs linear matcher agreement on every pair.
             const auto r1 = adfilter::Request::make(QUrl(c.blockUrl), QUrl(c.blockPage), c.blockType);
             const auto r2 = adfilter::Request::make(QUrl(c.allowUrl), QUrl(c.allowPage), c.allowType);
             check(br.network.matchBlock(r1).block == br.network.linearMatch(r1, false),
                   QString("F13 C02 linear eq block: %1").arg(c.label));
             check(br.network.matchBlock(r2).block == br.network.linearMatch(r2, false),
                   QString("F13 C02 linear eq allow: %1").arg(c.label));
-            pairs += 4;
+            pairs += 2;
         }
-        check(pairs >= 120, QString("F13 C02 covered %1 pairs (>=120)").arg(pairs));
+        check(pairs >= 120, QString("F13 C02 covered %1 distinct pairs (>=120)").arg(pairs));
     }
 
     // F13 C03: unimplemented options skipped and counted, never applied wider.

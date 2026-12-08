@@ -200,16 +200,17 @@ private:
     std::atomic<bool> m_notifyPending{false};
 };
 
-// Serves per-host cosmetic hiding stylesheets over the opaque "ndhide://" scheme.
-// Without CorsEnabled/FetchApiAllowed, page scripts cannot read document.styleSheets[].cssRules.
+// Serves per-host cosmetic hiding stylesheets over "ndhide://" to the isolated-world script.
+// Requests must carry the per-run secret token so main-world page scripts cannot fetch the list.
 class CosmeticSchemeHandler : public QWebEngineUrlSchemeHandler {
     Q_OBJECT
 public:
-    explicit CosmeticSchemeHandler(AdBlocker *blocker, QObject *parent = nullptr)
-        : QWebEngineUrlSchemeHandler(parent), m_blocker(blocker) {}
+    CosmeticSchemeHandler(AdBlocker *blocker, QString token, QObject *parent = nullptr)
+        : QWebEngineUrlSchemeHandler(parent), m_blocker(blocker), m_token(std::move(token)) {}
 
     void requestStarted(QWebEngineUrlRequestJob *job) override;
 
 private:
     AdBlocker *m_blocker;
+    QString m_token;
 };
