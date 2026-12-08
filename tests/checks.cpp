@@ -2045,6 +2045,82 @@ void historyWriteChecks(const QString &dataDir) {
     reset();
 }
 
+// --- History Undo goes back more than one clear (F11) -----------------------------------------
+
+void historyUndoChecks(const QString &dataDir) {
+    const auto urls = [](const QVariantList &rows) {
+        QStringList out;
+        for (const QVariant &row : rows)
+            out << row.toMap()["url"].toString();
+        return out;
+    };
+    const auto allBytes = [&]() {
+        QByteArray bytes;
+        for (const QByteArray &content : snapshot(dataDir))
+            bytes += content;
+        return bytes;
+    };
+    {
+        Backend b;
+        b.clearHistory();
+        b.flushHistory();
+        check(!b.canUndoClearHistory(), "nothing to undo before a clear that removed something");
+        b.undoClearHistory();
+        check(b.searchHistory("", 10).isEmpty(), "undo with nothing cleared does nothing");
+
+        b.recordVisit("https://first.example/", "First");
+        b.recordVisit("https://second.example/", "Second");
+        b.clearHistory();
+        b.recordVisit("https://page.example/", "Page");
+        b.clearHistory();
+        b.flushHistory();
+        check(b.searchHistory("", 10).isEmpty(), "two clears leave the history empty");
+        check(!allBytes().contains("first.example") && !allBytes().contains("page.example"),
+              "nothing cleared is on disk after the clears");
+
+        check(b.canUndoClearHistory(), "the offer to undo is there after a clear");
+        b.undoClearHistory();
+        check(b.canUndoClearHistory(), "and after the first undo, with one clear left");
+        QStringList got = urls(b.searchHistory("", 10));
+        check(got == QStringList{"https://page.example/"}, "the first undo brings back the page cleared last: " + got.join(" "));
+        b.undoClearHistory();
+        got = urls(b.searchHistory("", 10));
+        check(got == QStringList({"https://page.example/", "https://second.example/", "https://first.example/"}),
+              "the second undo brings back the first clear's entries before the page: " + got.join(" "));
+        check(!b.canUndoClearHistory(), "no offer once every clear is undone");
+        b.undoClearHistory();
+        check(urls(b.searchHistory("", 10)) == got, "a third undo does nothing");
+        b.flushHistory();
+        check(urls(historyFromFile(dataDir)) == QStringList({"https://first.example/", "https://second.example/",
+                                                             "https://page.example/"}),
+              "the file holds the restored history in order");
+
+        // Clearing an empty history again adds no level; a level is added by each clear that removed something.
+        b.clearHistory();
+        b.clearHistory();
+        b.recordVisit("https://later.example/", "Later");
+        b.clearHistory();
+        b.undoClearHistory();
+        b.undoClearHistory();
+        check(b.searchHistory("", 10).size() == 4,
+              QString("clear, clear, visit, clear, undo, undo restores all four, got %1").arg(b.searchHistory("", 10).size()));
+        b.undoClearHistory();
+        check(b.searchHistory("", 10).size() == 4, "no level was added by the clear of an empty history");
+        b.clearHistory();
+        b.flushHistory();
+    }
+    QFile::remove(dataDir + "/history.json");
+
+    {
+        Backend b(true);
+        b.recordVisit("https://private-undo.example/", "Private");
+        b.clearHistory();
+        b.undoClearHistory();
+        check(b.searchHistory("", 10).isEmpty() && !b.canUndoClearHistory(), "a private window has nothing to undo");
+    }
+    QFile::remove(dataDir + "/history.json");
+}
+
 // --- Importer (CSV parsing + active SQLite WAL read) ---------------------------------
 
 void importerChecks(const QString &dataDir) {
@@ -2239,6 +2315,7 @@ int main(int argc, char **argv) {
     importedHistoryChecks(dataDir);
     historySearchEquivalenceChecks(dataDir);
     historyWriteChecks(dataDir);
+    historyUndoChecks(dataDir);
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)

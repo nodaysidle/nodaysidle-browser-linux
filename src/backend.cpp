@@ -510,10 +510,11 @@ QVariantList Backend::suggest(const QString &query, int limit) {
 }
 
 void Backend::clearHistory() {
-    // Keep the list in memory so the toast's Undo can put it back. Clearing an empty history
-    // again leaves the backup alone, or that Undo would restore nothing.
-    if (!m_history.isEmpty())
-        m_historyBackup = m_history;
+    // Each clear that removes something is one level of Undo; clearing an empty history adds none.
+    if (!m_history.isEmpty()) {
+        m_historyUndo.append(m_history);
+        emit historyUndoChanged();
+    }
     m_history.clear();
     historyReplaced();
     m_historyDirty = true;
@@ -521,16 +522,16 @@ void Backend::clearHistory() {
 }
 
 void Backend::undoClearHistory() {
-    if (m_historyBackup.isEmpty())
+    if (m_historyUndo.isEmpty())
         return;
-    // Pages visited since the clear are newer than anything in the backup: keep them after it.
-    m_history = m_historyBackup + m_history;
-    m_historyBackup.clear();
+    // Pages visited since the clear are newer than anything it removed: keep them after it.
+    m_history = m_historyUndo.takeLast() + m_history;
     if (m_history.size() > maxHistoryEntries)
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     historyReplaced();
     m_historyDirty = true;
     saveHistoryAsync();
+    emit historyUndoChanged();
 }
 
 QString Backend::homeUrl() const {

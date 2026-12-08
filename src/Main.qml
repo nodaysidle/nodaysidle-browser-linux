@@ -480,7 +480,12 @@ ApplicationWindow {
     function clearHistoryWithUndo() {
         backend.clearHistory();
         refreshHistory();
-        showUndo("History cleared", function () { backend.undoClearHistory(); refreshHistory(); });
+        showUndo("History cleared", function () { undoHistoryClear(); });
+    }
+
+    function undoHistoryClear() {
+        backend.undoClearHistory();
+        refreshHistory();
     }
 
     function nextMruStamp() {
@@ -4204,6 +4209,16 @@ ApplicationWindow {
                                 }
                             }
 
+                            // Stays while any clear can be undone, after the toast is gone.
+                            IconButton {
+                                visible: backend.canUndoClearHistory
+                                label: "Undo clear"
+                                buttonSize: 24
+                                accessibleName: "Undo the last clear of the history"
+                                cornerRadius: appWindow.cornerRadius
+                                onClicked: appWindow.undoHistoryClear()
+                            }
+
                             IconButton {
                                 icon: "close"
                                 buttonSize: 24
@@ -4239,7 +4254,8 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             visible: historyItems.length === 0
-                            text: historySearch.text.length > 0 ? "Nothing matches." : "No history yet."
+                            text: historySearch.text.length > 0 ? "Nothing matches."
+                                : (backend.canUndoClearHistory ? "History cleared. Undo clear brings it back." : "No history yet.")
                             color: theme.mutedText
                             font.pixelSize: 12
                         }

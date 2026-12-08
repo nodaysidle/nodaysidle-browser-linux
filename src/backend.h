@@ -26,6 +26,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList sessionTabs READ sessionTabs CONSTANT)
     Q_PROPERTY(bool privateSession READ privateSession CONSTANT)
     Q_PROPERTY(int sessionIndex READ sessionIndex CONSTANT)
+    // True while at least one clear of the history can be undone.
+    Q_PROPERTY(bool canUndoClearHistory READ canUndoClearHistory NOTIFY historyUndoChanged)
 
 public:
     // privateSession: a private window's process. It reads bookmarks, settings and keys but
@@ -92,8 +94,11 @@ public:
     Q_INVOKABLE QVariantList searchHistory(const QString &query, int limit);
     Q_INVOKABLE QVariantList suggest(const QString &query, int limit);
     Q_INVOKABLE void clearHistory();
-    // Puts the last cleared history or deleted bookmark back (F18).
+    // Puts back what the most recent clear removed, then the one before it, and so on. The
+    // cleared entries are kept in memory only: never written, gone when the program ends.
     Q_INVOKABLE void undoClearHistory();
+    bool canUndoClearHistory() const { return !m_historyUndo.isEmpty(); }
+    // Puts the last deleted bookmark back (F18).
     Q_INVOKABLE void undoRemoveBookmark();
     // Writes history.json off the GUI thread. One write runs at a time, each from a snapshot
     // taken when it starts, so the file is never older than an earlier write; a request that
@@ -140,6 +145,7 @@ signals:
     void openRequested(const QString &url);
     void notice(const QString &text);
     void bookmarksChanged();
+    void historyUndoChanged();
     void assistantError(const QString &error);
     void scamResult(const QString &verdict, int impersonation, int credentials, int pressure, const QString &host);
     void askChunk(const QString &text);
@@ -169,7 +175,8 @@ private:
     QVariantList m_bookmarks;
     QVariantList m_history;
     QSet<QString> m_visitedOrigins;
-    QVariantList m_historyBackup;
+    // One list per clear that removed something, the most recent last.
+    QList<QVariantList> m_historyUndo;
     // Case-folded "url NUL title" of every history entry, in m_history's order, so a keystroke
     // in the address bar is one substring search per entry and no QVariant conversion. Built
     // when first needed after a wholesale change.
