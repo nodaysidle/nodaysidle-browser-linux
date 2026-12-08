@@ -765,7 +765,9 @@ QVariantMap Backend::splitUrl(const QString &url) const {
     if (prefixLen == 0)
         return {{"scheme", QString()}, {"host", QString()}, {"rest", url}};
 
-    static const QRegularExpression authDelim(R"([/?#])");
+    // For http(s) a backslash ends the authority exactly as "/" does (Chromium's URL parser
+    // reads it as a slash), so "https://evil.net\@bank.com/" connects to evil.net.
+    static const QRegularExpression authDelim(R"([/\\?#])");
     const qsizetype authEnd = url.indexOf(authDelim, prefixLen);
     const qsizetype authorityEnd = authEnd >= 0 ? authEnd : url.length();
 

@@ -81,6 +81,11 @@ void urlChecks(Backend &b) {
     checkEq(host("http://[::1]:8080/x"), "[::1]", "IPv6 literal");
     checkEq(host("https://example.com:8443"), "example.com", "port is not host");
     checkEq(host("about:blank"), "", "no host outside http(s)");
+    // For http(s) Chromium reads "\\" as "/": it ends the authority, so the host is evil.net.
+    checkEq(host("https://evil.net\\@bank.com/"), "evil.net", "a backslash ends the host like a slash");
+    checkEq(host("http://evil.net\\bank.com"), "evil.net", "a backslash path is not part of the host");
+    checkEq(b.splitUrl("https://evil.net\\@bank.com/").value("rest").toString(), "\\@bank.com/",
+            "what follows the backslash is the rest of the address");
 
     // Addresses handed over by another launch go through normalizeAddress too.
     checkEq(Backend::normalizeAddress("https://a.com/x\nhttps://b.com"), "https://a.com/xhttps://b.com",
