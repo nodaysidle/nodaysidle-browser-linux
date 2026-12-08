@@ -138,6 +138,11 @@ private:
     void reindexBookmarks();
     void saveBookmarks();
     void markHistoryChanged();
+    // Search state kept beside m_history: every change to the list goes through one of these.
+    void historyReplaced();
+    void historyAppended();
+    void historyLastEdited();
+    QList<int> historyMatches(const QString &needle);
     void abortAskInternal();
     void abortScamInternal();
     QString findKeyInFish(const QString &target);
@@ -146,6 +151,17 @@ private:
     QVariantList m_history;
     QSet<QString> m_visitedOrigins;
     QVariantList m_historyBackup;
+    // Case-folded "url NUL title" of every history entry, in m_history's order, so a keystroke
+    // in the address bar is one substring search per entry and no QVariant conversion. Built
+    // when first needed after a wholesale change.
+    QStringList m_historyFolded;
+    bool m_historyFoldedValid = false;
+    // Rows of m_history (newest first) that match m_matchNeedle, valid while m_matchGen equals
+    // m_historyGen. A longer needle that contains it can only match among these rows.
+    quint64 m_historyGen = 1;
+    quint64 m_matchGen = 0;
+    QString m_matchNeedle;
+    QList<int> m_matchRows;
     // Names of damaged data files that were moved aside while loading.
     QStringList m_setAside;
     // Files that are there but could not be read: never saved over this run, or a passing

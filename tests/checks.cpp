@@ -28,6 +28,7 @@
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QRandomGenerator>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -1677,6 +1678,215 @@ void importedHistoryChecks(const QString &dataDir) {
         QFile::remove(dataDir + "/" + QString::fromLatin1(name));
 }
 
+// --- Address-bar suggestions and history search against the v0.6.0 implementation (F12) -----
+
+// The v0.6.0 searchHistory and suggest, copied unchanged except that the lists are parameters.
+// The faster implementation must return these rows, in this order, for every input.
+QVariantList referenceSearchHistory(const QVariantList &history, const QString &query, int limit) {
+    QVariantList result;
+    QSet<QString> seen;
+    const QString needle = query.trimmed();
+    for (int i = history.size() - 1; i >= 0 && result.size() < limit; --i) {
+        const QVariantMap entry = history[i].toMap();
+        const QString url = entry["url"].toString();
+        if (!needle.isEmpty() && !url.contains(needle, Qt::CaseInsensitive)
+            && !entry["title"].toString().contains(needle, Qt::CaseInsensitive))
+            continue;
+        if (needle.isEmpty() || !seen.contains(url)) {
+            seen.insert(url);
+            result.append(entry);
+        }
+    }
+    return result;
+}
+
+QVariantList referenceSuggest(const QVariantList &bookmarks, const QVariantList &history, const QString &query,
+                              int limit) {
+    QVariantList result;
+    const QString needle = query.trimmed();
+    if (needle.isEmpty() || limit <= 0)
+        return result;
+    QSet<QString> seen;
+    auto consider = [&](const QVariantMap &entry) {
+        const QString url = entry["url"].toString();
+        if (seen.contains(url))
+            return;
+        if (url.contains(needle, Qt::CaseInsensitive) || entry["title"].toString().contains(needle, Qt::CaseInsensitive)) {
+            seen.insert(url);
+            result.append(entry);
+        }
+    };
+    for (int i = 0; i < bookmarks.size() && result.size() < limit; ++i)
+        consider(bookmarks[i].toMap());
+    for (int i = history.size() - 1; i >= 0 && result.size() < limit; --i)
+        consider(history[i].toMap());
+    return result;
+}
+
+// The history as the file holds it: independent of anything the search keeps in memory.
+QVariantList historyFromFile(const QString &dataDir) {
+    QVariantList list;
+    QFile f(dataDir + "/history.json");
+    if (!f.open(QIODevice::ReadOnly))
+        return list;
+    for (const auto &entry : QJsonDocument::fromJson(f.readAll()).array())
+        list.append(entry.toObject().toVariantMap());
+    return list;
+}
+
+void historySearchEquivalenceChecks(const QString &dataDir) {
+    QRandomGenerator rng(20261208u);
+    // Letters whose case folding differs between Latin-1, Greek, the Kelvin sign, the long s,
+    // the dotted capital I, and a pair outside the BMP (Deseret).
+    const QStringList words{"alpha", "Bravo", "CHARLIE", "straße", "STRASSE", "İstanbul", "ısı", "ſolar", "Kelvin",
+                            "Kelvin", "ΣΊΣΥΦΟΣ", "σίσυφος", "ς", "\U00010428\U00010400", "Ünï", "ünï", "café",
+                            "CAFÉ", "日本語", "Привет", "ПРИВЕТ", "a.b", "x_y", "100%", "q&a", "tab\there"};
+    const auto word = [&]() { return words.at(int(rng.bounded(quint32(words.size())))); };
+    const auto lowerAscii = [](QString s) {
+        for (QChar &c : s)
+            if (c.unicode() < 128)
+                c = c.toLower();
+        return s;
+    };
+
+    Backend b;
+    b.clearHistory();
+    QVariantList marks;
+    for (int i = 0; i < 40; ++i)
+        marks.append(QVariantMap{{"url", QString("https://mark%1.example/%2").arg(i).arg(lowerAscii(word()))},
+                                 {"title", word() + " " + word()}});
+    // A bookmark and a history entry sharing one URL: the bookmark row must win, once.
+    marks.append(QVariantMap{{"url", "https://shared.example/"}, {"title", "Shared bookmark"}});
+    b.addImportedBookmarks("F12", marks);
+
+    // 1,500 addresses visited over and over give the repeated URLs with different titles that the
+    // de-duplication has to handle, and 5,300 visits run into the 5,000 cap.
+    QStringList urls;
+    for (int i = 0; i < 1500; ++i)
+        urls << QString("https://%1.example/%2/%3").arg(lowerAscii(word()), QString::number(i % 97), lowerAscii(word()));
+    urls << "https://shared.example/";
+    const auto visit = [&]() {
+        const QString url = urls.at(int(rng.bounded(quint32(urls.size()))));
+        b.recordVisit(url, rng.bounded(7u) == 0 ? QString() : word() + " " + word() + " " + QString::number(rng.bounded(50u)));
+    };
+    for (int i = 0; i < 5300; ++i)
+        visit();
+    b.flushHistory();
+
+    QVariantList reference = historyFromFile(dataDir);
+    QVariantList refMarks = b.bookmarks();
+    check(reference.size() == 5000, QString("the equivalence fixture holds 5,000 entries, got %1").arg(reference.size()));
+
+    QStringList pool;
+    for (const QVariant &e : reference.mid(0, 400))
+        pool << e.toMap()["url"].toString() << e.toMap()["title"].toString();
+    for (const QVariant &m : refMarks)
+        pool << m.toMap()["url"].toString() << m.toMap()["title"].toString();
+    const auto swapCase = [](QString s) {
+        for (QChar &c : s)
+            c = c.isUpper() ? c.toLower() : c.toUpper();
+        return s;
+    };
+    const auto slice = [&](const QString &s) {
+        if (s.isEmpty())
+            return s;
+        const int from = int(rng.bounded(quint32(s.size())));
+        return s.mid(from, 1 + int(rng.bounded(quint32(std::min<int>(12, s.size() - from)))));
+    };
+    const QList<int> limits{1, 8, 8, 8, 200, 6000, 0, -1};
+
+    int compared = 0;
+    int mismatches = 0;
+    const auto compare = [&](const QString &q, int limit) {
+        ++compared;
+        const bool sameSearch = b.searchHistory(q, limit) == referenceSearchHistory(reference, q, limit);
+        const bool sameSuggest = b.suggest(q, limit) == referenceSuggest(refMarks, reference, q, limit);
+        if (sameSearch && sameSuggest)
+            return;
+        if (++mismatches <= 5)
+            std::fprintf(stderr, "FAIL history search differs for \"%s\" (limit %d): %s\n", qPrintable(q), limit,
+                         sameSearch ? "suggest" : "searchHistory");
+    };
+
+    // Typed one character at a time, then deleted again: each keystroke extends or shortens the
+    // text before it, which is when a search may reuse the previous one's matches.
+    const auto typeChain = [&](const QString &text, int limit) {
+        for (int n = 1; n <= text.size(); ++n)
+            compare(text.left(n), limit);
+        for (int n = text.size() - 1; n >= 1; --n)
+            compare(text.left(n), limit);
+    };
+    // Changes the history between the queries, the way the browser does. The reference is
+    // re-read from the file after each change, so a search that kept a stale copy fails.
+    const auto mutate = [&](int step) {
+        switch (step % 6) {
+        case 0:
+            visit();
+            visit();
+            break;
+        case 1: {
+            // The title arriving late for the newest page.
+            const QString url = reference.last().toMap()["url"].toString();
+            b.recordVisit(url, "Late " + word() + " " + word());
+            break;
+        }
+        case 2: {
+            QVariantList items;
+            for (int i = 0; i < 25; ++i)
+                items.append(QVariantMap{{"url", QString("https://import%1.example/%2").arg(i).arg(lowerAscii(word()))},
+                                         {"title", word()},
+                                         {"time", qint64(1500000000 + rng.bounded(40000000u))}});
+            b.addImportedHistory(items);
+            break;
+        }
+        case 3:
+            b.clearHistory();
+            visit();
+            break;
+        case 4:
+            b.undoClearHistory();
+            break;
+        default:
+            for (int i = 0; i < 30; ++i)
+                visit();
+            break;
+        }
+        b.flushHistory();
+        reference = historyFromFile(dataDir);
+    };
+
+    int mutations = 0;
+    while (compared < 2000) {
+        for (int i = 0; i < 6; ++i) {
+            const QString base = pool.at(int(rng.bounded(quint32(pool.size()))));
+            compare(base, limits.at(i));
+            compare(base.toUpper(), 8);
+            compare(base.toLower(), 200);
+            compare(swapCase(base), 8);
+            compare(slice(base), limits.at(i + 2));
+            compare("  " + slice(base) + " \t", 8);
+            compare(slice(base) + QChar(0) + slice(base), 8);
+        }
+        typeChain(slice(pool.at(int(rng.bounded(quint32(pool.size()))))).left(10), 8);
+        typeChain(slice(pool.at(int(rng.bounded(quint32(pool.size()))))).left(10), 200);
+        compare(QString(), 8);
+        compare("   ", 200);
+        compare("no such text anywhere ☃", 8);
+        compare("a", 8);
+        compare("https://shared", 8);
+        compare("shared", 200);
+        mutate(mutations++);
+    }
+    check(mismatches == 0, QString("suggest and searchHistory return the v0.6.0 rows for %1 queries over %2 history "
+                                   "changes, %3 differ").arg(compared).arg(mutations).arg(mismatches));
+    check(compared >= 2000, QString("at least 2,000 queries were compared, got %1").arg(compared));
+
+    b.clearHistory();
+    b.flushHistory();
+    for (const char *name : {"history.json", "bookmarks.json", ".bookmarks_unseeded"})
+        QFile::remove(dataDir + "/" + QString::fromLatin1(name));
+}
+
 // --- Importer (CSV parsing + active SQLite WAL read) ---------------------------------
 
 void importerChecks(const QString &dataDir) {
@@ -1869,6 +2079,7 @@ int main(int argc, char **argv) {
     importerChecks(dataDir);
     vaultStoreChecks(dataDir);
     importedHistoryChecks(dataDir);
+    historySearchEquivalenceChecks(dataDir);
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)
