@@ -347,7 +347,7 @@ ApplicationWindow {
                 continue;
             }
             view.runJavaScript("self.__ndWorkersGone === true", WebEngineScript.ApplicationWorld, function(done) {
-                if (!siteClear || siteClear !== job || job.swDone || job.swDispatched)
+                if (siteClear !== job || job.swDone || job.swDispatched)
                     return;
                 const at = job.waiting.indexOf(view);
                 if (done && at >= 0) {
@@ -364,7 +364,6 @@ ApplicationWindow {
         if (!job || job.swDone)
             return;
         job.swDone = true;
-        job.swDispatched = true;
         swUnregisterPoll.stop();
         for (const view of job.views) {
             if (!view || view.unregistering === undefined)
@@ -1354,15 +1353,12 @@ ApplicationWindow {
         return false;
     }
 
-    function startHints(modeOrNewTab) {
+    function startHints(mode) {
         if (quitPromptVisible || tabSwitcher.visible || shortcutsOverlay.visible || activeMenu !== null)
             return;
         var v = activeView;
         if (!v || v.crashed)
             return;
-        var mode = typeof modeOrNewTab === "string"
-            ? modeOrNewTab
-            : (modeOrNewTab ? "newTab" : "open");
         if (siteInfoPopup.visible)
             siteInfoPopup.close();
         if (hintsActive && hintsView === v && hintsMode === mode) {
@@ -1391,7 +1387,7 @@ ApplicationWindow {
         hintsActive = true;
         // The nonce and seq come back on the console channel if the page takes the overlay away.
         // hints.js is pre-injected via pageScripts; fall back to inline injection if needed.
-        var opts = JSON.stringify({ mode: mode, newTab: mode === "newTab", nonce: vault.nonce, seq: seq });
+        var opts = JSON.stringify({ mode: mode, nonce: vault.nonce, seq: seq });
         var fastScript = "typeof window.__ndHints !== 'undefined' ? window.__ndHints.start(" + opts + ") : { needInject: true };";
         v.runJavaScript(fastScript, WebEngineScript.ApplicationWorld, function(res) {
             if (seq !== hintsSeq || !hintsActive || hintsView !== v)
@@ -1570,28 +1566,22 @@ ApplicationWindow {
             return;
         }
         const commitKind = res.kind === "point" ? "point" : "focus";
-        if (commitKind !== "point") {
-            if (Object.keys(hintsHeld).length === 0) {
-                endHintDrain(false);
-                view.forceActiveFocus();
-                replayHintsQueue(view, commitKind, queuedReplay);
-            } else {
-                hintsReplayQueue = queuedReplay;
-                hintsCommitKind = commitKind;
-                hintsCommitView = view;
+        if (commitKind === "point") {
+            // Zoom scales CSS pixels to the view's own. Deliver the trusted click directly to the
+            // page's input item without handing keyboard focus back until drainThenFocusPage() finishes.
+            const sent = backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
+            if (sent === "noinput") {
+                view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
+            } else if (sent !== "clicked") {
+                view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
+                backend.notice(hintRefusal("offscreen"));
                 drainThenFocusPage();
+                return;
             }
-            return;
-        }
-        // Zoom scales CSS pixels to the view's own. Deliver the trusted click directly to the
-        // page's input item without handing keyboard focus back until drainThenFocusPage() finishes.
-        var sent = backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
-        if (sent === "noinput") {
-            view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
-        } else if (sent !== "clicked") {
-            view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
-            backend.notice(hintRefusal("offscreen"));
-            drainThenFocusPage();
+        } else if (Object.keys(hintsHeld).length === 0) {
+            endHintDrain(false);
+            view.forceActiveFocus();
+            replayHintsQueue(view, commitKind, queuedReplay);
             return;
         }
         hintsReplayQueue = queuedReplay;
@@ -2340,8 +2330,7 @@ ApplicationWindow {
             if (!hintsActive && !hintsDraining)
                 return;
             if (!hintsHeld[event.key]) {
-                if (hintsActive || hintsDraining)
-                    event.accepted = true;
+                event.accepted = true;
                 return;
             }
             event.accepted = true;
