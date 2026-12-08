@@ -113,8 +113,9 @@
         '    user-select: none;',
         '    background: #ffd60a;',
         '    color: #111111;',
+        // No box-shadow: it doubled the raster time of a large page's first frame, and the
+        // border alone keeps 4:1 or more against white (the fill is 12:1 or more on black).
         '    border: 1px solid #9a7b00;',
-        '    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);',
         '}',
         '.nd-hint.nd-newtab {',
         '    background: #7dd3fc;',
@@ -755,11 +756,13 @@
             frag.appendChild(badge);
             hints[i] = hint;
         }
-        shadow.appendChild(frag);
-        // Single DOM write pass, promoted to the CSS Top Layer so page pointer-events:none
-        // covers cannot paint above the badges and no forced layout read follows insertion.
+        // Promoted to the CSS Top Layer so page pointer-events:none covers cannot paint above
+        // the badges. showPopover() forces a style pass, so it runs while the shadow root is
+        // still empty. The badges go in right after, in the same task: page MutationObservers
+        // and the toggle event run only after it, and the tamper checks are armed below as before.
         document.documentElement.appendChild(host);
         const popoverShown = showHostPopover(host);
+        shadow.appendChild(frag);
 
         state.phase = 'active';
         state.mode = mode;
