@@ -264,6 +264,7 @@ ApplicationWindow {
         const seq = ++siteClearSeq;
         const open = [];
         const views = [];
+        const waiting = [];
         const swScript = makeSwUnregisterScript(seq);
         for (let i = 0; i < tabsModel.count; ++i) {
             const view = webViewRepeater.itemAt(i);
@@ -275,9 +276,15 @@ ApplicationWindow {
             open.push(effectiveUrl);
             if (view && !view.deferredLoad) {
                 views.push(view);
+                // A discarded tab (Unload Tab, or an earlier clear) has no page to run the
+                // script and stays discarded while hidden: waking it would load the site. It is
+                // still hidden and kept discarded for the clear, but nobody waits on it.
+                if (view.discarded)
+                    continue;
                 // A frozen page runs no script: wake it for the service worker step.
                 view.unregistering = true;
                 view.runJavaScript(swScript, WebEngineScript.ApplicationWorld);
+                waiting.push(view);
             }
         }
         siteClear = {
@@ -290,10 +297,10 @@ ApplicationWindow {
             swDispatched: false,
             finishing: false,
             views: views,
-            waiting: views.slice(),
+            waiting: waiting,
             started: Date.now()
         };
-        if (views.length > 0)
+        if (waiting.length > 0)
             swUnregisterPoll.start();
         else
             discardSiteTabs();
