@@ -895,7 +895,9 @@ ApplicationWindow {
             return;
         }
         var pageUrl = view.url.toString();
-        var mine = pendingLogin !== null && pendingLogin.view === view;
+        // An offer handed over from a sign-in popup that closed itself belongs to no page:
+        // only an answer, a newer login or closing its tab ends it.
+        var mine = pendingLogin !== null && pendingLogin.view === view && !pendingLogin.fromPopup;
         // While a tab loads another site, view.url already names the destination but the old
         // page still runs. Its fill and save requests are dropped unless the document that
         // sent them (m.o, its own location.origin) is the site the tab shows.
@@ -956,6 +958,43 @@ ApplicationWindow {
         if (js && accountChoices.view)
             accountChoices.view.runJavaScript(js, WebEngineScript.ApplicationWorld);
         accountChoices = null;
+    }
+
+    // The site the login would be saved for: the host for https, the whole origin otherwise.
+    function loginOfferOrigin(url) {
+        const m = /^([a-z][a-z0-9+.-]*):\/\/([^\/?#]*)/i.exec(url || "");
+        if (!m)
+            return SafeText.cleanLabel(url);
+        const scheme = m[1].toLowerCase();
+        const host = m[2].replace(/^[^@]*@/, "");
+        return SafeText.cleanLabel(scheme === "https" ? host : scheme + "://" + host);
+    }
+
+    function loginOfferText(p) {
+        if (!p)
+            return "";
+        const user = SafeText.cleanLabel(p.user);
+        return (p.state === "update" ? "Update the saved password for " : "Save the password for ")
+            + (user.length > 0 ? user + " on " : "") + loginOfferOrigin(p.url)
+            + (p.fromPopup ? ", from the sign-in window that closed" : "") + "?";
+    }
+
+    // A sign-in popup that submits and closes itself at once: the login it reported goes to the
+    // tab that opened the popup (or the shown tab, if that one is gone) as an offer for the
+    // popup's own origin. It is only an offer; nothing is saved or filled until it is answered.
+    function handOffPopupLogin(popupView, openerView) {
+        if (!pendingLogin || pendingLogin.view !== popupView)
+            return;
+        let target = null;
+        for (let i = 0; i < tabsModel.count && !target; ++i) {
+            if (openerView && webViewRepeater.itemAt(i) === openerView)
+                target = openerView;
+        }
+        if (!target)
+            target = activeView;
+        pendingLogin = target
+            ? Object.assign({}, pendingLogin, { view: target, ready: true, fromPopup: true })
+            : null;
     }
 
     function answerLogin(action) {
@@ -1683,6 +1722,8 @@ ApplicationWindow {
             }
 
             property alias webView: popupView
+            // The tab whose page opened this popup.
+            property Item openerView: null
 
             Shortcut {
                 sequence: "Escape"
@@ -1771,7 +1812,7 @@ ApplicationWindow {
                     visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === popupView
                     color: theme.surface
                     Accessible.role: Accessible.AlertMessage
-                    Accessible.name: pendingLogin && pendingLogin.ready ? (pendingLogin.state === "update" ? "Update the saved password?" : "Save this password?") : ""
+                    Accessible.name: pendingLogin && pendingLogin.ready ? appWindow.loginOfferText(pendingLogin) : ""
 
                     Rectangle {
                         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
@@ -1791,10 +1832,7 @@ ApplicationWindow {
                             color: theme.textStrong
                             font.pixelSize: 12
                             textFormat: Text.PlainText
-                            text: pendingLogin
-                                ? (pendingLogin.state === "update" ? "Update the saved password for " : "Save the password for ")
-                                  + (pendingLogin.user.length > 0 ? pendingLogin.user + " on " : "") + pendingLogin.url.replace(/^https?:\/\//, "").split("/")[0] + "?"
-                                : ""
+                            text: appWindow.loginOfferText(pendingLogin)
                         }
 
                         Repeater {
@@ -1842,8 +1880,13 @@ ApplicationWindow {
                     onNewWindowRequested: function(req) {
                         req.openIn(popupView);
                     }
-                    // close() runs onClosing, which destroys the window.
-                    onWindowCloseRequested: popupWin.close()
+                    // The page closed its own window (a sign-in popup does so right after the
+                    // submit): its login offer moves to the opener first. close() runs onClosing,
+                    // which destroys the window.
+                    onWindowCloseRequested: {
+                        appWindow.handOffPopupLogin(popupView, popupWin.openerView);
+                        popupWin.close();
+                    }
                 }
             }
         }
@@ -3570,7 +3613,7 @@ ApplicationWindow {
             visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === activeView && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
-            Accessible.name: pendingLogin && pendingLogin.ready ? (pendingLogin.state === "update" ? "Update the saved password?" : "Save this password?") : ""
+            Accessible.name: pendingLogin && pendingLogin.ready ? appWindow.loginOfferText(pendingLogin) : ""
 
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
@@ -3590,10 +3633,7 @@ ApplicationWindow {
                     color: theme.textStrong
                     font.pixelSize: 12
                     textFormat: Text.PlainText
-                    text: pendingLogin
-                        ? (pendingLogin.state === "update" ? "Update the saved password for " : "Save the password for ")
-                          + (pendingLogin.user.length > 0 ? pendingLogin.user + " on " : "") + pendingLogin.url.replace(/^https?:\/\//, "").split("/")[0] + "?"
-                        : ""
+                    text: appWindow.loginOfferText(pendingLogin)
                 }
 
                 Repeater {
@@ -3975,7 +4015,8 @@ ApplicationWindow {
                                     request.destination === WebEngineNewWindowRequest.InNewWindow) {
                                     let w = popupComponent.createObject(appWindow, {
                                         width: request.requestedGeometry.width > 200 ? request.requestedGeometry.width : 580,
-                                        height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680
+                                        height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680,
+                                        openerView: webView
                                     });
                                     if (w) {
                                         request.openIn(w.webView);
