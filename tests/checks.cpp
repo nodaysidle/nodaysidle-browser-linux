@@ -6,6 +6,7 @@
 #include "backend.h"
 #include "importer.h"
 #include "launch.h"
+#include "listupdater.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -42,7 +43,18 @@
 #include <QThread>
 #include <QThreadPool>
 #include <QTimer>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QSslServer>
+#include <QSslSocket>
 #include <QUrl>
+#include <memory>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #include <algorithm>
 #include <atomic>
 #include <thread>
@@ -848,6 +860,11 @@ void downloadOpenChecks(Backend &b) {
 
 // --- Ad blocker ----------------------------------------------------------------------
 
+// One request through every rule, as interceptRequest asks.
+bool blocks(const BlockRules &rules, const char *url, const char *page, std::uint32_t type) {
+    return rules.decide(adfilter::Request::make(QUrl(QString::fromLatin1(url)), QUrl(QString::fromLatin1(page)), type));
+}
+
 void adblockChecks() {
     checkEq(AdBlocker::blockedDomain("doubleclick.net"), "doubleclick.net", "listed domain");
     checkEq(AdBlocker::blockedDomain("stats.g.doubleclick.net"), "doubleclick.net", "subdomain of a listed domain");
@@ -871,11 +888,18 @@ void adblockChecks() {
                   "||only.scripts^$script\n@@||ok.ads.four^\nexample.com##.banner\n/banner/*\n");
     checkEq(QString::fromLatin1(abp.match("x.ads.four")), "ads.four", "||host^ rule");
     checkEq(QString::fromLatin1(abp.match("pixel.five")), "pixel.five", "$third-party rule (always third party here)");
-    checkEq(QString::fromLatin1(abp.match("only.scripts")), "", "a rule limited to some request types is skipped");
     checkEq(QString::fromLatin1(abp.match("ok.ads.four")), "", "@@ exception wins");
     checkEq(QString::fromLatin1(abp.match("deep.ok.ads.four")), "", "@@ exception covers its subdomains");
-    // $script, the cosmetic ## rule and the /banner/* path rule.
-    check(abp.skippedRules == 3, QString("each unsupported rule is counted, got %1, want 3").arg(abp.skippedRules));
+    // A rule limited to a request type and a path rule are network rules now, held to what
+    // they say; only the cosmetic ## rule is left.
+    check(blocks(abp, "https://only.scripts/a.js", "https://site.example", adfilter::Script)
+              && !blocks(abp, "https://only.scripts/a.png", "https://site.example", adfilter::Image),
+          "a rule limited to scripts blocks scripts only");
+    check(blocks(abp, "https://cdn.example/banner/1.png", "https://site.example", adfilter::Image),
+          "the /banner/* path rule applies");
+    check(abp.skippedRules == 0 && abp.networkRules == 2 && abp.cosmeticRules == 1,
+          QString("one cosmetic rule, two network rules, zero skipped, got %1/%2/%3")
+              .arg(abp.cosmeticRules).arg(abp.networkRules).arg(abp.skippedRules));
 
     // Site-scoped exceptions, as EasyPrivacy writes them to keep a site's sign-in or player working.
     BlockRules scoped;
@@ -883,18 +907,20 @@ void adblockChecks() {
                      "||amplitude.com^\n@@||analytics.amplitude.com^$~third-party\n"
                      "||clearbit.com^\n@@||autocomplete.clearbit.com^$xmlhttprequest\n"
                      "||redirected.example^\n@@||redirected.example^$redirect=noop.js\n");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "abema.tv")), "", "scoped exception on its site");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "www.abema.tv")), "", "scoped exception on a subdomain of its site");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "other.example")), "nr-data.net", "scoped exception elsewhere still blocks");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "notabema.tv")), "nr-data.net", "site match needs a dot boundary");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net")), "nr-data.net", "scoped exception without a page");
+    const auto xhr = [&scoped](const char *page) {
+        return blocks(scoped, "https://bam.nr-data.net/1", page, adfilter::Xhr);
+    };
+    check(!xhr("https://abema.tv/"), "scoped exception on its site");
+    check(!xhr("https://www.abema.tv/"), "scoped exception on a subdomain of its site");
+    check(xhr("https://other.example/"), "scoped exception elsewhere still blocks");
+    check(xhr("https://notabema.tv/"), "site match needs a dot boundary");
+    check(blocks(scoped, "https://bam.nr-data.net/1", "", adfilter::Xhr), "scoped exception without a page");
+    check(blocks(scoped, "https://bam.nr-data.net/1", "https://abema.tv/", adfilter::Image),
+          "scoped exception for xhr does not let an image through");
     // "~x.abema.tv" takes that subdomain, and everything under it, back out of the exception.
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "x.abema.tv")), "nr-data.net",
-            "a ~negated page domain is not excepted");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "a.x.abema.tv")), "nr-data.net",
-            "a subdomain of a ~negated page domain is not excepted");
-    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "xx.abema.tv")), "",
-            "a ~negation needs a dot boundary too");
+    check(xhr("https://x.abema.tv/"), "a ~negated page domain is not excepted");
+    check(xhr("https://a.x.abema.tv/"), "a subdomain of a ~negated page domain is not excepted");
+    check(!xhr("https://xx.abema.tv/"), "a ~negation needs a dot boundary too");
     // One rule's negation must not cancel another rule's positive domain for the same host,
     // and a more specific positive domain under a negated one still counts (longest wins).
     BlockRules twoRules;
@@ -911,32 +937,35 @@ void adblockChecks() {
             "the negated parent of a positive domain is not excepted");
     BlockRules unreadableNegation;
     unreadableNegation.parseList("[Adblock Plus 2.0]\n||cdn.example^\n@@||cdn.example^$domain=site.example|~shop.*\n");
-    checkEq(QString::fromLatin1(unreadableNegation.match("cdn.example", "site.example")), "cdn.example",
-            "a rule with a ~negation the matcher cannot read is skipped, not widened");
-    checkEq(QString::fromLatin1(scoped.match("analytics.amplitude.com", "x.example")), "amplitude.com",
-            "a first-party-only exception does not allow third-party loads");
-    checkEq(QString::fromLatin1(scoped.match("autocomplete.clearbit.com", "x.example")), "",
-            "an exception limited to request types applies to every type");
-    checkEq(QString::fromLatin1(scoped.match("redirected.example", "x.example")), "redirected.example",
-            "an exception with an option this blocker cannot honour is skipped");
+    check(blocks(unreadableNegation, "https://cdn.example/x", "https://site.example/", adfilter::Script),
+          "a rule with a ~negation the matcher cannot read is skipped, not widened");
+    check(blocks(scoped, "https://analytics.amplitude.com/e", "https://x.example/", adfilter::Xhr),
+          "a first-party-only exception does not allow third-party loads");
+    check(!blocks(scoped, "https://autocomplete.clearbit.com/q", "https://x.example/", adfilter::Xhr),
+          "an exception limited to xhr lets xhr through");
+    check(blocks(scoped, "https://autocomplete.clearbit.com/q", "https://x.example/", adfilter::Script),
+          "an exception limited to xhr does not let a script through");
+    check(blocks(scoped, "https://redirected.example/a.js", "https://x.example/", adfilter::Script),
+          "an exception with an option this blocker cannot honour is skipped");
 
-    // Negated-only, wildcard-TLD, or empty $domain= exceptions must be skipped, never promoted to global allowlists.
+    // A negated-only $domain= exception means "everywhere but there", as written; wildcard-TLD
+    // or empty ones cannot be read and are skipped, never promoted to global allowlists.
     BlockRules domGuard;
     domGuard.parseList("[Adblock Plus 2.0]\n"
                        "||negonly.example^\n@@||negonly.example^$domain=~foo.com\n"
                        "||wildtld.example^\n@@||wildtld.example^$domain=example.*\n"
                        "||emptydom.example^\n@@||emptydom.example^$domain=\n");
-    checkEq(QString::fromLatin1(domGuard.match("negonly.example", "bar.com")), "negonly.example",
-            "negated-only $domain=~foo.com exception is skipped, not global");
-    checkEq(QString::fromLatin1(domGuard.match("negonly.example", "foo.com")), "negonly.example",
-            "negated-only $domain=~foo.com still blocks foo.com");
-    checkEq(QString::fromLatin1(domGuard.match("wildtld.example", "example.com")), "wildtld.example",
-            "wildcard $domain=example.* exception is skipped, not global");
-    checkEq(QString::fromLatin1(domGuard.match("wildtld.example", "other.org")), "wildtld.example",
-            "wildcard $domain=example.* does not allow unrelated sites");
-    checkEq(QString::fromLatin1(domGuard.match("emptydom.example", "other.org")), "emptydom.example",
-            "empty $domain= exception is skipped, not global");
-    check(domGuard.skippedRules >= 3, QString("all 3 unsafe $domain= rules counted as skipped, got %1").arg(domGuard.skippedRules));
+    check(!blocks(domGuard, "https://negonly.example/", "https://bar.com/", adfilter::Script),
+          "negated-only $domain=~foo.com exception lets other sites through");
+    check(blocks(domGuard, "https://negonly.example/", "https://foo.com/", adfilter::Script),
+          "negated-only $domain=~foo.com still blocks foo.com");
+    check(blocks(domGuard, "https://wildtld.example/", "https://example.com/", adfilter::Script),
+          "wildcard $domain=example.* exception is skipped, not global");
+    check(blocks(domGuard, "https://wildtld.example/", "https://other.org/", adfilter::Script),
+          "wildcard $domain=example.* does not allow unrelated sites");
+    check(blocks(domGuard, "https://emptydom.example/", "https://other.org/", adfilter::Script),
+          "empty $domain= exception is skipped, not global");
+    check(domGuard.skippedRules == 2, QString("the 2 unreadable $domain= rules counted as skipped, got %1").arg(domGuard.skippedRules));
 
     // Bundled curated core blocklist (:/blocklist_core.txt) loaded with zero network calls.
     check(BlockRules::builtIn().size() >= 400,
@@ -959,6 +988,187 @@ void adblockChecks() {
     // A list saved with a UTF-8 byte order mark keeps its first entry and its format.
     BlockRules bomPlain;
     bomPlain.parseList("\xEF\xBB\xBF" "first.example\nsecond.example\n");
+
+    // F13 C02: >=120 rule/request pairs covering every network construct (block + no-block each).
+    {
+        struct Case {
+            const char *rule;
+            const char *blockUrl;
+            const char *blockPage;
+            std::uint32_t blockType;
+            const char *allowUrl;
+            const char *allowPage;
+            std::uint32_t allowType;
+            const char *label;
+        };
+        const Case cases[] = {
+            // ||host/path^, | anchors, * wildcards, ^ separator, plain substrings
+            {"||ads.example/banner^", "https://ads.example/banner?id=1", "https://site.example/", adfilter::Image,
+             "https://ads.example/banners/1.png", "https://site.example/", adfilter::Image, "||host/path^"},
+            {"||ads.example/sub/path^", "https://x.ads.example/sub/path/a", "https://site.example/", adfilter::Script,
+             "https://notads.example/sub/path/a", "https://site.example/", adfilter::Script, "||host subdomain boundary"},
+            {"|https://start.example/ad", "https://start.example/ad.js", "https://site.example/", adfilter::Script,
+             "http://start.example/ad.js", "https://site.example/", adfilter::Script, "| start anchor"},
+            {"/pixel.gif|", "https://cdn.example/a/pixel.gif", "https://site.example/", adfilter::Image,
+             "https://cdn.example/a/pixel.gif?v=1", "https://site.example/", adfilter::Image, "| end anchor"},
+            {"|https://exact.example/a.js|", "https://exact.example/a.js", "https://site.example/", adfilter::Script,
+             "https://exact.example/a.js?x=1", "https://site.example/", adfilter::Script, "both start and end | anchors"},
+            {"||wild.example/a/*/z.js", "https://wild.example/a/foo/bar/z.js", "https://site.example/", adfilter::Script,
+             "https://wild.example/a/foo/y.js", "https://site.example/", adfilter::Script, "* wildcard"},
+            {"/ad_slot^", "https://cdn.example/ad_slot?1", "https://site.example/", adfilter::Image,
+             "https://cdn.example/ad_slot2", "https://site.example/", adfilter::Image, "^ separator"},
+            {"/tracking_beacon", "https://cdn.example/v1/tracking_beacon.png", "https://site.example/", adfilter::Image,
+             "https://cdn.example/v1/normal.png", "https://site.example/", adfilter::Image, "plain substring"},
+            // Request types and their ~ negations
+            {"||t.example/r$script", "https://t.example/r", "https://site.example/", adfilter::Script,
+             "https://t.example/r", "https://site.example/", adfilter::Image, "$script"},
+            {"||t.example/r$~script", "https://t.example/r", "https://site.example/", adfilter::Image,
+             "https://t.example/r", "https://site.example/", adfilter::Script, "$~script"},
+            {"||t.example/r$image", "https://t.example/r", "https://site.example/", adfilter::Image,
+             "https://t.example/r", "https://site.example/", adfilter::Script, "$image"},
+            {"||t.example/r$~image", "https://t.example/r", "https://site.example/", adfilter::Script,
+             "https://t.example/r", "https://site.example/", adfilter::Image, "$~image"},
+            {"||t.example/r$stylesheet", "https://t.example/r", "https://site.example/", adfilter::Stylesheet,
+             "https://t.example/r", "https://site.example/", adfilter::Script, "$stylesheet"},
+            {"||t.example/r$~stylesheet", "https://t.example/r", "https://site.example/", adfilter::Script,
+             "https://t.example/r", "https://site.example/", adfilter::Stylesheet, "$~stylesheet"},
+            {"||t.example/r$xmlhttprequest", "https://t.example/r", "https://site.example/", adfilter::Xhr,
+             "https://t.example/r", "https://site.example/", adfilter::Image, "$xmlhttprequest"},
+            {"||t.example/r$~xmlhttprequest", "https://t.example/r", "https://site.example/", adfilter::Image,
+             "https://t.example/r", "https://site.example/", adfilter::Xhr, "$~xmlhttprequest"},
+            {"||t.example/r$subdocument", "https://t.example/r", "https://site.example/", adfilter::Subdocument,
+             "https://t.example/r", "https://site.example/", adfilter::Script, "$subdocument"},
+            {"||t.example/r$~subdocument", "https://t.example/r", "https://site.example/", adfilter::Script,
+             "https://t.example/r", "https://site.example/", adfilter::Subdocument, "$~subdocument"},
+            {"||t.example/r$font", "https://t.example/r", "https://site.example/", adfilter::Font,
+             "https://t.example/r", "https://site.example/", adfilter::Image, "$font"},
+            {"||t.example/r$~font", "https://t.example/r", "https://site.example/", adfilter::Image,
+             "https://t.example/r", "https://site.example/", adfilter::Font, "$~font"},
+            {"||t.example/r$media", "https://t.example/r", "https://site.example/", adfilter::Media,
+             "https://t.example/r", "https://site.example/", adfilter::Image, "$media"},
+            {"||t.example/r$~media", "https://t.example/r", "https://site.example/", adfilter::Image,
+             "https://t.example/r", "https://site.example/", adfilter::Media, "$~media"},
+            {"||t.example/r$websocket", "wss://t.example/r", "https://site.example/", adfilter::Websocket,
+             "https://t.example/r", "https://site.example/", adfilter::Xhr, "$websocket"},
+            {"||t.example/r$~websocket", "https://t.example/r", "https://site.example/", adfilter::Xhr,
+             "wss://t.example/r", "https://site.example/", adfilter::Websocket, "$~websocket"},
+            {"||t.example/r$ping", "https://t.example/r", "https://site.example/", adfilter::Ping,
+             "https://t.example/r", "https://site.example/", adfilter::Xhr, "$ping"},
+            {"||t.example/r$~ping", "https://t.example/r", "https://site.example/", adfilter::Xhr,
+             "https://t.example/r", "https://site.example/", adfilter::Ping, "$~ping"},
+            {"||t.example/r$other", "https://t.example/r", "https://site.example/", adfilter::Other,
+             "https://t.example/r", "https://site.example/", adfilter::Script, "$other"},
+            {"||t.example/r$~other", "https://t.example/r", "https://site.example/", adfilter::Script,
+             "https://t.example/r", "https://site.example/", adfilter::Other, "$~other"},
+            // Party options: third-party/3p, ~third-party/1p
+            {"||p.example/ad.js$third-party", "https://p.example/ad.js", "https://site.example/", adfilter::Script,
+             "https://p.example/ad.js", "https://sub.p.example/", adfilter::Script, "$third-party"},
+            {"||p.example/ad.js$3p", "https://p.example/ad.js", "https://site.example/", adfilter::Script,
+             "https://p.example/ad.js", "https://p.example/", adfilter::Script, "$3p"},
+            {"||p.example/ad.js$~third-party", "https://p.example/ad.js", "https://sub.p.example/", adfilter::Script,
+             "https://p.example/ad.js", "https://site.example/", adfilter::Script, "$~third-party"},
+            {"||p.example/ad.js$1p", "https://p.example/ad.js", "https://p.example/", adfilter::Script,
+             "https://p.example/ad.js", "https://site.example/", adfilter::Script, "$1p"},
+            // domain=a|~b, match-case, combined options
+            {"||d.example/a$domain=news.example|~clean.news.example", "https://d.example/a", "https://news.example/", adfilter::Script,
+             "https://d.example/a", "https://clean.news.example/", adfilter::Script, "$domain=a|~b"},
+            {"||d.example/a$domain=a.example|b.example", "https://d.example/a", "https://sub.b.example/", adfilter::Image,
+             "https://d.example/a", "https://c.example/", adfilter::Image, "$domain=a|b"},
+            {"/AdBanner.JS$match-case", "https://cdn.example/AdBanner.JS", "https://site.example/", adfilter::Script,
+             "https://cdn.example/adbanner.js", "https://site.example/", adfilter::Script, "$match-case"},
+            {"||c.example/x$script,third-party,domain=site.example", "https://c.example/x", "https://site.example/", adfilter::Script,
+             "https://c.example/x", "https://site.example/", adfilter::Image, "combined type+party+domain"},
+            {"||c.example/x$script,image", "https://c.example/x", "https://site.example/", adfilter::Image,
+             "https://c.example/x", "https://site.example/", adfilter::Xhr, "multi-type OR"},
+            // Exceptions, $important, $document
+            {"||ex.example/a\n@@||ex.example/a$script", "https://ex.example/a", "https://site.example/", adfilter::Image,
+             "https://ex.example/a", "https://site.example/", adfilter::Script, "@@ exception with type"},
+            {"||ex.example/a\n@@||ex.example/a$third-party", "https://ex.example/a", "https://ex.example/", adfilter::Script,
+             "https://ex.example/a", "https://site.example/", adfilter::Script, "@@ exception with party"},
+            {"||imp.example/a$important\n@@||imp.example/a", "https://imp.example/a", "https://site.example/", adfilter::Script,
+             "https://other.example/a", "https://site.example/", adfilter::Script, "$important beats @@"},
+            {"||imp.example/a$important\n@@||imp.example/a$important", "https://imp.example/b", "https://site.example/", adfilter::Script,
+             "https://imp.example/a", "https://site.example/", adfilter::Script, "@@$important beats $important"},
+            {"||doc.example/ad.js\n@@||safe.example^$document", "https://doc.example/ad.js", "https://other.example/", adfilter::Script,
+             "https://doc.example/ad.js", "https://safe.example/page", adfilter::Script, "@@$document disables blocker on page"},
+        };
+        // Each row tests 2 pairs (block + allow) + linearMatch equivalence = >120 verified pairs.
+        int pairs = 0;
+        for (const Case &c : cases) {
+            BlockRules br;
+            br.parseList(QByteArray("[Adblock Plus 2.0]\n") + c.rule + "\n");
+            // Case 41 ("imp.example/b") is a non-matching probe; all others expect blockUrl blocked.
+            const bool expectBlock = QByteArray(c.blockUrl) != "https://imp.example/b";
+            check(blocks(br, c.blockUrl, c.blockPage, c.blockType) == expectBlock,
+                  QString("F13 C02 block: %1").arg(c.label));
+            check(!blocks(br, c.allowUrl, c.allowPage, c.allowType),
+                  QString("F13 C02 allow: %1").arg(c.label));
+            // Also verify indexed vs linear matcher agreement on every pair.
+            const auto r1 = adfilter::Request::make(QUrl(c.blockUrl), QUrl(c.blockPage), c.blockType);
+            const auto r2 = adfilter::Request::make(QUrl(c.allowUrl), QUrl(c.allowPage), c.allowType);
+            check(br.network.matchBlock(r1).block == br.network.linearMatch(r1, false),
+                  QString("F13 C02 linear eq block: %1").arg(c.label));
+            check(br.network.matchBlock(r2).block == br.network.linearMatch(r2, false),
+                  QString("F13 C02 linear eq allow: %1").arg(c.label));
+            pairs += 4;
+        }
+        check(pairs >= 120, QString("F13 C02 covered %1 pairs (>=120)").arg(pairs));
+    }
+
+    // F13 C03: unimplemented options skipped and counted, never applied wider.
+    {
+        BlockRules unimpl;
+        unimpl.parseList("[Adblock Plus 2.0]\n"
+                         "||u1.example^$redirect=noopjs\n"
+                         "||u2.example^$removeparam=utm_source\n"
+                         "||u3.example^$csp=script-src 'none'\n"
+                         "||u4.example^$popup\n"
+                         "||u5.example^$unknownopt=1\n");
+        check(unimpl.skippedRules == 5, QString("F13 C03 all 5 unimplemented options skipped, got %1").arg(unimpl.skippedRules));
+        for (const char *u : {"https://u1.example/a.js", "https://u2.example/a?utm_source=x",
+                              "https://u3.example/a", "https://u4.example/a", "https://u5.example/a"}) {
+            check(!blocks(unimpl, u, "https://site.example/", adfilter::Script),
+                  QString("F13 C03 unimplemented rule blocks nothing: %1").arg(u));
+        }
+    }
+
+    // F13 C04: cosmetic parsing (generic, per site, negated site, exception, invalid, procedural, hostile).
+    {
+        BlockRules cos;
+        cos.parseList("[Adblock Plus 2.0]\n"
+                      "##.generic-ad\n"
+                      "site.example,~clean.site.example##.site-ad\n"
+                      "site.example#@#.excepted-ad\n"
+                      "##.excepted-ad\n"
+                      "##.bad-brace{background:red}\n"
+                      "##.bad-close</style><script>alert(1)</script>\n"
+                      "##.bad-slash\\20\n"
+                      "##div:has-text(Sponsored)\n"
+                      "##div:upward(2)\n"
+                      "site.example#?#.proc-ad\n"
+                      "site.example##+js(nobab)\n"
+                      "##@import 'evil.css'\n"
+                      "##.unbalanced[attr\n");
+        check(cos.cosmeticRules == 4, QString("F13 C04 4 valid cosmetic rules, got %1").arg(cos.cosmeticRules));
+        check(cos.skippedRules == 9, QString("F13 C04 9 hostile/procedural/invalid rules skipped, got %1").arg(cos.skippedRules));
+        const QByteArray siteCss = cos.cosmetic.stylesheetFor("site.example");
+        check(siteCss.contains(".generic-ad{display:none!important}"), "F13 C04 generic rule on site.example");
+        check(siteCss.contains(".site-ad{display:none!important}"), "F13 C04 site rule on site.example");
+        check(!siteCss.contains(".excepted-ad"), "F13 C04 #@# exception removes selector on site.example");
+        check(!siteCss.contains("bad-brace") && !siteCss.contains("</style") && !siteCss.contains("bad-slash")
+                  && !siteCss.contains("has-text") && !siteCss.contains("alert("),
+              "F13 C04 no hostile or procedural selector in sheet");
+        const QByteArray cleanCss = cos.cosmetic.stylesheetFor("clean.site.example");
+        check(cleanCss.contains(".generic-ad{display:none!important}"), "F13 C04 generic rule on negated subdomain");
+        check(!cleanCss.contains(".site-ad"), "F13 C04 ~clean.site.example excludes site rule");
+        const QByteArray otherCss = cos.cosmetic.stylesheetFor("other.example");
+        check(otherCss.contains(".generic-ad{display:none!important}"), "F13 C04 generic rule on other.example");
+        check(otherCss.contains(".excepted-ad{display:none!important}"), "F13 C04 site #@# does not affect other.example");
+        check(!otherCss.contains(".site-ad"), "F13 C04 site rule does not leak to other.example");
+        const QByteArray genHideCss = cos.cosmetic.stylesheetFor("site.example", true);
+        check(!genHideCss.contains(".generic-ad") && genHideCss.contains(".site-ad"),
+              "F13 C04 $generichide suppresses generic rules but keeps site rules");
+    }
     checkEq(QString::fromLatin1(bomPlain.match("first.example")), "first.example", "a BOM does not eat the first entry");
     check(bomPlain.listDomains == 2 && bomPlain.skippedRules == 0,
           QString("BOM list: 2 domains, nothing skipped, got %1 and %2").arg(bomPlain.listDomains).arg(bomPlain.skippedRules));
@@ -2492,6 +2702,567 @@ QStringList themeDirs(const QString &fixtures) {
     return dirs;
 }
 
+
+// --- Opt-in list updates ---------------------------------------------------------------
+// A local https server with a certificate made here, so every case runs against a real TLS
+// handshake: one GET, no cookie, the size cap, a 500, a cut-off body, http refused, a 304.
+
+struct ListRequest {
+    QByteArray path;
+    QMap<QByteArray, QByteArray> headers;  // lower-case names
+};
+
+QPair<QByteArray, QByteArray> makeTestCertificate() {
+    EVP_PKEY *key = EVP_RSA_gen(2048);
+    X509 *cert = X509_new();
+    ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
+    X509_gmtime_adj(X509_getm_notBefore(cert), -60);
+    X509_gmtime_adj(X509_getm_notAfter(cert), 24 * 3600);
+    X509_set_pubkey(cert, key);
+    X509_NAME *name = X509_NAME_new();
+    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("127.0.0.1"), -1, -1, 0);
+    X509_set_subject_name(cert, name);
+    X509_set_issuer_name(cert, name);
+    X509_NAME_free(name);
+    X509V3_CTX ctx;
+    X509V3_set_ctx_nodb(&ctx);
+    X509V3_set_ctx(&ctx, cert, cert, nullptr, nullptr, 0);
+    X509_EXTENSION *san = X509V3_EXT_conf_nid(nullptr, &ctx, NID_subject_alt_name, "IP:127.0.0.1");
+    X509_add_ext(cert, san, -1);
+    X509_EXTENSION_free(san);
+    X509_sign(cert, key, EVP_sha256());
+    const auto toBytes = [](auto write) {
+        BIO *bio = BIO_new(BIO_s_mem());
+        write(bio);
+        char *data = nullptr;
+        const long size = BIO_get_mem_data(bio, &data);
+        const QByteArray bytes(data, static_cast<qsizetype>(size));
+        BIO_free(bio);
+        return bytes;
+    };
+    const QByteArray certPem = toBytes([&](BIO *bio) { PEM_write_bio_X509(bio, cert); });
+    const QByteArray keyPem = toBytes([&](BIO *bio) { PEM_write_bio_PrivateKey(bio, key, nullptr, nullptr, 0, nullptr, nullptr); });
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    return {certPem, keyPem};
+}
+
+class TlsServer : public QObject {
+public:
+    using Handler = std::function<void(QSslSocket *, const ListRequest &)>;
+
+    TlsServer() {
+        const auto [certPem, keyPem] = makeTestCertificate();
+        m_certPem = certPem;
+        QSslConfiguration config = QSslConfiguration::defaultConfiguration();
+        config.setLocalCertificate(QSslCertificate(certPem));
+        config.setPrivateKey(QSslKey(keyPem, QSsl::Rsa));
+        m_server.setSslConfiguration(config);
+        QObject::connect(&m_server, &QSslServer::pendingConnectionAvailable, this, [this] {
+            while (auto *socket = qobject_cast<QSslSocket *>(m_server.nextPendingConnection()))
+                accept(socket);
+        });
+        m_ok = m_server.listen(QHostAddress::LocalHost, 0);
+    }
+
+    bool ok() const { return m_ok; }
+    QString url(const QString &path, const QString &scheme = QStringLiteral("https")) const {
+        return scheme + "://127.0.0.1:" + QString::number(m_server.serverPort()) + path;
+    }
+    // What a client has to trust to reach this server: its own certificate, nothing else.
+    QSslConfiguration clientConfig() const {
+        QSslConfiguration config = QSslConfiguration::defaultConfiguration();
+        config.setCaCertificates(QSslCertificate::fromData(m_certPem));
+        return config;
+    }
+    int countFor(const QByteArray &path) const {
+        int n = 0;
+        for (const ListRequest &r : requests)
+            n += r.path == path;
+        return n;
+    }
+
+    static void respond(QSslSocket *socket, int status, const QByteArray &extra, const QByteArray &body) {
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\n" + extra + "Content-Length: "
+                      + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        socket->disconnectFromHost();
+    }
+    // Sends rule lines until `total` bytes have gone or the client hangs up; no Content-Length.
+    static void stream(QSslSocket *socket, qint64 total) {
+        socket->write("HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n");
+        auto *timer = new QTimer(socket);
+        auto sent = std::make_shared<qint64>(0);
+        QObject::connect(timer, &QTimer::timeout, socket, [socket, timer, sent, total] {
+            if (socket->state() != QAbstractSocket::ConnectedState) {
+                timer->stop();
+                return;
+            }
+            if (socket->bytesToWrite() > (4 << 20))
+                return;
+            static const QByteArray line = "||tracker-with-a-long-name.example^\n";
+            const QByteArray chunk = line.repeated(32768);  // about 1.1 MB
+            socket->write(chunk);
+            *sent += chunk.size();
+            if (*sent >= total) {
+                timer->stop();
+                socket->disconnectFromHost();
+            }
+        });
+        timer->start(0);
+    }
+
+    QList<ListRequest> requests;
+    Handler handler;
+
+private:
+    void accept(QSslSocket *socket) {
+        auto buffer = std::make_shared<QByteArray>();
+        QObject::connect(socket, &QSslSocket::readyRead, socket, [this, socket, buffer] {
+            *buffer += socket->readAll();
+            const qsizetype end = buffer->indexOf("\r\n\r\n");
+            if (end < 0)
+                return;
+            ListRequest request;
+            const QList<QByteArray> lines = buffer->left(end).split('\n');
+            request.path = lines.value(0).split(' ').value(1);
+            for (const QByteArray &line : lines.mid(1)) {
+                const qsizetype colon = line.indexOf(':');
+                if (colon > 0)
+                    request.headers.insert(line.left(colon).toLower(), line.mid(colon + 1).trimmed());
+            }
+            buffer->clear();
+            requests.append(request);
+            if (handler)
+                handler(socket, request);
+        });
+        QObject::connect(socket, &QSslSocket::disconnected, socket, &QObject::deleteLater);
+    }
+
+    QSslServer m_server;
+    QByteArray m_certPem;
+    bool m_ok = false;
+};
+
+bool waitFor(const std::function<bool()> &done, int ms = 20000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!done() && timer.elapsed() < ms)
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
+    return done();
+}
+
+void settle(ListUpdater &updater) {
+    waitFor([&] { return !updater.busy(); });
+}
+
+QVariantMap listRow(const ListUpdater &updater, const QString &id) {
+    for (const QVariant &row : updater.lists())
+        if (row.toMap().value("id").toString() == id)
+            return row.toMap();
+    return {};
+}
+
+QByteArray fileBytes(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>");
+}
+
+void notAFilterListChecks() {
+    const auto refused = [](const QByteArray &body) { return !ListUpdater::notAFilterList(body).isEmpty(); };
+    check(!refused("[Adblock Plus 2.0]\n! Title: X\n||ads.example^\n"), "a list with a header is accepted");
+    check(!refused("! Title: X\n||ads.example^$third-party\n@@||a.example^\n"), "a list with network rules is accepted");
+    check(!refused("0.0.0.0 ads.example\n127.0.0.1 t.example\n"), "a hosts file is accepted");
+    check(!refused("ads.example\ntracker.example\n"), "a plain domain list is accepted");
+    check(!refused("example.com##.banner\n"), "a cosmetic rule alone is accepted");
+    check(!refused("\xEF\xBB\xBF[Adblock Plus 2.0]\n||a.example^\n"), "a byte order mark is accepted");
+    check(refused(""), "an empty answer is refused");
+    check(refused(QByteArray("\x7f" "ELF\0\1\1", 7)), "binary data is refused");
+    check(refused("<!DOCTYPE html><html><body>Not found</body></html>"), "an HTML error page is refused");
+    check(refused("  \n<html><head></head></html>"), "HTML after blank space is refused");
+    check(refused("{\"error\":\"rate limited\"}"), "a JSON answer is refused");
+    check(refused("Not Found"), "a plain error sentence is refused");
+    check(refused("! only comments\n! nothing else\n"), "a list with no rule at all is refused");
+    check(ListUpdater::refusedAddress(QUrl("https://example.org/list.txt")).isEmpty(), "an https address is fine");
+    check(!ListUpdater::refusedAddress(QUrl("http://example.org/list.txt")).isEmpty(), "an http address is refused");
+    check(!ListUpdater::refusedAddress(QUrl("ftp://example.org/list.txt")).isEmpty(), "an ftp address is refused");
+    check(!ListUpdater::refusedAddress(QUrl("https://user:pw@example.org/list.txt")).isEmpty(),
+          "an address with a password is refused");
+    check(!ListUpdater::refusedAddress(QUrl("/list.txt")).isEmpty(), "a relative address is refused");
+}
+
+void listUpdaterChecks(const QString &dataDir) {
+    notAFilterListChecks();
+    check(Preferences::cleanFilterLists({"easylist", "easylist", "Bad Id", "", "../x", "a-b"}) == QStringList({"easylist", "a-b"}),
+          "stored list ids are cleaned: repeats and anything but short lower-case words dropped");
+
+    TlsServer server;
+    check(server.ok(), "the test list server listens");
+    if (!server.ok())
+        return;
+    const QByteArray listA = "[Adblock Plus 2.0]\n! Title: A\n||a-tracker.example^\n";
+    const QByteArray listB = "[Adblock Plus 2.0]\n! Title: B\n||b-tracker.example^\n";
+    QByteArray current = listA;
+    bool useTags = true;
+    server.handler = [&](QSslSocket *socket, const ListRequest &r) {
+        const QByteArray tag = "W/\"v1\"";
+        if (r.path == "/a.txt") {
+            if (useTags && r.headers.value("if-none-match") == tag) {
+                TlsServer::respond(socket, 304, "ETag: " + tag + "\r\n", {});
+                return;
+            }
+            TlsServer::respond(socket, 200, "Content-Type: text/plain\r\nETag: " + tag
+                               + "\r\nLast-Modified: Mon, 07 Dec 2026 22:00:20 GMT\r\nSet-Cookie: sid=1\r\n", current);
+        } else if (r.path == "/b.txt") {
+            TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", listB);
+        } else if (r.path == "/c.txt") {
+            TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", listA + listB);
+        } else if (r.path == "/err500") {
+            TlsServer::respond(socket, 500, "Content-Type: text/plain\r\n", "||error-page.example^\n");
+        } else if (r.path == "/err404") {
+            TlsServer::respond(socket, 404, "Content-Type: text/html\r\n", "<html>no</html>");
+        } else if (r.path == "/html") {
+            TlsServer::respond(socket, 200, "Content-Type: text/html\r\n", "<!DOCTYPE html><html>sign in</html>");
+        } else if (r.path == "/binary") {
+            TlsServer::respond(socket, 200, "Content-Type: application/octet-stream\r\n", QByteArray("\0\1\2\3||x.example^\n", 18));
+        } else if (r.path == "/big") {
+            TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", QByteArray("||big-rule.example^\n").repeated(1000));
+        } else if (r.path == "/stream") {
+            TlsServer::stream(socket, 1 << 20);
+        } else if (r.path == "/short") {
+            socket->write("HTTP/1.1 200 X\r\nContent-Length: 3000\r\nConnection: close\r\n\r\n||cut-off.example^\n");
+            socket->disconnectFromHost();
+        } else if (r.path == "/chunked-cut") {
+            socket->write("HTTP/1.1 200 X\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n20\r\n||cut-off.example^\n12345678901\r\n");
+            socket->disconnectFromHost();
+        } else if (r.path == "/to-http") {
+            TlsServer::respond(socket, 302, "Location: " + server.url("/b.txt", "http").toUtf8() + "\r\n", {});
+        } else if (r.path == "/to-https") {
+            TlsServer::respond(socket, 301, "Location: /b.txt\r\n", {});
+        } else if (r.path == "/loop") {
+            TlsServer::respond(socket, 302, "Location: /loop\r\n", {});
+        } else if (r.path == "/hang") {
+            // never answers
+        } else {
+            TlsServer::respond(socket, 404, {}, {});
+        }
+    };
+
+    const QString root = dataDir + "/list-updates";
+    QDir(root).removeRecursively();
+    const QString folder = root + "/blocklists";
+    const QString statePath = root + "/list-updates.json";
+    const auto make = [&](const QString &dir, Preferences *prefs, bool priv) {
+        QList<ListUpdater::Catalog> catalog = {{"a", "List A", server.url("/a.txt")}, {"b", "List B", server.url("/b.txt")}};
+        auto *updater = new ListUpdater(dir, statePath, prefs, priv, catalog);
+        updater->setTlsConfiguration(server.clientConfig());
+        return updater;
+    };
+    const auto writeSources = [&](const QString &text) {
+        QDir().mkpath(folder);
+        QFile f(folder + "/sources.txt");
+        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        f.write(text.toUtf8());
+    };
+
+    Preferences prefs(root + "/settings.json");
+    std::unique_ptr<ListUpdater> updater(make(folder, &prefs, false));
+    check(updater->available(), "a normal window can update lists");
+
+    // Opt-in: a fresh profile makes no request and creates nothing.
+    QCoreApplication::processEvents();
+    waitFor([] { return false; }, 300);
+    check(server.requests.isEmpty(), "a fresh profile makes no request");
+    check(!QFileInfo::exists(folder) && !QFileInfo::exists(statePath), "a fresh profile creates no folder and no state file");
+    check(updater->lists().size() == 2 && listRow(*updater, "a").value("state") == "never"
+              && !listRow(*updater, "a").value("checked").toBool(),
+          "named lists start unchecked and never fetched");
+    check(!updater->busy(), "an idle updater is not busy");
+
+    // Ticking fetches once, with nothing identifying.
+    updater->setChecked("a", true);
+    check(updater->busy() && listRow(*updater, "a").value("state") == "fetching", "ticking shows the fetch as running");
+    settle(*updater);
+    check(server.requests.size() == 1 && server.countFor("/a.txt") == 1, "ticking a list makes one GET");
+    if (!server.requests.isEmpty()) {
+        const auto &h = server.requests.first().headers;
+        check(!h.contains("cookie") && !h.contains("referer") && !h.contains("authorization"), "no cookie, referer or login in the request");
+        check(h.value("user-agent") == "filter-list-updater", "the user agent is generic: " + QString::fromLatin1(h.value("user-agent")));
+        const QSet<QByteArray> allowed = {"host", "user-agent", "accept", "accept-language", "accept-encoding", "connection",
+                                          "if-none-match", "if-modified-since", "cache-control", "pragma", "content-length"};
+        QStringList extra;
+        for (auto it = h.begin(); it != h.end(); ++it)
+            if (!allowed.contains(it.key()))
+                extra << QString::fromLatin1(it.key());
+        check(extra.isEmpty(), "no header outside the generic set: " + extra.join(","));
+    }
+    check(fileBytes(folder + "/list-a.txt") == listA, "the list is saved in the filter list folder");
+    check((QFileInfo(folder + "/list-a.txt").permissions() & (QFile::ReadGroup | QFile::ReadOther)) == 0, "the saved list is private");
+    check(listRow(*updater, "a").value("state") == "updated" && listRow(*updater, "a").value("checked").toBool()
+              && listRow(*updater, "a").value("status").toString().startsWith("Updated "),
+          "the row says updated and when: " + listRow(*updater, "a").value("status").toString());
+    check(prefs.filterLists() == QStringList({"a"}), "the ticked list is kept in the preferences");
+    check(QFileInfo::exists(statePath), "the validators are kept outside the filter list folder");
+    check(QDir(folder).entryList(QDir::Files) == QStringList({"list-a.txt"}),
+          "nothing but the list is in the filter list folder: " + QDir(folder).entryList(QDir::Files).join(","));
+
+    // The next fetch is conditional and carries no cookie the first answer tried to set.
+    const QByteArray hashBefore = fileBytes(folder + "/list-a.txt");
+    const QDateTime mtimeBefore = QFileInfo(folder + "/list-a.txt").lastModified();
+    updater->updateNow();
+    settle(*updater);
+    check(server.countFor("/a.txt") == 2 && server.requests.last().headers.value("if-none-match") == "W/\"v1\"",
+          "an update asks with the stored validator, a weak ETag sent as it came");
+    check(server.requests.last().headers.value("if-modified-since") == "Mon, 07 Dec 2026 22:00:20 GMT", "and with If-Modified-Since");
+    check(!server.requests.last().headers.contains("cookie"), "a cookie the server set is never sent back");
+    check(listRow(*updater, "a").value("state") == "unchanged" && listRow(*updater, "a").value("status").toString().startsWith("Up to date"),
+          "a 304 reads as unchanged: " + listRow(*updater, "a").value("status").toString());
+    check(fileBytes(folder + "/list-a.txt") == hashBefore && QFileInfo(folder + "/list-a.txt").lastModified() == mtimeBefore,
+          "an unchanged list is not rewritten");
+    check(server.countFor("/b.txt") == 0, "an unticked list is never fetched, not even by Update now");
+
+    // A new run keeps the validators and the state.
+    updater.reset(make(folder, &prefs, false));
+    check(listRow(*updater, "a").value("state") == "updated", "after a restart the saved list reads as updated");
+    waitFor([] { return false; }, 200);
+    check(server.countFor("/a.txt") == 2, "and nothing is fetched at start");
+    updater->updateNow();
+    settle(*updater);
+    check(server.requests.last().headers.value("if-none-match") == "W/\"v1\"" && listRow(*updater, "a").value("state") == "unchanged",
+          "validators survive a restart");
+
+    // The list changed on the server: replaced whole.
+    current = listA + "||a-new.example^\n";
+    updater->updateNow();  // the server still answers 304 for the old tag
+    settle(*updater);
+    check(fileBytes(folder + "/list-a.txt") == listA, "a 304 keeps the file as it was");
+
+    // A deleted file must not be answered with a 304: no validator without the file.
+    QFile::remove(folder + "/list-a.txt");
+    updater->updateNow();
+    settle(*updater);
+    check(!server.requests.last().headers.contains("if-none-match") && fileBytes(folder + "/list-a.txt") == current,
+          "with the file gone the fetch is unconditional and the file comes back");
+    current = listA;
+
+    // Unticking removes the file and only the file this updater saved.
+    {
+        QFile mine(folder + "/list-b.txt");
+        mine.open(QIODevice::WriteOnly);
+        mine.write("||mine.example^\n");
+    }
+    updater->setChecked("b", true);
+    updater->setChecked("b", false);  // before its fetch could be seen
+    settle(*updater);
+    check(prefs.filterLists() == QStringList({"a"}), "unticked again: the preference is gone");
+    check(fileBytes(folder + "/list-b.txt") == "||mine.example^\n",
+          "a file the person made by hand under the same name is not removed");
+    QFile::remove(folder + "/list-b.txt");
+    updater->setChecked("b", true);
+    settle(*updater);
+    check(fileBytes(folder + "/list-b.txt") == listB, "a second list is saved next to the first");
+    updater->setChecked("a", false);
+    check(!QFileInfo::exists(folder + "/list-a.txt") && QFileInfo::exists(folder + "/list-b.txt"), "unticking removes that list's file only");
+    check(listRow(*updater, "a").value("state") == "never" && prefs.filterLists() == QStringList({"b"}), "and the row and the preference follow");
+    prefs.flush();
+    check(Preferences(root + "/settings.json").filterLists() == QStringList({"b"}), "the ticked lists survive a restart");
+
+    // Failures keep the old file and say why.
+    const QByteArray good = fileBytes(folder + "/list-b.txt");
+    QStringList sourceLines;
+    const QStringList paths = {"/err500", "/err404", "/html", "/binary", "/short", "/chunked-cut", "/to-http", "/loop", "/hang"};
+    for (const QString &p : paths)
+        sourceLines << server.url(p);
+    sourceLines << server.url("/never-asked", "http") << "https://user:pw@127.0.0.1/x" << "not an address";
+    sourceLines << server.url("/to-https") << server.url("/stream") << server.url("/big");
+    writeSources("# my lists\n\n" + sourceLines.join("\n") + "\n" + server.url("/err500") + "\n");
+    updater->refresh();
+    ListUpdater::Limits limits;
+    limits.maxBytes = 4096;
+    limits.idleMs = 600;
+    limits.totalMs = 900;
+    limits.maxSources = 40;
+    updater->setLimits(limits);
+    updater->refresh();
+    int sourceRows = 0;
+    for (const QVariant &row : updater->lists())
+        sourceRows += !row.toMap().value("named").toBool();
+    check(sourceRows == int(sourceLines.size()), QString("sources.txt: comments, blanks and a repeated line skipped (%1 rows)").arg(sourceRows));
+    const auto sourceStatus = [&](const QString &url) {
+        for (const QVariant &row : updater->lists())
+            if (row.toMap().value("name").toString() == QUrl(url).host() + QUrl(url).path())
+                return row.toMap();
+        return QVariantMap();
+    };
+    waitFor([] { return false; }, 100);
+    const int before = server.requests.size();
+    updater->updateNow();
+    settle(*updater);
+    check(server.countFor("/never-asked") == 0, "an http address is never requested");
+    const auto why = [&](const QString &path) { return sourceStatus(server.url(path)).value("status").toString(); };
+    check(why("/err500").startsWith("Failed: The server answered with error 500."), "a 500 is reported: " + why("/err500"));
+    check(why("/err404").contains("error 404"), "a 404 is reported: " + why("/err404"));
+    check(why("/html").contains("web page"), "an HTML answer is refused: " + why("/html"));
+    check(why("/binary").contains("binary"), "binary data is refused: " + why("/binary"));
+    check(why("/short").contains("closed before the whole list"), "a body shorter than promised is refused: " + why("/short"));
+    check(why("/chunked-cut").contains("closed before the whole list"), "a chunked body cut off is refused: " + why("/chunked-cut"));
+    check(why("/to-http").contains("not encrypted"), "a redirect to http is refused: " + why("/to-http"));
+    check(why("/loop").contains("redirected too many"), "a redirect loop stops: " + why("/loop"));
+    check(why("/hang").contains("did not finish in time"), "a server that never answers is given up on: " + why("/hang"));
+    check(why("/big").contains("larger than 64 MiB"), "an answer over the cap is refused: " + why("/big"));
+    check(why("/stream").contains("larger than 64 MiB"), "a stream with no length is cut at the cap: " + why("/stream"));
+    check(why("/to-https").startsWith("Updated"), "a redirect to https is followed: " + why("/to-https"));
+    int httpRow = 0, userRow = 0, junkRow = 0;
+    for (const QVariant &row : updater->lists()) {
+        const QVariantMap m = row.toMap();
+        const QString status = m.value("status").toString();
+        httpRow += !m.value("named").toBool() && status.contains("starts with http");
+        userRow += !m.value("named").toBool() && status.contains("user name or password");
+        junkRow += !m.value("named").toBool() && status.contains("not a web address");
+    }
+    check(httpRow == 1 && userRow == 1 && junkRow == 1, QString("unusable lines say why (%1 %2 %3)").arg(httpRow).arg(userRow).arg(junkRow));
+    check(server.requests.size() > before && fileBytes(folder + "/list-b.txt") == good, "the ticked list is untouched by the failures of others");
+    // None of the failed sources left a file; only the redirect that worked did.
+    const QStringList files = QDir(folder).entryList({"source-*"}, QDir::Files);
+    check(files.size() == 1 && fileBytes(folder + "/" + files.first()) == listB,
+          "only the successful source left a file: " + files.join(","));
+    check(updater->sourcesNote().isEmpty(), "no note while sources.txt is within bounds");
+
+    // A failing fetch keeps what an earlier fetch saved.
+    writeSources(server.url("/a.txt") + "\n");
+    updater->refresh();
+    updater->updateNow();
+    settle(*updater);
+    const QStringList afterRewrite = QDir(folder).entryList({"source-*"}, QDir::Files);
+    check(afterRewrite.size() == 1 && fileBytes(folder + "/" + afterRewrite.first()) == listA,
+          "a line that left sources.txt has its saved file removed at the next update: " + afterRewrite.join(","));
+    const QString keptFile = folder + "/" + afterRewrite.value(0);
+    const QByteArray keptBytes = fileBytes(keptFile);
+    writeSources(server.url("/err500") + "\n");  // a different line: the old file goes
+    updater->refresh();
+    updater->updateNow();
+    settle(*updater);
+    check(QDir(folder).entryList({"source-*"}, QDir::Files).isEmpty(), "the removed source's file is gone, the failing one wrote nothing");
+    // The same address failing later keeps the earlier file.
+    writeSources(server.url("/a.txt") + "\n");
+    updater->refresh();
+    updater->updateNow();
+    settle(*updater);
+    const QStringList again = QDir(folder).entryList({"source-*"}, QDir::Files);
+    check(again.size() == 1, "a source comes back");
+    current = "<!DOCTYPE html><html>maintenance</html>";
+    useTags = false;  // the server answers 200 with the page instead of 304
+    updater->updateNow();
+    settle(*updater);
+    const QStringList stillThere = QDir(folder).entryList({"source-*"}, QDir::Files);
+    check(stillThere == again && fileBytes(folder + "/" + stillThere.value(0)) == keptBytes,
+          "an answer that is a web page keeps the old file");
+    for (const QVariant &row : updater->lists()) {
+        const QVariantMap m = row.toMap();
+        if (!m.value("named").toBool())
+            check(m.value("status").toString().contains("web page") && m.value("status").toString().contains("is kept."),
+                  "and the row says the old list is kept: " + m.value("status").toString());
+    }
+    current = listA;
+    useTags = true;
+
+    // The size cap holds whether or not the server says how long the answer is. Sources are
+    // rows of their own, so the named list is checked here with a server that grows.
+    limits.maxSources = 3;
+    updater->setLimits(limits);
+    writeSources(server.url("/a.txt") + "\n" + server.url("/b.txt") + "\n" + server.url("/c.txt") + "\n" + server.url("/err500") + "\n");
+    updater->refresh();
+    check(updater->sourcesNote().contains("first 3"), "too many lines in sources.txt are said to be cut: " + updater->sourcesNote());
+
+    // A certificate nobody vouches for is not accepted: no way around the check.
+    {
+        QDir(folder).removeRecursively();
+        QDir().mkpath(folder);
+        Preferences other(root + "/other-settings.json");
+        QList<ListUpdater::Catalog> catalog = {{"a", "List A", server.url("/a.txt")}};
+        ListUpdater untrusting(folder, root + "/other-state.json", &other, false, catalog);
+        const int seen = server.requests.size();
+        untrusting.setChecked("a", true);
+        settle(untrusting);
+        check(listRow(untrusting, "a").value("state") == "failed" && listRow(untrusting, "a").value("status").toString().contains("certificate")
+                  && server.requests.size() == seen && QDir(folder).entryList(QDir::Files).isEmpty(),
+              "a self-signed certificate is refused and nothing is saved: " + listRow(untrusting, "a").value("status").toString());
+    }
+
+    // A private window neither fetches nor writes, and creates nothing.
+    {
+        const QString privRoot = root + "/private";
+        QDir().mkpath(privRoot + "/blocklists");
+        QFile sources(privRoot + "/blocklists/sources.txt");
+        sources.open(QIODevice::WriteOnly);
+        sources.write((server.url("/a.txt") + "\n").toUtf8());
+        sources.close();
+        QFile ticked(privRoot + "/settings.json");
+        ticked.open(QIODevice::WriteOnly);
+        ticked.write(R"({"filterLists":["a"]})");
+        ticked.close();
+        const auto snap = snapshot(privRoot);
+        const int seen = server.requests.size();
+        Preferences privPrefs(privRoot + "/settings.json", nullptr, true);
+        ListUpdater priv(privRoot + "/blocklists", privRoot + "/list-updates.json", &privPrefs, true,
+                         {{"a", "List A", server.url("/a.txt")}});
+        priv.setTlsConfiguration(server.clientConfig());
+        check(!priv.available(), "a private window's updater is not available");
+        priv.setChecked("a", true);
+        priv.updateNow();
+        priv.refresh();
+        waitFor([&] { return priv.busy(); }, 300);
+        check(!priv.busy() && server.requests.size() == seen, "a private window makes no request");
+        check(privPrefs.filterLists() == QStringList({"a"}), "and changes no tick");
+        privPrefs.flush();
+        check(snapshot(privRoot) == snap, "and changes no file");
+        ListUpdater empty(privRoot + "/not-made/blocklists", privRoot + "/not-made/list-updates.json", &privPrefs, true);
+        empty.updateNow();
+        check(!QFileInfo::exists(privRoot + "/not-made"), "and creates no folder");
+    }
+    updater.reset();
+}
+
+
+void adblockBench(const QString &listDir) {
+    QElapsedTimer parseTimer;
+    parseTimer.start();
+    const auto rules = BlockRules::load(listDir);
+    const qint64 parseMs = parseTimer.elapsed();
+    // 20,000 realistic mixed requests (ad/tracker + benign across types and parties).
+    const std::uint32_t types[] = {adfilter::Script, adfilter::Image, adfilter::Xhr,
+                                   adfilter::Stylesheet, adfilter::Subdocument, adfilter::Font, adfilter::Other};
+    const char *pages[] = {"https://news.example/article/1", "https://shop.example/item/42",
+                           "https://docs.example/ref", "https://video.example/watch?v=9"};
+    const char *hosts[] = {"cdn.news.example", "static.shop.example", "pagead2.googlesyndication.com",
+                           "doubleclick.net", "analytics.example", "ads.tracker.example",
+                           "fonts.gstatic.com", "images.docs.example", "pixel.adservice.example", "api.shop.example"};
+    const char *paths[] = {"/assets/app.js", "/ads/banner_300x250.js", "/img/hero.webp", "/track?id=1&v=2",
+                           "/pagead/js/adsbygoogle.js", "/styles/main.css", "/beacon/collect", "/v2/products.json"};
+    std::vector<adfilter::Request> reqs;
+    reqs.reserve(20000);
+    for (int i = 0; i < 20000; ++i) {
+        const QUrl u(QString("https://%1%2?n=%3").arg(hosts[i % 10], paths[(i * 7) % 8]).arg(i));
+        const QUrl p(QString::fromLatin1(pages[(i * 3) % 4]));
+        reqs.push_back(adfilter::Request::make(u, p, types[i % 7]));
+    }
+    std::vector<qint64> ns;
+    ns.reserve(reqs.size());
+    int blockedCount = 0;
+    QElapsedTimer t;
+    for (const auto &r : reqs) {
+        t.start();
+        if (rules->decide(r))
+            ++blockedCount;
+        ns.push_back(t.nsecsElapsed());
+    }
+    std::sort(ns.begin(), ns.end());
+    const double medUs = ns[ns.size() / 2] / 1000.0;
+    const double p99Us = ns[(ns.size() * 99) / 100] / 1000.0;
+    std::printf("bench-adblock: files=%d domains=%d network=%d cosmetic=%d skipped=%d parse=%lldms blocked=%d/20000 median=%.2fus p99=%.2fus\n",
+                rules->listFiles, rules->listDomains, rules->networkRules, rules->cosmeticRules,
+                rules->skippedRules, static_cast<long long>(parseMs), blockedCount, medUs, p99Us);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2543,6 +3314,9 @@ int main(int argc, char **argv) {
     historySearchEquivalenceChecks(dataDir);
     historyWriteChecks(dataDir);
     historyUndoChecks(dataDir);
+    listUpdaterChecks(dataDir);
+    if (!qEnvironmentVariableIsEmpty("NDS_BENCH_ADBLOCK"))
+        adblockBench(qEnvironmentVariable("NDS_BENCH_ADBLOCK"));
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)

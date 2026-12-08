@@ -1,6 +1,7 @@
 #include "adblock.h"
 #include "sitedata.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -10,7 +11,10 @@
 #include <QHostAddress>
 #include <QThread>
 #include <QThreadPool>
+#include <QUrlQuery>
+#include <QWebEngineUrlRequestJob>
 #include <QtConcurrent/QtConcurrentRun>
+#include <atomic>
 #include <utility>
 
 namespace {
@@ -36,24 +40,15 @@ bool validHost(const QByteArray &host) {
     return true;
 }
 
-// "ads.example.com." is the same host as "ads.example.com"; without this a trailing dot in a
-// page's request would walk past every rule.
-QByteArray requestHost(const QUrl &url) {
-    QByteArray host = url.host(QUrl::FullyEncoded).toLower().toLatin1();
-    while (host.endsWith('.'))
-        host.chop(1);
-    return host;
-}
-
 bool isLocalName(const QByteArray &host) {
     return host == "localhost" || host == "localhost.localdomain" || host == "local" || host == "broadcasthost"
         || host == "0.0.0.0" || host.startsWith("ip6-");
 }
 
-// "||host^" with nothing after the separator but options this matcher honours as written.
-// Any other option ($script, domain=, a redirect) narrows the rule to something a domain set
-// cannot express, so the rule is skipped instead of being widened to the whole domain.
-bool parseNetworkRule(const QByteArray &rule, QByteArray *host) {
+// "||host^" with nothing after the separator but options the host set honours as written;
+// everything else goes to the network rules. An exception goes to the host set only with no
+// option at all.
+bool parseNetworkRule(const QByteArray &rule, QByteArray *host, bool exception = false) {
     if (!rule.startsWith("||"))
         return false;
     const qsizetype caret = rule.indexOf('^', 2);
@@ -61,12 +56,12 @@ bool parseNetworkRule(const QByteArray &rule, QByteArray *host) {
         return false;
     const QByteArray rest = rule.mid(caret + 1);
     if (!rest.isEmpty()) {
-        if (!rest.startsWith('$'))
+        if (exception || !rest.startsWith('$'))
             return false;
         for (const QByteArray &option : rest.mid(1).split(',')) {
             const QByteArray o = option.trimmed();
-            // Third-party only: the blocker already lets a site load from its own domain.
-            if (o != "third-party" && o != "3p" && o != "all" && o != "important")
+            // Third-party only: the host set already lets a site load from its own domain.
+            if (o != "third-party" && o != "3p" && o != "all")
                 return false;
         }
     }
@@ -77,49 +72,20 @@ bool parseNetworkRule(const QByteArray &rule, QByteArray *host) {
     return true;
 }
 
-// The page domains an "@@" rule's options limit it to. Returns false for an option this
-// blocker has no way to honour (a redirect, a CSP, "document"), so the rule is skipped.
-// Request-type options are read as "any type": letting a little more through on the sites
-// the list names is better than breaking them.
+// "@@||host^$domain=a.com|~b.a.com" with no other option: the host set's site-scoped
+// exception. Anything else in the options leaves the rule to the network rules.
 bool parseExceptionOptions(const QByteArray &options, ScopedException *scope) {
-    static const QSet<QByteArray> types = {"script", "image", "stylesheet", "object", "xmlhttprequest",
-                                           "subdocument", "ping", "media", "font", "websocket", "other",
-                                           "webrtc", "fetch", "xhr", "css", "frame", "third-party", "3p",
-                                           "match-case", "important", "all"};
-    bool hasDomainOption = false;
-    for (const QByteArray &raw : options.split(',')) {
-        const QByteArray option = raw.trimmed();
-        if (option.startsWith("domain=")) {
-            hasDomainOption = true;
-            for (const QByteArray &domain : option.mid(7).split('|')) {
-                const QByteArray candidate = domain.trimmed().toLower();
-                if (candidate.startsWith('~')) {
-                    // "~site" takes a site back out. One this matcher cannot read ("~shop.*")
-                    // would widen the exception if it were dropped, so the rule goes instead.
-                    const QByteArray excluded = candidate.mid(1);
-                    if (!validHost(excluded))
-                        return false;
-                    scope->exceptSites.append(excluded);
-                } else if (validHost(candidate)) {
-                    // A site this matcher cannot read ("example.*") only narrows the rule.
-                    scope->sites.append(candidate);
-                }
-            }
-            continue;
-        }
-        // A first-party-only exception changes nothing: first-party requests are never blocked.
-        // Skipping it keeps it from turning into "allowed everywhere".
-        if (option == "~third-party" || option == "1p" || option == "first-party")
-            return false;
-        const QByteArray bare = option.startsWith('~') ? option.mid(1) : option;
-        if (!types.contains(bare))
-            return false;
-    }
-    // Never widen a domain-scoped exception (e.g. $domain=~foo.com or $domain=example.*)
-    // into a global allowlist when no positive domain could be parsed.
-    if (hasDomainOption && scope->sites.isEmpty())
+    if (!options.startsWith("domain=") || options.contains(','))
         return false;
-    return true;
+    for (const QByteArray &domain : options.mid(7).split('|')) {
+        const QByteArray candidate = domain.trimmed().toLower();
+        const bool except = candidate.startsWith('~');
+        const QByteArray site = except ? candidate.mid(1) : candidate;
+        if (!validHost(site))
+            return false;
+        (except ? scope->exceptSites : scope->sites).append(site);
+    }
+    return !scope->sites.isEmpty();
 }
 
 bool onDomain(const QByteArray &host, const QByteArray &domain) {
@@ -183,33 +149,83 @@ const QSet<QByteArray> &BlockRules::builtIn() {
     return domains;
 }
 
-QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost) const {
-    if (host.isEmpty())
-        return {};
-    QByteArray found;
-    qsizetype start = 0;
-    while (start < host.size()) {
+bool BlockRules::hostExcepted(const QByteArray &host, const QByteArray &pageHost) const {
+    for (qsizetype start = 0; start < host.size();) {
         // Views into host: no allocation per suffix on the request path.
         const QByteArray suffix = QByteArray::fromRawData(host.constData() + start, host.size() - start);
         if (!suffix.contains('.'))
             break;
         if (exceptions.contains(suffix))
-            return {};
+            return true;
         if (!pageHost.isEmpty() && !scopedExceptions.isEmpty()) {
             const auto scoped = scopedExceptions.constFind(suffix);
             if (scoped != scopedExceptions.constEnd())
                 for (const ScopedException &rule : *scoped)
                     if (rule.covers(pageHost))
-                        return {};
+                        return true;
         }
-        if (found.isEmpty() && blocked.contains(suffix))
-            found = QByteArray(suffix.constData(), suffix.size());
         const qsizetype dot = host.indexOf('.', start);
         if (dot < 0)
             break;
         start = dot + 1;
     }
-    return found;
+    return false;
+}
+
+QByteArray BlockRules::listedDomain(const QByteArray &host) const {
+    for (qsizetype start = 0; start < host.size();) {
+        const QByteArray suffix = QByteArray::fromRawData(host.constData() + start, host.size() - start);
+        if (!suffix.contains('.'))
+            break;
+        if (blocked.contains(suffix))
+            return QByteArray(suffix.constData(), suffix.size());
+        const qsizetype dot = host.indexOf('.', start);
+        if (dot < 0)
+            break;
+        start = dot + 1;
+    }
+    return {};
+}
+
+QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost) const {
+    if (host.isEmpty() || hostExcepted(host, pageHost))
+        return {};
+    return listedDomain(host);
+}
+
+std::uint64_t BlockRules::newSerial() {
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool BlockRules::decide(const adfilter::Request &request) const {
+    if (request.host.isEmpty())
+        return false;
+    const QByteArray listed = listedDomain(request.host);
+    // First party: the page is on the listed domain itself, so insights.hotjar.com can load
+    // static.hotjar.com. Comparing the two hosts alone misses that.
+    const bool hostBlock = !listed.isEmpty() && !onDomain(request.pageHost, listed);
+    const adfilter::NetworkFilters::Verdict verdict = network.matchBlock(request);
+    if (!hostBlock && !verdict.block)
+        return false;
+    if (!request.pageHost.isEmpty()) {
+        // One answer per page and thread: every request of a page asks the same question.
+        thread_local std::uint64_t cachedRules = 0;
+        thread_local QUrl cachedPage;
+        thread_local bool cachedOff = false;
+        if (cachedRules != serial || cachedPage != request.page) {
+            cachedRules = serial;
+            cachedPage = request.page;
+            cachedOff = network.pageException(request.page, adfilter::Document);
+        }
+        if (cachedOff)
+            return false;
+    }
+    if (verdict.important)
+        return !network.matchException(request, true);
+    if (hostExcepted(request.host, request.pageHost) || network.matchException(request, false))
+        return false;
+    return true;
 }
 
 void BlockRules::parseList(const QByteArray &file) {
@@ -231,49 +247,55 @@ void BlockRules::parseList(const QByteArray &file) {
             end = content.size();
         QByteArray line = content.mid(pos, end - pos).trimmed();
         pos = end + 1;
-        if (line.isEmpty() || line.startsWith('!') || line.startsWith('#') || line.startsWith('['))
+        if (line.isEmpty() || line.startsWith('!') || line.startsWith('['))
             continue;
-        // Cosmetic rules hide page elements; there is no page-side engine for them.
-        if (line.contains("##") || line.contains("#@#") || line.contains("#?#") || line.contains("#$#")) {
-            ++skippedRules;
+        // Cosmetic rules ("##", "#@#", "#?#", etc.) can start with '#', so check before comments.
+        if (adfilter::CosmeticFilters::isCosmeticLine(line)) {
+            if (cosmetic.add(line))
+                ++cosmeticRules;
+            else
+                ++skippedRules;
             continue;
         }
+        if (line.startsWith('#'))
+            continue;
+        const auto addNetworkRule = [this, &line] {
+            adfilter::Skip reason = adfilter::Skip::Option;
+            if (network.add(line, &reason)) {
+                ++networkRules;
+            } else {
+                ++skippedRules;
+                ++skippedBy[int(reason)];
+            }
+        };
         QByteArray host;
         if (line.startsWith("@@")) {
-            if (parseNetworkRule(line.mid(2), &host)) {
+            if (parseNetworkRule(line.mid(2), &host, true)) {
                 exceptions.insert(host);
                 continue;
             }
-            // "@@||host^$options": kept when its options only name sites and request types.
+            // "@@||host^$domain=...": the host set's site-scoped exception.
             const QByteArray rule = line.mid(2);
             const qsizetype caret = rule.indexOf('^');
             ScopedException scope;
             if (rule.startsWith("||") && caret > 2 && rule.mid(caret + 1).startsWith('$')
                 && validHost(rule.mid(2, caret - 2).toLower())
                 && parseExceptionOptions(rule.mid(caret + 2), &scope)) {
-                const QByteArray excepted = rule.mid(2, caret - 2).toLower();
-                if (scope.sites.isEmpty())
-                    exceptions.insert(excepted);
-                else
-                    scopedExceptions[excepted].append(scope);
+                scopedExceptions[rule.mid(2, caret - 2).toLower()].append(scope);
             } else {
-                ++skippedRules;
+                addNetworkRule();
             }
             continue;
         }
-        if (line.startsWith("||")) {
-            if (parseNetworkRule(line, &host)) {
-                if (!blocked.contains(host)) {
-                    blocked.insert(host);
-                    ++listDomains;
-                }
-            } else {
-                ++skippedRules;
+        if (line.startsWith("||") && parseNetworkRule(line, &host)) {
+            if (!blocked.contains(host)) {
+                blocked.insert(host);
+                ++listDomains;
             }
             continue;
         }
-        if (adblockSyntax) {
-            ++skippedRules;
+        if (adblockSyntax || line.startsWith("||") || line.startsWith('|') || line.contains('$')) {
+            addNetworkRule();
             continue;
         }
         // Hosts file ("0.0.0.0 ads.example.com # comment") or a plain domain per line.
@@ -307,6 +329,7 @@ void BlockRules::parseList(const QByteArray &file) {
             }
         }
     }
+    network.finish();
 }
 
 std::shared_ptr<const BlockRules> BlockRules::load(const QString &directory) {
@@ -316,7 +339,8 @@ std::shared_ptr<const BlockRules> BlockRules::load(const QString &directory) {
         return rules;
     const QFileInfoList files = QDir(directory).entryInfoList(QDir::Files | QDir::Readable, QDir::Name);
     for (const QFileInfo &info : files) {
-        if (info.fileName().startsWith('.') || info.size() > maxListBytes) {
+        if (info.fileName().startsWith('.') || info.fileName() == QLatin1String("sources.txt")
+            || info.size() > maxListBytes) {
             if (info.size() > maxListBytes)
                 qWarning("nodaysidle: filter list %s is over 64 MiB; skipped", qPrintable(info.fileName()));
             continue;
@@ -333,6 +357,9 @@ std::shared_ptr<const BlockRules> BlockRules::load(const QString &directory) {
 AdBlocker::AdBlocker(const QString &listsDirectory, QObject *parent, bool createDirectory)
     : QWebEngineUrlRequestInterceptor(parent), m_listsDirectory(listsDirectory),
       m_rules(BlockRules::load(QString())) {
+    // The public suffix probe behind third-party checks is a QObject: make it here, on the
+    // GUI thread, rather than on the IO thread that first asks.
+    adfilter::registrableDomain("probe.example");
     m_reloadDebounce.setSingleShot(true);
     m_reloadDebounce.setInterval(500);
     connect(&m_reloadDebounce, &QTimer::timeout, this, &AdBlocker::reloadLists);
@@ -374,6 +401,110 @@ std::shared_ptr<const BlockRules> AdBlocker::rules() const {
 
 int AdBlocker::listDomains() const { return rules()->listDomains; }
 int AdBlocker::listFiles() const { return rules()->listFiles; }
+int AdBlocker::networkRules() const { return rules()->networkRules; }
+int AdBlocker::cosmeticRules() const { return rules()->cosmeticRules; }
+int AdBlocker::skippedRules() const { return rules()->skippedRules; }
+
+QByteArray AdBlocker::cosmeticStylesheet(const QUrl &frameUrl, const QUrl &topUrl) const {
+    const QString scheme = frameUrl.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+        return {};
+    const QString frameHost = normalizeHost(frameUrl.host());
+    if (frameHost.isEmpty())
+        return {};
+    const QString topHost = topUrl.isValid() ? normalizeHost(topUrl.host()) : QString();
+    {
+        QMutexLocker locker(&m_mutex);
+        if (m_allowedHosts.contains(frameHost))
+            return {};
+        if (!topHost.isEmpty() && m_allowedHosts.contains(topHost))
+            return {};
+    }
+    const auto active = rules();
+    if (active->network.pageException(frameUrl, adfilter::Document | adfilter::ElemHide))
+        return {};
+    if (topUrl.isValid() && active->network.pageException(topUrl, adfilter::Document | adfilter::ElemHide))
+        return {};
+    const bool genericHide = active->network.pageException(frameUrl, adfilter::GenericHide)
+        || (topUrl.isValid() && active->network.pageException(topUrl, adfilter::GenericHide));
+    return active->cosmetic.stylesheetFor(frameHost.toLatin1(), genericHide);
+}
+
+void CosmeticSchemeHandler::requestStarted(QWebEngineUrlRequestJob *job) {
+    const QUrl initiator = job->initiator();
+    QUrl topUrl;
+    const QUrlQuery query(job->requestUrl());
+    const QString topParam = query.queryItemValue(QStringLiteral("top"), QUrl::FullyDecoded);
+    if (!topParam.isEmpty()) {
+        const QUrl parsed(topParam);
+        const QString s = parsed.scheme().toLower();
+        if (s == QLatin1String("http") || s == QLatin1String("https"))
+            topUrl = parsed;
+    }
+    const QByteArray css = m_blocker ? m_blocker->cosmeticStylesheet(initiator, topUrl) : QByteArray();
+    job->setAdditionalResponseHeaders({{QByteArrayLiteral("Cache-Control"), QByteArrayLiteral("no-store")}});
+    auto *buf = new QBuffer(job);
+    buf->setData(css);
+    buf->open(QIODevice::ReadOnly);
+    job->reply(QByteArrayLiteral("text/css; charset=utf-8"), buf);
+}
+
+std::uint32_t AdBlocker::requestType(QWebEngineUrlRequestInfo::ResourceType type) {
+    using Info = QWebEngineUrlRequestInfo;
+    switch (type) {
+    case Info::ResourceTypeMainFrame:
+    case Info::ResourceTypeNavigationPreloadMainFrame:
+        return adfilter::Document;
+    case Info::ResourceTypeSubFrame:
+    case Info::ResourceTypeNavigationPreloadSubFrame:
+        return adfilter::Subdocument;
+    case Info::ResourceTypeStylesheet:
+        return adfilter::Stylesheet;
+    // A worker's own script is a script, as in Chromium's extension API.
+    case Info::ResourceTypeScript:
+    case Info::ResourceTypeWorker:
+    case Info::ResourceTypeSharedWorker:
+    case Info::ResourceTypeServiceWorker:
+        return adfilter::Script;
+    case Info::ResourceTypeImage:
+    case Info::ResourceTypeFavicon:
+        return adfilter::Image;
+    case Info::ResourceTypeFontResource:
+        return adfilter::Font;
+    case Info::ResourceTypeObject:
+    case Info::ResourceTypePluginResource:
+        return adfilter::Object;
+    case Info::ResourceTypeMedia:
+        return adfilter::Media;
+    // fetch() and XMLHttpRequest share one type in Chromium.
+    case Info::ResourceTypeXhr:
+        return adfilter::Xhr;
+    // <a ping> and navigator.sendBeacon.
+    case Info::ResourceTypePing:
+        return adfilter::Ping;
+    case Info::ResourceTypeWebSocket:
+        return adfilter::Websocket;
+    case Info::ResourceTypeSubResource:
+    case Info::ResourceTypePrefetch:
+    case Info::ResourceTypeCspReport:
+    case Info::ResourceTypeJson:
+    case Info::ResourceTypeUnknown:
+        break;
+    }
+    return adfilter::Other;
+}
+
+bool AdBlocker::wouldBlock(const QUrl &url, const QUrl &page, QWebEngineUrlRequestInfo::ResourceType type) const {
+    if (type == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
+        return false;
+    const QString pageHost = normalizeHost(page.host());
+    {
+        QMutexLocker locker(&m_mutex);
+        if (!pageHost.isEmpty() && m_allowedHosts.contains(pageHost))
+            return false;
+    }
+    return rules()->decide(adfilter::Request::make(url, page, requestType(type)));
+}
 
 void AdBlocker::reloadLists() {
     if (m_listsDirectory.isEmpty())
@@ -748,16 +879,8 @@ void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
         maybeSetGpc();
         return;
     }
-    const QByteArray host = requestHost(info.requestUrl());
-    const QByteArray pageHostAce = requestHost(info.firstPartyUrl());
-    const QByteArray listed = rules()->match(host, pageHostAce);
-    if (listed.isEmpty()) {
-        maybeSetGpc();
-        return;
-    }
-    // First party: the page is on the listed domain itself, so insights.hotjar.com can
-    // load static.hotjar.com. Comparing the two hosts alone misses that.
-    if (pageHostAce == listed || pageHostAce.endsWith("." + listed)) {
+    if (!rules()->decide(adfilter::Request::make(info.requestUrl(), info.firstPartyUrl(),
+                                                 requestType(info.resourceType())))) {
         maybeSetGpc();
         return;
     }

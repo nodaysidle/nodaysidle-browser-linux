@@ -257,6 +257,10 @@ QString SiteData::hostOf(const QString &urlOrHost) {
 }
 
 QString SiteData::registrableDomain(const QString &host) const {
+    return registrableDomainWith(host, *m_suffixes);
+}
+
+QString SiteData::registrableDomainWith(const QString &host, const SuffixProbe &suffixes) {
     if (host.isEmpty() || !QHostAddress(host).isNull())
         return host;
     const QStringList labels = host.split('.');
@@ -267,7 +271,7 @@ QString SiteData::registrableDomain(const QString &host) const {
     // name under an unlisted ending such as .lan or .internal would be one site.
     for (qsizetype start = labels.size() - 2; start >= 0; --start) {
         const QString candidate = labels.mid(start).join('.');
-        if (!m_suffixes->isPublicSuffix(candidate))
+        if (!suffixes.isPublicSuffix(candidate))
             return candidate;
     }
     // The host is itself a public suffix ("github.io" opened directly): only that host.

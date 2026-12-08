@@ -1,5 +1,7 @@
 #pragma once
 
+#include "adfilter.h"
+
 #include <QByteArray>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -13,6 +15,7 @@
 #include <QUrl>
 #include <QWebEngineUrlRequestInfo>
 #include <QWebEngineUrlRequestInterceptor>
+#include <QWebEngineUrlSchemeHandler>
 #include <atomic>
 #include <memory>
 
@@ -34,13 +37,32 @@ struct BlockRules {
     // these to keep a site working that needs one of its trackers (a sign-in check, say).
     // One entry per rule, so one rule's "~" never cancels another rule's site.
     QHash<QByteArray, QList<ScopedException>> scopedExceptions;
+    // Every other network rule: paths, wildcards, request types, party, domain=, important.
+    adfilter::NetworkFilters network;
+    // Cosmetic element hiding ("##selector", "a.com##selector", "#@#selector").
+    adfilter::CosmeticFilters cosmetic;
     int listDomains = 0;  // domains that came from list files, not the built-in core
     int listFiles = 0;
-    int skippedRules = 0;  // rules the domain matcher cannot express (paths, cosmetic, options)
+    int networkRules = 0;  // rules in `network`
+    int cosmeticRules = 0;  // rules in `cosmetic`
+    int skippedRules = 0;  // rules not applied: see skippedBy for why
+    int skippedBy[int(adfilter::Skip::Count)] = {};
 
     // The rule that covers this host ("static.hotjar.com" gives "hotjar.com") when loaded by a
-    // page on pageHost, or nothing.
+    // page on pageHost, or nothing. Host rules only; decide() is what a request goes through.
     QByteArray match(const QByteArray &host, const QByteArray &pageHost = {}) const;
+    // Whether "@@||host^" rules let this host through on that page.
+    bool hostExcepted(const QByteArray &host, const QByteArray &pageHost) const;
+    // The host rule that lists this host, ignoring exceptions.
+    QByteArray listedDomain(const QByteArray &host) const;
+    // Block or allow one request, with every rule: "@@...$document" for the page first, then
+    // $important block rules (which only important exceptions undo), then exceptions, then
+    // host and network block rules. Host rules leave a listed company's own site alone.
+    bool decide(const adfilter::Request &request) const;
+
+    // Tells one set from the next, even one allocated where a freed one was.
+    std::uint64_t serial = newSerial();
+    static std::uint64_t newSerial();
 
     static const QSet<QByteArray> &builtIn();
     // Reads hosts files ("0.0.0.0 host"), plain domain lists and the "||host^" network rules
@@ -62,6 +84,10 @@ class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_PROPERTY(bool sendGpc READ sendGpc WRITE setSendGpc NOTIFY sendGpcChanged)
     Q_PROPERTY(int listDomains READ listDomains NOTIFY rulesChanged)
     Q_PROPERTY(int listFiles READ listFiles NOTIFY rulesChanged)
+    // For Settings: network rules applied beyond plain domains, and list rules not applied.
+    Q_PROPERTY(int networkRules READ networkRules NOTIFY rulesChanged)
+    Q_PROPERTY(int cosmeticRules READ cosmeticRules NOTIFY rulesChanged)
+    Q_PROPERTY(int skippedRules READ skippedRules NOTIFY rulesChanged)
     Q_PROPERTY(QString listsDirectory READ listsDirectory CONSTANT)
 public:
     // listsDirectory: where filter lists are read from; empty for the built-in core only.
@@ -76,6 +102,15 @@ public:
 
     int listDomains() const;
     int listFiles() const;
+    int networkRules() const;
+    int cosmeticRules() const;
+    int skippedRules() const;
+    // Builds the CSS hiding sheet for a frame (empty when paused or $document/$elemhide).
+    QByteArray cosmeticStylesheet(const QUrl &frameUrl, const QUrl &topUrl = {}) const;
+    // The Adblock option a QtWebEngine resource type answers to (see interceptRequest).
+    static std::uint32_t requestType(QWebEngineUrlRequestInfo::ResourceType type);
+    // Whether a request of this type from this page would be blocked now, pause included.
+    bool wouldBlock(const QUrl &url, const QUrl &page, QWebEngineUrlRequestInfo::ResourceType type) const;
     QString listsDirectory() const { return m_listsDirectory; }
     // Reads the lists again, off the GUI thread. The folder is also watched.
     Q_INVOKABLE void reloadLists();
@@ -163,4 +198,18 @@ private:
     QSet<QString> m_allowedHosts;
     QHash<QString, int> m_blockedByHost;
     std::atomic<bool> m_notifyPending{false};
+};
+
+// Serves per-host cosmetic hiding stylesheets over the opaque "ndhide://" scheme.
+// Without CorsEnabled/FetchApiAllowed, page scripts cannot read document.styleSheets[].cssRules.
+class CosmeticSchemeHandler : public QWebEngineUrlSchemeHandler {
+    Q_OBJECT
+public:
+    explicit CosmeticSchemeHandler(AdBlocker *blocker, QObject *parent = nullptr)
+        : QWebEngineUrlSchemeHandler(parent), m_blocker(blocker) {}
+
+    void requestStarted(QWebEngineUrlRequestJob *job) override;
+
+private:
+    AdBlocker *m_blocker;
 };

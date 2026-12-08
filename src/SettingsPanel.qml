@@ -20,6 +20,7 @@ Rectangle {
     function open() {
         customError = "";
         customField.text = prefs.customSearch;
+        listUpdater.refresh();
         // The chosen engine takes the keyboard, as in any radio group (the custom field when the
         // custom address is in use); arrows move the choice and Tab walks on.
         let target = customField;
@@ -69,7 +70,9 @@ Rectangle {
         color: toggleArea.containsMouse ? Qt.alpha(theme.text, 0.06) : "transparent"
         border.color: activeFocus ? theme.focusRing : "transparent"
         border.width: activeFocus ? 2 : 0
-        activeFocusOnTab: true
+        // A row that cannot be changed (a private window) is dimmed and skipped by Tab.
+        activeFocusOnTab: enabled
+        opacity: enabled ? 1 : 0.5
 
         Accessible.role: Accessible.CheckBox
         Accessible.name: title
@@ -365,8 +368,12 @@ Rectangle {
             Layout.minimumHeight: implicitHeight
             text: adBlocker.listFiles > 0
                   ? adBlocker.listFiles + (adBlocker.listFiles === 1 ? " filter list, " : " filter lists, ")
-                    + adBlocker.listDomains.toLocaleString(Qt.locale(), "f", 0) + " domains, plus the built-in list."
-                  : "Built-in list only. Put hosts files or Adblock Plus lists (EasyList, EasyPrivacy, StevenBlack) in the filter list folder to block more; the browser reads them and never downloads one itself."
+                    + adBlocker.listDomains.toLocaleString(Qt.locale(), "f", 0) + " domains"
+                    + (adBlocker.networkRules > 0 ? ", " + adBlocker.networkRules.toLocaleString(Qt.locale(), "f", 0) + " network rules" : "")
+                    + (adBlocker.cosmeticRules > 0 ? ", " + adBlocker.cosmeticRules.toLocaleString(Qt.locale(), "f", 0) + " hiding rules" : "")
+                    + (adBlocker.skippedRules > 0 ? " (" + adBlocker.skippedRules.toLocaleString(Qt.locale(), "f", 0) + " skipped)" : "")
+                    + ", plus the built-in list."
+                  : "Built-in list only. Tick a list below, or put hosts files or Adblock Plus lists in the filter list folder, to block more."
             textFormat: Text.PlainText
             color: theme.mutedText
             font.pixelSize: 11
@@ -379,6 +386,85 @@ Rectangle {
             accessibleName: "Open the folder the ad blocker reads filter lists from"
             cornerRadius: root.cornerRadius
             onClicked: backend.openPath(adBlocker.listsDirectory)
+        }
+
+        SectionTitle { text: "Filter list updates" }
+
+        Text {
+            Layout.fillWidth: true
+            Layout.minimumHeight: implicitHeight
+            text: listUpdater.available
+                  ? "Nothing is downloaded until you tick a list or press Update lists now. Downloads use https only and send no cookies. A list that fails to download is left as it was."
+                  : "Private window: lists are not downloaded or changed here."
+            textFormat: Text.PlainText
+            color: theme.mutedText
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        Repeater {
+            model: listUpdater.namedIds
+
+            delegate: ToggleRow {
+                id: listRow
+                required property string modelData
+                readonly property var info: listUpdater.lists.find(function(row) { return row.id === listRow.modelData; }) || ({})
+
+                title: info.name || modelData
+                detail: info.status || ""
+                checked: info.checked === true
+                enabled: listUpdater.available
+                onToggled: function(on) { listUpdater.setChecked(listRow.modelData, on); }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            Layout.minimumHeight: implicitHeight
+            text: "Your own lists: one https address per line in sources.txt in the filter list folder."
+            textFormat: Text.PlainText
+            color: theme.mutedText
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        Repeater {
+            model: listUpdater.lists.filter(function(row) { return !row.named; })
+
+            delegate: Text {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.minimumHeight: implicitHeight
+                leftPadding: 8
+                text: modelData.name + ": " + modelData.status
+                textFormat: Text.PlainText
+                color: modelData.state === "failed" ? theme.red : theme.textStrong
+                font.pixelSize: 11
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            Layout.minimumHeight: implicitHeight
+            leftPadding: 8
+            visible: listUpdater.lists.every(function(row) { return row.named; }) || listUpdater.sourcesNote.length > 0
+            text: listUpdater.sourcesNote.length > 0 ? listUpdater.sourcesNote : "No addresses of your own yet."
+            textFormat: Text.PlainText
+            color: theme.mutedText
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        IconButton {
+            Layout.fillWidth: true
+            label: listUpdater.busy ? "Updating lists" : "Update lists now"
+            accessibleName: listUpdater.busy ? "Updating lists, please wait" : "Download the ticked lists and your own lists again"
+            enabled: listUpdater.available && !listUpdater.busy
+            opacity: enabled ? 1 : 0.5
+            cornerRadius: root.cornerRadius
+            onClicked: listUpdater.updateNow()
         }
 
         Text {

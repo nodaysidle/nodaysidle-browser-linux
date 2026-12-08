@@ -21,12 +21,21 @@
 #include <QStyleHints>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QtWebEngineCore/qtwebenginecoreglobal.h>
+#include <QWebEngineUrlScheme>
 #include <QQuickWebEngineProfile>
+#ifdef NDS_LISTS_TEST_BUILD
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#endif
 
 #include "adblock.h"
 #include "backend.h"
 #include "importer.h"
 #include "launch.h"
+#include "listupdater.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -75,6 +84,13 @@ int main(int argc, char *argv[]) {
         // The GPU driver's own shader cache (Mesa), here and in Chromium's GPU process.
         qputenv("MESA_SHADER_CACHE_DISABLE", "true");
     }
+
+    // Opaque scheme for cosmetic element-hiding stylesheets: bypasses page CSP, carries no
+    // CORS/Fetch flags so main-world scripts cannot read document.styleSheets[].cssRules.
+    QWebEngineUrlScheme hideScheme(QByteArrayLiteral("ndhide"));
+    hideScheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
+    hideScheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::ContentSecurityPolicyIgnored);
+    QWebEngineUrlScheme::registerScheme(hideScheme);
 
     QtWebEngineQuick::initialize();
 
@@ -251,6 +267,7 @@ int main(int argc, char *argv[]) {
     profile->setPersistentPermissionsPolicy(QQuickWebEngineProfile::PersistentPermissionsPolicy::StoreInMemory);
     auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile, !privateSession);
     profile->setUrlRequestInterceptor(adBlocker);
+    profile->installUrlSchemeHandler(QByteArrayLiteral("ndhide"), new CosmeticSchemeHandler(adBlocker, profile));
     adBlocker->setHttpsOnly(prefs.httpsOnly());
     adBlocker->setStripTrackingParams(prefs.stripTrackingParams());
     adBlocker->setSendGpc(prefs.sendGpc());
@@ -260,6 +277,35 @@ int main(int argc, char *argv[]) {
         adBlocker->setSendGpc(prefs.sendGpc());
     });
     auto *siteData = new SiteData(profile, profile);
+
+    // Opt-in downloads of public filter lists into the blocker's folder. Nothing is fetched
+    // until a list is ticked in Settings or "Update lists now" is pressed. Its network object
+    // is its own: the page profile's cookies and cache are not in reach of it.
+    auto *listUpdater = new ListUpdater(dataPath + "/blocklists", dataPath + "/list-updates.json", &prefs,
+                                        privateSession, ListUpdater::builtinCatalog(), profile);
+#ifdef NDS_LISTS_TEST_BUILD
+    // Only in the build the seat checks use: a catalog and a certificate authority for the
+    // fake list server, read from the profile's own folder. The shipped build has no such path.
+    {
+        QFile catalogFile(dataPath + "/nds-test/catalog.json");
+        if (catalogFile.open(QIODevice::ReadOnly)) {
+            QList<ListUpdater::Catalog> catalog;
+            for (const QJsonValue &value : QJsonDocument::fromJson(catalogFile.readAll()).array()) {
+                const QJsonObject o = value.toObject();
+                catalog.append({o.value("id").toString(), o.value("name").toString(), o.value("url").toString()});
+            }
+            delete listUpdater;
+            listUpdater = new ListUpdater(dataPath + "/blocklists", dataPath + "/list-updates.json", &prefs,
+                                          privateSession, catalog, profile);
+        }
+        QFile caFile(dataPath + "/nds-test/ca.pem");
+        if (caFile.open(QIODevice::ReadOnly)) {
+            QSslConfiguration tls = QSslConfiguration::defaultConfiguration();
+            tls.addCaCertificates(QSslCertificate::fromData(caFile.readAll()));
+            listUpdater->setTlsConfiguration(tls);
+        }
+    }
+#endif
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written
     // to disk until the person presses Save in the shelf.
@@ -302,6 +348,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("prefs", &prefs);
     engine.rootContext()->setContextProperty("appProfile", profile);
     engine.rootContext()->setContextProperty("adBlocker", adBlocker);
+    engine.rootContext()->setContextProperty("listUpdater", listUpdater);
     engine.rootContext()->setContextProperty("siteData", siteData);
     engine.rootContext()->setContextProperty("vault", &vault);
     engine.rootContext()->setContextProperty("importer", &importer);

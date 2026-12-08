@@ -14,7 +14,7 @@ class QWebEngineCookieStore;
 
 // Qt's cookie jar refuses a cookie set for a public suffix ("co.uk", "github.io") using its
 // built-in copy of the Public Suffix List. Asking it is how a suffix is recognised here
-// without a library of its own. One probe per thread: it holds no state, but it is a QObject.
+// without a library of its own. It holds no state, so one probe can answer on any thread.
 class SuffixProbe : public QNetworkCookieJar {
 public:
     // Either spelling of a name works ("xn--mnchen-3ya.de" or "münchen.de").
@@ -57,6 +57,9 @@ public:
     int loadPersistedCookies(const QString &dbPath, bool restoreSessionCookies = true);
 
     QString registrableDomain(const QString &host) const;
+    // The same, for callers without a SiteData (the ad blocker, on the IO thread). The probe
+    // is only read, so one probe can serve every thread.
+    static QString registrableDomainWith(const QString &host, const SuffixProbe &suffixes);
     // The host of an address or of a bare host[:port], lower-cased and in punycode.
     static QString hostOf(const QString &urlOrHost);
 

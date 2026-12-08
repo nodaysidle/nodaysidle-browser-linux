@@ -30,6 +30,8 @@ class Preferences : public QObject {
     Q_PROPERTY(QString customSearch READ customSearch NOTIFY changed)
     Q_PROPERTY(QString searchTemplate READ searchTemplate NOTIFY changed)
     Q_PROPERTY(QVariantList searchEngines READ searchEngines CONSTANT)
+    // The ids of the named filter lists the person ticked in Settings, kept in the order ticked.
+    Q_PROPERTY(QStringList filterLists READ filterLists WRITE setFilterLists NOTIFY changed)
     // The settings file, shown in the panel.
     Q_PROPERTY(QString path READ path CONSTANT)
     Q_PROPERTY(bool privateSession READ privateSession CONSTANT)
@@ -57,6 +59,12 @@ public:
     void setStripTrackingParams(bool on) { setFlag("stripTrackingParams", on); }
     bool sendGpc() const { return flag("sendGpc", true); }
     void setSendGpc(bool on) { setFlag("sendGpc", on); }
+
+    // Ids are short lower-case words; anything else in the file is dropped when read, and a
+    // longer list than any catalog could be is cut. Order is kept, repeats are not.
+    QStringList filterLists() const;
+    void setFilterLists(const QStringList &ids);
+    static QStringList cleanFilterLists(const QStringList &ids);
 
     // Search. A stored id that is unknown, or "custom" without a valid template, reads as the
     // default; nothing ever makes the address bar search an empty or broken address.

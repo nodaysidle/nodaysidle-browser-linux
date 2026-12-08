@@ -10,6 +10,8 @@ HEADERS += \
     src/backend.h \
     src/theme.h \
     src/adblock.h \
+    src/adfilter.h \
+    src/listupdater.h \
     src/prefs.h \
     src/sitedata.h \
     src/vault.h \
@@ -20,6 +22,8 @@ SOURCES += \
     src/main.cpp \
     src/backend.cpp \
     src/adblock.cpp \
+    src/adfilter.cpp \
+    src/listupdater.cpp \
     src/prefs.cpp \
     src/sitedata.cpp \
     src/theme.cpp \

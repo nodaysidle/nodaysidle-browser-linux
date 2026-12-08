@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
@@ -228,6 +229,32 @@ QVariantList Preferences::searchEngines() const {
                                 {"name", QString::fromLatin1(engine.name)},
                                 {"address", QString::fromLatin1(engine.address)}});
     return list;
+}
+
+QStringList Preferences::cleanFilterLists(const QStringList &ids) {
+    static const QRegularExpression valid(QStringLiteral("^[a-z0-9][a-z0-9-]{0,31}$"));
+    QStringList clean;
+    for (const QString &id : ids)
+        if (clean.size() < 32 && valid.match(id).hasMatch() && !clean.contains(id))
+            clean.append(id);
+    return clean;
+}
+
+QStringList Preferences::filterLists() const {
+    QStringList ids;
+    for (const QJsonValue &value : m_root.value(QLatin1String("filterLists")).toArray())
+        if (value.isString())
+            ids.append(value.toString());
+    return cleanFilterLists(ids);
+}
+
+void Preferences::setFilterLists(const QStringList &ids) {
+    const QStringList clean = cleanFilterLists(ids);
+    if (clean == filterLists())
+        return;
+    m_root.insert(QLatin1String("filterLists"), QJsonArray::fromStringList(clean));
+    markChanged();
+    emit changed();
 }
 
 double Preferences::zoomFor(const QString &url) const {

@@ -56,7 +56,20 @@ ApplicationWindow {
         runsOnSubFrames: false,
         sourceCode: backend.readResource(":/hints.js")
     }]
-    readonly property var pageScripts: chromeAppScripts.concat(loginScripts, hintsScripts)
+    readonly property var cosmeticScripts: [{
+        name: "nd-cosmetic",
+        injectionPoint: WebEngineScript.DocumentCreation,
+        worldId: WebEngineScript.ApplicationWorld,
+        runsOnSubFrames: true,
+        sourceCode: "(function(){var p=location.protocol;if(p!=='http:'&&p!=='https:')return;"
+            + "var t='';try{if(location.ancestorOrigins&&location.ancestorOrigins.length)"
+            + "t='&top='+encodeURIComponent(location.ancestorOrigins[location.ancestorOrigins.length-1]);}catch(e){}"
+            + "var l=document.createElement('link');l.rel='stylesheet';"
+            + "l.href='ndhide://sheet/?t='+Date.now()+t;"
+            + "var r=document.head||document.documentElement;if(r)r.appendChild(l);"
+            + "else document.addEventListener('DOMContentLoaded',function(){var x=document.head||document.documentElement;if(x)x.appendChild(l);},{once:true});})();"
+    }]
+    readonly property var pageScripts: chromeAppScripts.concat(loginScripts, hintsScripts, cosmeticScripts)
     readonly property string hintsSource: backend.readResource(":/hints.js")
     // Injected before the start page's own scripts so it never flashes the default dark theme.
     readonly property var homeThemeScript: [{
