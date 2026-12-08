@@ -1179,18 +1179,17 @@ ApplicationWindow {
             Qt.callLater(focusPage);
     }
 
+    // Only an interrupted download that Chromium can still continue (isFinished false) is
+    // retried, by resuming the same request. QtWebEngine's QML API has no way to start a URL
+    // again as a download, and loading it in a tab would show the file instead of saving it,
+    // so a download that cannot be continued keeps its failure on the shelf with Dismiss only.
+    function canRetryDownload(req) {
+        return !!req && req.state === WebEngineDownloadRequest.DownloadInterrupted && !req.isFinished;
+    }
+
     function retryDownload(item) {
-        if (!item || !item.req)
-            return;
-        var url = item.origin || (item.req.url ? item.req.url.toString() : "");
-        var reqView = item.req.view || activeView;
-        if (!item.req.isFinished) {
+        if (item && canRetryDownload(item.req))
             item.req.resume();
-            return;
-        }
-        dismissDownload(item);
-        if (/^https?:\/\//i.test(url) && reqView)
-            reqView.url = url;
     }
 
     function copyCurrentCleanUrl() {
@@ -3254,7 +3253,8 @@ ApplicationWindow {
                                 if (dlRow.done)
                                     return "Saved " + name + " to Downloads";
                                 if (dlRow.failed)
-                                    return "Download failed: " + name;
+                                    return "Download failed: " + name
+                                        + (dlRow.req.interruptReasonString ? "  ·  " + dlRow.req.interruptReasonString : "");
                                 return name;
                             }
                         }
@@ -3292,7 +3292,7 @@ ApplicationWindow {
                         }
 
                         IconButton {
-                            visible: dlRow.failed && (/^https?:\/\//i.test(dlRow.modelData.origin) || !dlRow.req.isFinished)
+                            visible: dlRow.failed && appWindow.canRetryDownload(dlRow.req)
                             label: "Retry"
                             accessibleName: "Retry downloading " + dlRow.req.downloadFileName
                             cornerRadius: appWindow.cornerRadius
