@@ -410,8 +410,10 @@ void AdBlocker::releaseOffThread(std::shared_ptr<const BlockRules> rules) {
     // Freeing 300,000 domains takes tens of milliseconds. A request still matching against
     // the old set holds a reference for microseconds; waiting it out here keeps the free off
     // the IO thread as well as off this one.
+    // The wait is bounded so a reference kept by mistake can never hold a pool thread (and
+    // with it, quitting) forever; the set is then freed by whoever lets go last.
     QThreadPool::globalInstance()->start([rules = std::move(rules)]() mutable {
-        while (rules.use_count() > 1)
+        for (int waited = 0; rules.use_count() > 1 && waited < 5000; ++waited)
             QThread::usleep(200);
         rules.reset();
     });
