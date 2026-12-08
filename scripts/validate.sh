@@ -27,10 +27,11 @@ echo "qmllint: clean"
 CHECKS_DIR="${CHECKS_DIR:-/tmp/nds-browser-checks-$tree}"
 mkdir -p "$CHECKS_DIR"
 (cd "$CHECKS_DIR" && qmake6 "${ROOT}/tests/checks.pro" >/dev/null && make -j"$(nproc)" >/dev/null)
-QT_QPA_PLATFORM=offscreen "$CHECKS_DIR/nds-checks"
+# Core limit 1: a crashing check is not reported on the owner's desktop (see ui-browser.sh).
+QT_QPA_PLATFORM=offscreen prlimit --core=1:1 -- "$CHECKS_DIR/nds-checks"
 
 # QML components driven by key presses (QtQuickTest, part of qt6-declarative).
 QMLTESTS_DIR="${QMLTESTS_DIR:-/tmp/nds-browser-qmltests-$tree}"
 mkdir -p "$QMLTESTS_DIR"
 (cd "$QMLTESTS_DIR" && qmake6 "${ROOT}/tests/qml/qmltests.pro" >/dev/null && make -j"$(nproc)" >/dev/null)
-QT_QPA_PLATFORM=offscreen "$QMLTESTS_DIR/nds-qmltests" -input "${ROOT}/tests/qml" -silent
+QT_QPA_PLATFORM=offscreen prlimit --core=1:1 -- "$QMLTESTS_DIR/nds-qmltests" -input "${ROOT}/tests/qml" -silent
