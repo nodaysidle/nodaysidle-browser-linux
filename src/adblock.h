@@ -46,7 +46,7 @@ struct BlockRules {
     // Reads hosts files ("0.0.0.0 host"), plain domain lists and the "||host^" network rules
     // of Adblock Plus lists (EasyList, EasyPrivacy, HaGeZi, OISD). Everything the domain matcher
     // cannot express, a path or an option such as $script or domain=, is skipped, never widened.
-    void parseList(const QByteArray &content);
+    void parseList(const QByteArray &file);
     static std::shared_ptr<const BlockRules> load(const QString &directory);
 };
 

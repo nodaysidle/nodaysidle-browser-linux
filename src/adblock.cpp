@@ -1,4 +1,5 @@
 #include "adblock.h"
+#include "sitedata.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -208,12 +209,18 @@ QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost)
     return found;
 }
 
-void BlockRules::parseList(const QByteArray &content) {
+void BlockRules::parseList(const QByteArray &file) {
+    // A list saved with a byte order mark would otherwise lose its first line, and with it an
+    // "[Adblock Plus" header that says how the rest is read.
+    const QByteArray content = file.startsWith("\xEF\xBB\xBF")
+        ? QByteArray::fromRawData(file.constData() + 3, file.size() - 3)
+        : file;
     // In an Adblock Plus list a bare token such as "ads.js" or "google.com" is a URL
     // substring rule, not a domain, so only hosts files and domain lists take plain lines.
     const QByteArray head = content.left(64 * 1024);
     const bool adblockSyntax = head.startsWith("[Adblock") || head.startsWith("||") || head.contains("\n||")
         || head.contains("\n! Title:") || head.startsWith("! Title:");
+    const SuffixProbe suffixes;
     qsizetype pos = 0;
     while (pos < content.size()) {
         qsizetype end = content.indexOf('\n', pos);
@@ -285,7 +292,9 @@ void BlockRules::parseList(const QByteArray &content) {
             const QByteArray candidate = field.toLower();
             if (isLocalName(candidate))
                 continue;
-            if (!validHost(candidate)) {
+            // A line that is only a public suffix ("co.uk") would block every site under it;
+            // a hosts file meant that one name, and a domain list never means a whole suffix.
+            if (!validHost(candidate) || suffixes.isPublicSuffix(QString::fromLatin1(candidate))) {
                 ++skippedRules;
                 continue;
             }

@@ -680,6 +680,44 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(plain.match("six.example")), "six.example", "plain domain list");
     checkEq(QString::fromLatin1(plain.match("not")), "", "junk lines are ignored");
 
+    // A list saved with a UTF-8 byte order mark keeps its first entry and its format.
+    BlockRules bomPlain;
+    bomPlain.parseList("\xEF\xBB\xBF" "first.example\nsecond.example\n");
+    checkEq(QString::fromLatin1(bomPlain.match("first.example")), "first.example", "a BOM does not eat the first entry");
+    check(bomPlain.listDomains == 2 && bomPlain.skippedRules == 0,
+          QString("BOM list: 2 domains, nothing skipped, got %1 and %2").arg(bomPlain.listDomains).arg(bomPlain.skippedRules));
+    BlockRules bomAbp;
+    bomAbp.parseList("\xEF\xBB\xBF[Adblock Plus 2.0]\n! a bare token is a URL substring rule here\nbare.example\n");
+    checkEq(QString::fromLatin1(bomAbp.match("bare.example")), "", "a BOM does not hide the [Adblock header");
+
+    // A plain or hosts line that is only a public suffix would block every site under it.
+    BlockRules suffixes;
+    suffixes.parseList("co.uk\ngithub.io\n0.0.0.0 s3.amazonaws.com\nads.example.co.uk\nxn--mnchen-3ya.de\ntrack_1.example\n");
+    checkEq(QString::fromLatin1(suffixes.match("www.bbc.co.uk")), "", "a co.uk line does not block bbc.co.uk");
+    checkEq(QString::fromLatin1(suffixes.match("foo.github.io")), "", "a github.io line does not block its sites");
+    checkEq(QString::fromLatin1(suffixes.match("bucket.s3.amazonaws.com")), "", "a hosts line for a suffix is skipped too");
+    checkEq(QString::fromLatin1(suffixes.match("x.ads.example.co.uk")), "ads.example.co.uk", "a host under a suffix still blocks");
+    checkEq(QString::fromLatin1(suffixes.match("xn--mnchen-3ya.de")), "xn--mnchen-3ya.de", "a punycode entry still blocks");
+    checkEq(QString::fromLatin1(suffixes.match("track_1.example")), "track_1.example", "an underscore host still blocks");
+    check(suffixes.listDomains == 3 && suffixes.skippedRules == 3,
+          QString("3 suffix lines skipped and counted, got %1 domains and %2 skipped").arg(suffixes.listDomains).arg(suffixes.skippedRules));
+
+    // Each parser guard on its own (one mutant once dropped all three and survived).
+    BlockRules dotless;
+    dotless.parseList("intranet\n0.0.0.0 router\n");
+    check(dotless.blocked.isEmpty() && dotless.listDomains == 0 && dotless.skippedRules == 2,
+          QString("dotless names never become rules, got %1 domains, %2 skipped").arg(dotless.listDomains).arg(dotless.skippedRules));
+    BlockRules localNames;
+    localNames.parseList("0.0.0.0 localhost.localdomain\n127.0.0.1 ip6-allnodes.example\n");
+    check(!localNames.blocked.contains("localhost.localdomain") && !localNames.blocked.contains("ip6-allnodes.example")
+              && localNames.listDomains == 0 && localNames.skippedRules == 0,
+          QString("a hosts file's local names are left out silently, got %1 domains, %2 skipped")
+              .arg(localNames.listDomains).arg(localNames.skippedRules));
+    BlockRules twoFields;
+    twoFields.parseList("ads.one.example ads.two.example\n");
+    check(twoFields.blocked.isEmpty() && twoFields.skippedRules == 1,
+          "a line of two names without a hosts address is not a domain list entry");
+
     // A folder of lists, read off the GUI thread, on top of the built-in core.
     QTemporaryDir lists;
     {

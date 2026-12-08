@@ -16,17 +16,18 @@
 #include <QWebEnginePermission>
 #include <algorithm>
 
-// Qt's cookie jar refuses a cookie set for a public suffix ("co.uk", "github.io") using its
-// built-in copy of the Public Suffix List. Asking it is how a suffix is recognised here
-// without a library of its own.
-class SuffixProbe : public QNetworkCookieJar {
-public:
-    bool isPublicSuffix(const QString &domain) const {
-        QNetworkCookie cookie("probe", "1");
-        cookie.setDomain("." + domain);
-        return !validateCookie(cookie, QUrl("https://probe." + domain + "/"));
-    }
-};
+bool SuffixProbe::isPublicSuffix(const QString &domain) const {
+    const QUrl url(QStringLiteral("https://probe.") + domain + QLatin1Char('/'));
+    // The cookie's domain must be spelled as the URL's host is, and QUrl shows an IDN in
+    // Unicode: probing with ".xn--..." against "probe.münchen.de" failed the domain match, so
+    // every punycode name looked like a suffix.
+    const QString host = url.host();
+    if (!url.isValid() || !host.startsWith(QLatin1String("probe.")))
+        return false;
+    QNetworkCookie cookie("probe", "1");
+    cookie.setDomain(host.mid(5));
+    return !validateCookie(cookie, url);
+}
 
 SiteData::SiteData(QQuickWebEngineProfile *profile, QObject *parent)
     : QObject(parent),

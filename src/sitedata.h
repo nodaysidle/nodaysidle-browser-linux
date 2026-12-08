@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QNetworkCookie>
+#include <QNetworkCookieJar>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -10,7 +11,15 @@
 
 class QQuickWebEngineProfile;
 class QWebEngineCookieStore;
-class SuffixProbe;
+
+// Qt's cookie jar refuses a cookie set for a public suffix ("co.uk", "github.io") using its
+// built-in copy of the Public Suffix List. Asking it is how a suffix is recognised here
+// without a library of its own. One probe per thread: it holds no state, but it is a QObject.
+class SuffixProbe : public QNetworkCookieJar {
+public:
+    // Either spelling of a name works ("xn--mnchen-3ya.de" or "münchen.de").
+    bool isPublicSuffix(const QString &domain) const;
+};
 
 // What a site has stored in the profile, and the way to remove it. A site is the registrable
 // domain of an address (mail.example.co.uk -> example.co.uk), as in Chrome's and Firefox's
