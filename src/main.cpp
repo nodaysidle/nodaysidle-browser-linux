@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("nodaysidle-browser");
     app.setApplicationDisplayName("nodaysidle");
-    app.setApplicationVersion("0.5.0");
+    app.setApplicationVersion("0.6.0");
     app.setDesktopFileName("com.nodaysidle.Browser");
 
     QQuickStyle::setStyle("Basic");
@@ -87,20 +87,29 @@ int main(int argc, char *argv[]) {
     }
 
     // One instance owns the profile; later launches hand their URLs to it and exit. The socket
-    // lives in XDG_RUNTIME_DIR (0700, this user only): a relative name would put it in /tmp,
-    // where another account could create it first and receive every URL this one opens.
+    // lives in XDG_RUNTIME_DIR (0700, this user only). When XDG_RUNTIME_DIR is unset, fall back
+    // to dataPath/instance.sock (also 0700) rather than /tmp, using a uid-scoped name only if
+    // the full path would exceed the 104-byte Unix domain sun_path budget.
     // A lock file decides who owns the profile, so two launches in the same instant cannot
     // both start (and the second cannot unlink the first one's live socket).
-    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    const QString serverName = runtimeDir.isEmpty()
-        ? QString("nodaysidle-browser-%1").arg(getuid())
-        : runtimeDir + "/nodaysidle-browser.sock";
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     // Cookies, site storage and cache go under here: make it 0700 before the engine creates
     // anything in it with the default umask.
     if (!privateSession) {
         QDir().mkpath(dataPath);
         QFile::setPermissions(dataPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    const QString runtimeDir = qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")
+        ? QString()
+        : QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    QString serverName;
+    if (!runtimeDir.isEmpty()) {
+        serverName = runtimeDir + "/nodaysidle-browser.sock";
+    } else {
+        const QString dataSock = dataPath + "/instance.sock";
+        serverName = dataSock.toUtf8().size() <= 104
+            ? dataSock
+            : QString("nodaysidle-browser-%1").arg(getuid());
     }
     QLockFile instanceLock(dataPath + "/instance.lock");
     // Held for the whole run, so it never goes stale by age (the default is 30 s). A crashed
@@ -223,7 +232,13 @@ int main(int argc, char *argv[]) {
     auto *adBlocker = new AdBlocker(dataPath + "/blocklists", profile, !privateSession);
     profile->setUrlRequestInterceptor(adBlocker);
     adBlocker->setHttpsOnly(prefs.httpsOnly());
-    QObject::connect(&prefs, &Preferences::changed, adBlocker, [adBlocker, &prefs] { adBlocker->setHttpsOnly(prefs.httpsOnly()); });
+    adBlocker->setStripTrackingParams(prefs.stripTrackingParams());
+    adBlocker->setSendGpc(prefs.sendGpc());
+    QObject::connect(&prefs, &Preferences::changed, adBlocker, [adBlocker, &prefs] {
+        adBlocker->setHttpsOnly(prefs.httpsOnly());
+        adBlocker->setStripTrackingParams(prefs.stripTrackingParams());
+        adBlocker->setSendGpc(prefs.sendGpc());
+    });
     auto *siteData = new SiteData(profile, profile);
 
     // Downloads are handled in QML (WebEngineProfile.downloadRequested): nothing is written

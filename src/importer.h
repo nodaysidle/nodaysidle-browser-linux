@@ -34,6 +34,10 @@ public:
     Q_INVOKABLE void importPasswordsCsv(const QString &fileOrUrl);
     bool importing() const { return m_importing; }
 
+    // Pure helpers exposed for unit testing CSV parsing and WAL-safe SQLite reads.
+    static QList<QStringList> parseCsv(const QString &text);
+    static QList<QVariantList> readSqliteRows(const QString &dbFile, const QString &sql, int columns, bool *failed);
+
 signals:
     void importFinished(const QVariantMap &result);
     void importingChanged();

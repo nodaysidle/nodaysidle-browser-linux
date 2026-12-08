@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "adblock.h"
 #include "prefs.h"
 
 #include <QDateTime>
@@ -579,6 +580,12 @@ QString Backend::pdfPath(const QString &title) const {
     static const QRegularExpression unsafe("[^A-Za-z0-9._ -]");
     QString name = title.trimmed();
     name.replace(unsafe, "_");
+    // Cap stem length well below Linux NAME_MAX (255) so long <title>s never hit ENAMETOOLONG.
+    if (name.size() > 120)
+        name = name.left(120).trimmed();
+    while (name.endsWith(QLatin1Char('.')))
+        name.chop(1);
+    name = name.trimmed();
     if (name.isEmpty())
         name = "page";
     const QDir dir(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
@@ -633,10 +640,69 @@ QString Backend::cleanInput(const QString &input) {
     return cleaned.trimmed();
 }
 
+namespace {
+
+struct LocalBang {
+    const char *tag;
+    const char *searchTemplate;
+};
+
+constexpr LocalBang localBangs[] = {
+    {"aw", "https://wiki.archlinux.org/index.php?search=%s"},
+    {"aur", "https://aur.archlinux.org/packages?K=%s"},
+    {"pkg", "https://archlinux.org/packages/?q=%s"},
+    {"gh", "https://github.com/search?q=%s"},
+    {"yt", "https://www.youtube.com/results?search_query=%s"},
+    {"w", "https://en.wikipedia.org/w/index.php?search=%s"},
+    {"ddg", "https://duckduckgo.com/?q=%s"},
+    {"g", "https://www.google.com/search?q=%s"},
+    {"b", "https://search.brave.com/search?q=%s"},
+    {"sp", "https://www.startpage.com/do/search?query=%s"},
+    {"k", "https://kagi.com/search?q=%s"},
+    {"mdn", "https://developer.mozilla.org/en-US/search?q=%s"},
+    {"so", "https://stackoverflow.com/search?q=%s"},
+    {"crates", "https://crates.io/search?q=%s"},
+    {"npm", "https://www.npmjs.com/search?q=%s"},
+    {"pypi", "https://pypi.org/search/?q=%s"},
+};
+
+QString resolveLocalBang(const QString &cleaned) {
+    if (!cleaned.startsWith(QLatin1Char('!')))
+        return {};
+    qsizetype sep = -1;
+    for (qsizetype i = 1; i < cleaned.size(); ++i) {
+        if (cleaned.at(i).isSpace()) {
+            sep = i;
+            break;
+        }
+    }
+    if (sep <= 1)
+        return {};
+    const QString tag = cleaned.mid(1, sep - 1).toLower();
+    const QString query = cleaned.mid(sep + 1).trimmed();
+    if (query.isEmpty())
+        return {};
+    for (const LocalBang &bang : localBangs) {
+        if (tag == QLatin1String(bang.tag))
+            return Preferences::searchUrl(QString::fromLatin1(bang.searchTemplate), query);
+    }
+    return {};
+}
+
+}  // namespace
+
+QString Backend::cleanUrl(const QString &url) const {
+    return AdBlocker::cleanUrl(url);
+}
+
 QString Backend::normalizeAddress(const QString &input, const QString &searchTemplate, bool allowRelativePaths) {
+    const QString cleaned = cleanInput(input);
+    const QString bangUrl = resolveLocalBang(cleaned);
+    if (!bangUrl.isEmpty())
+        return bangUrl;
     const QString address = addressFor(input, allowRelativePaths);
     // Otherwise it is a search, with the engine chosen in the settings.
-    return address.isEmpty() ? Preferences::searchUrl(searchTemplate, cleanInput(input)) : address;
+    return address.isEmpty() ? Preferences::searchUrl(searchTemplate, cleaned) : address;
 }
 
 QString Backend::addressFor(const QString &input, bool allowRelativePaths) {

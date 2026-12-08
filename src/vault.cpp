@@ -23,19 +23,6 @@ const QByteArray magic = "NDV1";
 constexpr int ivSize = 12;
 constexpr int tagSize = 16;
 
-// A password filled into a plain-http page travels in clear text to anyone on the path,
-// so only loopback is allowed there. Everything else needs https.
-bool passwordFillAllowed(const QString &origin) {
-    const int separator = origin.indexOf("://");
-    const QString scheme = separator > 0 ? origin.left(separator) : QString();
-    if (scheme == "https")
-        return true;
-    if (scheme != "http")
-        return false;
-    static const QRegularExpression loopback(R"(^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$)");
-    return loopback.match(origin).hasMatch();
-}
-
 QByteArray randomBytes(int count) {
     QByteArray bytes(count, 0);
     // A zero key, IV or nonce would silently break the vault and the login message check.
@@ -58,8 +45,25 @@ QString makeFillScript(const Vault::Login &login, bool fillUsernameOnly, const Q
            + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)).replace("</", "<\\/") + ")";
 }
 
+}  // namespace
+
+// A password filled into a plain-http page travels in clear text to anyone on the path,
+// so only loopback is allowed there. Everything else needs https.
+bool Vault::passwordFillAllowed(const QString &origin) {
+    const int separator = origin.indexOf("://");
+    const QString scheme = separator > 0 ? origin.left(separator) : QString();
+    if (scheme == "https")
+        return true;
+    if (scheme != "http")
+        return false;
+    static const QRegularExpression loopback(R"(^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$)");
+    return loopback.match(origin).hasMatch();
+}
+
 // File layout: magic, 12-byte IV, 16-byte GCM tag, ciphertext. The magic is authenticated too.
-QByteArray seal(const QByteArray &key, const QByteArray &plain) {
+QByteArray Vault::seal(const QByteArray &key, const QByteArray &plain) {
+    if (key.size() != 32)
+        return QByteArray();
     const QByteArray iv = randomBytes(ivSize);
     QByteArray cipher(plain.size(), 0);
     QByteArray tag(tagSize, 0);
@@ -78,8 +82,8 @@ QByteArray seal(const QByteArray &key, const QByteArray &plain) {
     return ok ? magic + iv + tag + cipher : QByteArray();
 }
 
-bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
-    if (blob.size() < magic.size() + ivSize + tagSize || !blob.startsWith(magic))
+bool Vault::unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
+    if (!plain || key.size() != 32 || blob.size() < magic.size() + ivSize + tagSize || !blob.startsWith(magic))
         return false;
     const QByteArray iv = blob.mid(magic.size(), ivSize);
     QByteArray tag = blob.mid(magic.size() + ivSize, tagSize);
@@ -97,10 +101,31 @@ bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain) {
         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, tagSize, tag.data()) == 1
         && EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char *>(plain->data()) + len, &len) == 1;
     EVP_CIPHER_CTX_free(ctx);
+    if (!ok) {
+        cleanse(*plain);
+        plain->clear();
+    }
     return ok;
 }
 
-}  // namespace
+Vault::Vault(DirectKeyTag, const QString &path, const QByteArray &key, QObject *parent, bool privateSession)
+    : QObject(parent), m_path(path), m_keyKind(QStringLiteral("direct")),
+      m_nonce(QString::fromLatin1(randomBytes(16).toHex())), m_privateSession(privateSession) {
+    m_usedFlush.setSingleShot(true);
+    m_usedFlush.setInterval(5000);
+    connect(&m_usedFlush, &QTimer::timeout, this, &Vault::flushPending);
+    if (key.size() != 32) {
+        m_problem = "The vault key has an invalid length.";
+        return;
+    }
+    m_key = key;
+    finishUnlock();
+}
+
+std::unique_ptr<Vault> Vault::openWithKey(const QString &path, const QByteArray &key,
+                                          bool privateSession, QObject *parent) {
+    return std::unique_ptr<Vault>(new Vault(DirectKeyTag{}, path, key, parent, privateSession));
+}
 
 Vault::Vault(const QString &path, const QString &keyKind, QObject *parent, bool privateSession)
     : QObject(parent), m_path(path), m_keyKind(keyKind), m_nonce(QString::fromLatin1(randomBytes(16).toHex())),
@@ -230,7 +255,11 @@ QString Vault::originOf(const QString &url) {
     const QString scheme = parsed.scheme().toLower();
     if ((scheme != "http" && scheme != "https") || parsed.host().isEmpty())
         return QString();
-    QString origin = scheme + "://" + parsed.host().toLower();
+    const QString host = parsed.host().toLower();
+    const QString hostPart = host.contains(QLatin1Char(':'))
+        ? (QLatin1Char('[') + host + QLatin1Char(']'))
+        : host;
+    QString origin = scheme + "://" + hostPart;
     const int port = parsed.port();
     if (port > 0 && !(scheme == "http" && port == 80) && !(scheme == "https" && port == 443))
         origin += ":" + QString::number(port);
@@ -313,6 +342,64 @@ int Vault::nextId() const {
 bool Vault::sameOrigin(const QString &a, const QString &b) const {
     const QString origin = originOf(a);
     return !origin.isEmpty() && origin == originOf(b);
+}
+
+QString Vault::generatePassword(int length) const {
+    const int count = std::clamp(length, 12, 64);
+    static constexpr QByteArrayView upper("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    static constexpr QByteArrayView lower("abcdefghijklmnopqrstuvwxyz");
+    static constexpr QByteArrayView digits("0123456789");
+    static constexpr QByteArrayView symbols("!@#$%^&*()-_=+[]{}:;,.?");
+    static const QByteArray all = QByteArray(upper.data(), upper.size())
+        + QByteArray(lower.data(), lower.size())
+        + QByteArray(digits.data(), digits.size())
+        + QByteArray(symbols.data(), symbols.size());
+
+    unsigned char pool[64];
+    int poolPos = static_cast<int>(sizeof(pool));
+    auto nextByte = [&]() -> unsigned char {
+        if (poolPos >= static_cast<int>(sizeof(pool))) {
+            if (RAND_bytes(pool, static_cast<int>(sizeof(pool))) != 1)
+                qFatal("OpenSSL could not produce random bytes");
+            poolPos = 0;
+        }
+        return pool[poolPos++];
+    };
+    auto uniformIndex = [&](int bound) -> int {
+        const unsigned int ubound = static_cast<unsigned int>(bound);
+        const unsigned int limit = 256u - (256u % ubound);
+        unsigned char b = 0;
+        do {
+            b = nextByte();
+        } while (static_cast<unsigned int>(b) >= limit);
+        return static_cast<int>(b % ubound);
+    };
+
+    QByteArray buf(count, 0);
+    buf[0] = upper[uniformIndex(static_cast<int>(upper.size()))];
+    buf[1] = lower[uniformIndex(static_cast<int>(lower.size()))];
+    buf[2] = digits[uniformIndex(static_cast<int>(digits.size()))];
+    buf[3] = symbols[uniformIndex(static_cast<int>(symbols.size()))];
+    for (int i = 4; i < count; ++i)
+        buf[i] = all[uniformIndex(static_cast<int>(all.size()))];
+    for (int i = count - 1; i > 0; --i) {
+        const int j = uniformIndex(i + 1);
+        std::swap(buf[i], buf[j]);
+    }
+
+    const QString result = QString::fromLatin1(buf);
+    cleanse(buf);
+    OPENSSL_cleanse(pool, sizeof(pool));
+    return result;
+}
+
+bool Vault::upsertLogin(const QString &origin, const QString &user, const QString &pass) {
+    if (m_privateSession)
+        return false;
+    const QString normalized = originOf(origin.trimmed());
+    if (normalized.isEmpty())
+        return false;
+    return save(normalized, user, pass);
 }
 
 QString Vault::fillScript(const QString &documentOrigin, const QString &typedUsername, bool fillUsernameOnly) {

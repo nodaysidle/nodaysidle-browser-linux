@@ -61,6 +61,8 @@ public:
     void setSearchTemplate(const QString &searchTemplate) { m_searchTemplate = searchTemplate; }
     QString searchTemplate() const { return m_searchTemplate; }
     static QString startPage() { return QStringLiteral("qrc:/home.html"); }
+    // Strips known tracking parameters from a URL without touching non-tracking params or fragments.
+    Q_INVOKABLE QString cleanUrl(const QString &url) const;
     Q_INVOKABLE QVariantMap splitUrl(const QString &url) const;
     Q_INVOKABLE bool isBookmarked(const QString &url);
     // A real left click at (x, y) in a WebEngineView's coordinates (link hints), delivered to

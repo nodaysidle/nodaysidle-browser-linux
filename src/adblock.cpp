@@ -82,13 +82,16 @@ bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDom
                                            "subdocument", "ping", "media", "font", "websocket", "other",
                                            "webrtc", "fetch", "xhr", "css", "frame", "third-party", "3p",
                                            "match-case", "important", "all"};
+    bool hasDomainOption = false;
     for (const QByteArray &raw : options.split(',')) {
         const QByteArray option = raw.trimmed();
         if (option.startsWith("domain=")) {
+            hasDomainOption = true;
             for (const QByteArray &domain : option.mid(7).split('|')) {
                 // "~site" excludes a site; only the sites it names matter here.
-                if (!domain.startsWith('~') && validHost(domain.toLower()))
-                    pageDomains->append(domain.toLower());
+                const QByteArray candidate = domain.trimmed().toLower();
+                if (!candidate.startsWith('~') && validHost(candidate))
+                    pageDomains->append(candidate);
             }
             continue;
         }
@@ -100,6 +103,10 @@ bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDom
         if (!types.contains(bare))
             return false;
     }
+    // Never widen a domain-scoped exception (e.g. $domain=~foo.com or $domain=example.*)
+    // into a global allowlist when no positive domain could be parsed.
+    if (hasDomainOption && pageDomains->isEmpty())
+        return false;
     return true;
 }
 
@@ -111,19 +118,39 @@ bool onDomain(const QByteArray &host, const QByteArray &domain) {
 }  // namespace
 
 const QSet<QByteArray> &BlockRules::builtIn() {
-    static const QSet<QByteArray> domains = {
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
-        "googletagmanager.com", "google-analytics.com", "adservice.google.com", "2mdn.net",
-        "adnxs.com", "adsrvr.org", "advertising.com", "criteo.com", "criteo.net", "taboola.com",
-        "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "pubmatic.com",
-        "rubiconproject.com", "openx.net", "casalemedia.com", "amazon-adsystem.com", "moatads.com",
-        "adsafeprotected.com", "serving-sys.com", "smartadserver.com", "yieldmo.com", "teads.tv",
-        "media.net", "zedo.com", "bidswitch.net", "contextweb.com", "lijit.com", "sharethrough.com",
-        "tapad.com", "bluekai.com", "demdex.net", "krxd.net", "mathtag.com", "rlcdn.com",
-        "everesttech.net", "mixpanel.com", "fullstory.com", "mouseflow.com", "crazyegg.com",
-        "ads-twitter.com", "ads.linkedin.com", "analytics.tiktok.com", "ads.yahoo.com",
-        "adsymptotic.com", "bat.bing.com", "popads.net", "propellerads.com", "exoclick.com",
-    };
+    static const QSet<QByteArray> domains = [] {
+        QSet<QByteArray> set = {
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
+            "googletagmanager.com", "google-analytics.com", "adservice.google.com", "2mdn.net",
+            "adnxs.com", "adsrvr.org", "advertising.com", "criteo.com", "criteo.net", "taboola.com",
+            "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "pubmatic.com",
+            "rubiconproject.com", "openx.net", "casalemedia.com", "amazon-adsystem.com", "moatads.com",
+            "adsafeprotected.com", "serving-sys.com", "smartadserver.com", "yieldmo.com", "teads.tv",
+            "media.net", "zedo.com", "bidswitch.net", "contextweb.com", "lijit.com", "sharethrough.com",
+            "tapad.com", "bluekai.com", "demdex.net", "krxd.net", "mathtag.com", "rlcdn.com",
+            "everesttech.net", "mixpanel.com", "fullstory.com", "mouseflow.com", "crazyegg.com",
+            "ads-twitter.com", "ads.linkedin.com", "analytics.tiktok.com", "ads.yahoo.com",
+            "adsymptotic.com", "bat.bing.com", "popads.net", "propellerads.com", "exoclick.com",
+        };
+        QFile bundled(QStringLiteral(":/blocklist_core.txt"));
+        if (bundled.open(QIODevice::ReadOnly)) {
+            const QByteArray content = bundled.readAll();
+            qsizetype pos = 0;
+            while (pos < content.size()) {
+                qsizetype end = content.indexOf('\n', pos);
+                if (end < 0)
+                    end = content.size();
+                QByteArray line = content.mid(pos, end - pos).trimmed();
+                pos = end + 1;
+                if (line.isEmpty() || line.startsWith('#') || line.startsWith('!'))
+                    continue;
+                const QByteArray host = line.toLower();
+                if (validHost(host) && !isLocalName(host))
+                    set.insert(host);
+            }
+        }
+        return set;
+    }();
     return domains;
 }
 
@@ -397,6 +424,90 @@ void AdBlocker::setHttpsOnly(bool on) {
         emit httpsOnlyChanged();
 }
 
+void AdBlocker::setStripTrackingParams(bool on) {
+    if (m_stripTrackingParams.exchange(on) != on)
+        emit stripTrackingParamsChanged();
+}
+
+void AdBlocker::setSendGpc(bool on) {
+    if (m_sendGpc.exchange(on) != on)
+        emit sendGpcChanged();
+}
+
+QUrl AdBlocker::cleanTrackingUrl(const QUrl &url, bool *changed) {
+    if (changed)
+        *changed = false;
+    const QString scheme = url.scheme().toLower();
+    if ((scheme != QLatin1String("http") && scheme != QLatin1String("https")) || !url.hasQuery())
+        return url;
+
+    static const QSet<QString> alwaysStrip = {
+        QStringLiteral("utm_source"),      QStringLiteral("utm_medium"),
+        QStringLiteral("utm_campaign"),    QStringLiteral("utm_term"),
+        QStringLiteral("utm_content"),     QStringLiteral("utm_id"),
+        QStringLiteral("utm_cid"),         QStringLiteral("utm_reader"),
+        QStringLiteral("utm_name"),        QStringLiteral("utm_pubreferrer"),
+        QStringLiteral("utm_swu"),         QStringLiteral("fbclid"),
+        QStringLiteral("gclid"),           QStringLiteral("dclid"),
+        QStringLiteral("gbraid"),          QStringLiteral("wbraid"),
+        QStringLiteral("msclkid"),         QStringLiteral("mc_cid"),
+        QStringLiteral("mc_eid"),          QStringLiteral("igshid"),
+        QStringLiteral("yclid"),           QStringLiteral("_hsenc"),
+        QStringLiteral("_hsmi"),
+    };
+
+    const QString rawQuery = url.query(QUrl::FullyEncoded);
+    if (rawQuery.isEmpty())
+        return url;
+
+    const QString host = normalizeHost(url.host());
+    const bool stripSi = host == QLatin1String("youtube.com") || host.endsWith(QLatin1String(".youtube.com"))
+        || host == QLatin1String("youtu.be") || host.endsWith(QLatin1String(".youtu.be"))
+        || host == QLatin1String("open.spotify.com") || host.endsWith(QLatin1String(".open.spotify.com"));
+
+    const QString lowerPath = url.path().toLower();
+    const bool keepMktTok = lowerPath.contains(QLatin1String("unsubscribe"))
+        || lowerPath.contains(QLatin1String("optout"))
+        || lowerPath.contains(QLatin1String("preferences"));
+
+    const QStringList parts = rawQuery.split(QLatin1Char('&'));
+    QStringList kept;
+    kept.reserve(parts.size());
+    bool removed = false;
+    for (const QString &part : parts) {
+        const qsizetype eq = part.indexOf(QLatin1Char('='));
+        const QString rawKey = eq >= 0 ? part.left(eq) : part;
+        const QString key = QUrl::fromPercentEncoding(rawKey.toUtf8()).toLower();
+        const bool drop = alwaysStrip.contains(key)
+            || (key == QLatin1String("mkt_tok") && !keepMktTok)
+            || (key == QLatin1String("si") && stripSi);
+        if (drop)
+            removed = true;
+        else
+            kept.append(part);
+    }
+    if (!removed)
+        return url;
+
+    QUrl cleaned = url;
+    if (kept.isEmpty() || (kept.size() == 1 && kept.first().isEmpty()))
+        cleaned.setQuery(QString());
+    else
+        cleaned.setQuery(kept.join(QLatin1Char('&')), QUrl::StrictMode);
+    if (changed)
+        *changed = true;
+    return cleaned;
+}
+
+QString AdBlocker::cleanUrl(const QString &url) {
+    const QUrl parsed(url);
+    if (!parsed.isValid())
+        return url;
+    bool changed = false;
+    const QUrl cleaned = cleanTrackingUrl(parsed, &changed);
+    return changed ? cleaned.toString(QUrl::FullyEncoded) : url;
+}
+
 bool AdBlocker::upgradeExempt(const QUrl &url) {
     if (url.port() != -1 && url.port() != 80)
         return true;
@@ -477,35 +588,115 @@ bool AdBlocker::isHttpAllowed(const QString &urlOrHost) const {
     return m_httpAllowed.contains(normalizeHost(urlOrHost));
 }
 
-void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
-    if (info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame) {
-        // Only GET and HEAD are upgraded: a redirect would turn a form POST into a GET.
-        const QByteArray method = info.requestMethod();
-        if (method != "GET" && method != "HEAD")
-            return;
-        QUrl upgraded;
-        switch (decideHttp(info.requestUrl(), info.navigationType() == QWebEngineUrlRequestInfo::NavigationTypeRedirect,
-                           &upgraded)) {
-        case HttpDecision::Allow:
-            break;
-        case HttpDecision::Upgrade:
-            info.redirect(upgraded);
-            break;
-        case HttpDecision::Block:
-            info.block(true);
-            break;
+AdBlocker::MainFrameAction AdBlocker::decideMainFrame(const QUrl &url, bool isRedirect, QUrl *target) {
+    QUrl current = url;
+    bool changed = false;
+    QUrl upgraded;
+    switch (decideHttp(url, isRedirect, &upgraded)) {
+    case HttpDecision::Allow:
+        break;
+    case HttpDecision::Upgrade:
+        current = upgraded;
+        changed = true;
+        break;
+    case HttpDecision::Block:
+        return MainFrameAction::Block;
+    }
+
+    if (stripTrackingParams()) {
+        const QString host = normalizeHost(current.host());
+        bool paused = false;
+        {
+            QMutexLocker locker(&m_mutex);
+            paused = !host.isEmpty() && m_allowedHosts.contains(host);
         }
+        if (!paused) {
+            bool stripped = false;
+            const QUrl cleaned = cleanTrackingUrl(current, &stripped);
+            if (stripped) {
+                const QString key = cleaned.toString(QUrl::FullyEncoded);
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                bool loop = false;
+                {
+                    QMutexLocker locker(&m_mutex);
+                    const auto prev = m_recentStrips.constFind(key);
+                    if (isRedirect && prev != m_recentStrips.constEnd() && now - *prev < 5000) {
+                        loop = true;
+                    } else {
+                        if (m_recentStrips.size() >= 64 && prev == m_recentStrips.constEnd())
+                            m_recentStrips.clear();
+                        m_recentStrips.insert(key, now);
+                    }
+                }
+                if (!loop) {
+                    current = cleaned;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if (changed && current != url) {
+        if (target)
+            *target = current;
+        return MainFrameAction::Redirect;
+    }
+    return MainFrameAction::Allow;
+}
+
+bool AdBlocker::shouldSendGpc(const QUrl &requestUrl, const QUrl &firstPartyUrl, bool isMainFrame) const {
+    if (!sendGpc())
+        return false;
+    const QString scheme = requestUrl.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+        return false;
+    const QString pageHost = normalizeHost(isMainFrame ? requestUrl.host() : firstPartyUrl.host());
+    if (pageHost.isEmpty())
+        return true;
+    QMutexLocker locker(&m_mutex);
+    return !m_allowedHosts.contains(pageHost);
+}
+
+void AdBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
+    const bool isMainFrame = info.resourceType() == QWebEngineUrlRequestInfo::ResourceTypeMainFrame;
+    const auto maybeSetGpc = [&] {
+        if (shouldSendGpc(info.requestUrl(), info.firstPartyUrl(), isMainFrame))
+            info.setHttpHeader("Sec-GPC", "1");
+    };
+    if (isMainFrame) {
+        // Only GET and HEAD are redirected: a redirect would turn a form POST into a GET.
+        const QByteArray method = info.requestMethod();
+        if (method == "GET" || method == "HEAD") {
+            QUrl target;
+            switch (decideMainFrame(info.requestUrl(),
+                                    info.navigationType() == QWebEngineUrlRequestInfo::NavigationTypeRedirect,
+                                    &target)) {
+            case MainFrameAction::Allow:
+                break;
+            case MainFrameAction::Redirect:
+                info.redirect(target);
+                return;
+            case MainFrameAction::Block:
+                info.block(true);
+                return;
+            }
+        }
+        maybeSetGpc();
         return;
     }
     const QByteArray host = requestHost(info.requestUrl());
     const QByteArray pageHostAce = requestHost(info.firstPartyUrl());
     const QByteArray listed = rules()->match(host, pageHostAce);
-    if (listed.isEmpty())
+    if (listed.isEmpty()) {
+        maybeSetGpc();
         return;
+    }
     // First party: the page is on the listed domain itself, so insights.hotjar.com can
     // load static.hotjar.com. Comparing the two hosts alone misses that.
-    if (pageHostAce == listed || pageHostAce.endsWith("." + listed))
+    if (pageHostAce == listed || pageHostAce.endsWith("." + listed)) {
+        maybeSetGpc();
         return;
+    }
     const QString pageHost = normalizeHost(info.firstPartyUrl().host());
     {
         QMutexLocker locker(&m_mutex);

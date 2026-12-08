@@ -20,6 +20,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QUrl>
 #include <memory>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 
 namespace {
@@ -102,41 +103,12 @@ QList<Profile> firefoxProfiles(const QString &root) {
 // there but cannot be copied, opened or queried sets *failed, so "0 found" is never reported
 // for data that was not read.
 QList<QVariantList> readRows(const QString &dbFile, const QString &sql, int columns, bool *failed) {
-    QList<QVariantList> rows;
-    if (!QFileInfo::exists(dbFile))
-        return rows;
-    *failed = true;
-    QTemporaryDir temp;
-    if (!temp.isValid())
-        return rows;
-    const QString copy = temp.filePath("db.sqlite");
-    if (!QFile::copy(dbFile, copy))
-        return rows;
-    for (const QString suffix : {"-wal", "-shm"})
-        if (QFileInfo::exists(dbFile + suffix))
-            QFile::copy(dbFile + suffix, copy + suffix);
+    return Importer::readSqliteRows(dbFile, sql, columns, failed);
+}
 
-    const QString connection = "nodaysidle-import-" + QString::number(reinterpret_cast<quintptr>(&rows));
-    {
-        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", connection);
-        db.setDatabaseName(copy);
-        db.setConnectOptions("QSQLITE_OPEN_READONLY");
-        if (db.open()) {
-            QSqlQuery query(db);
-            if (query.exec(sql)) {
-                while (query.next()) {
-                    QVariantList row;
-                    for (int i = 0; i < columns; ++i)
-                        row.append(query.value(i));
-                    rows.append(row);
-                }
-                *failed = false;
-            }
-            db.close();
-        }
-    }
-    QSqlDatabase::removeDatabase(connection);
-    return rows;
+void cleanse(QByteArray &bytes) {
+    if (!bytes.isEmpty())
+        OPENSSL_cleanse(bytes.data(), static_cast<size_t>(bytes.size()));
 }
 
 void collectChromiumBookmarks(const QJsonObject &node, QVariantList *out) {
@@ -161,6 +133,8 @@ bool decryptChromium(const QByteArray &key, const QByteArray &cipher, QString *p
     int len = 0;
     int total = 0;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx)
+        return false;
     bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_128_cbc(), nullptr, reinterpret_cast<const unsigned char *>(key.constData()),
                                  reinterpret_cast<const unsigned char *>(iv.constData())) == 1
         && EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char *>(out.data()), &len,
@@ -174,6 +148,7 @@ bool decryptChromium(const QByteArray &key, const QByteArray &cipher, QString *p
     ok = ok && QByteArrayView(out.constData(), total).isValidUtf8();
     if (ok)
         *plain = QString::fromUtf8(out.constData(), total);
+    cleanse(out);
     return ok;
 }
 
@@ -185,7 +160,7 @@ QByteArray keyringPassword(const QString &application) {
     return process.readAllStandardOutput();
 }
 
-QList<QStringList> parseCsv(const QString &text) {
+QList<QStringList> parseCsvImpl(const QString &text) {
     QList<QStringList> rows;
     QStringList row;
     QString field;
@@ -313,6 +288,8 @@ Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
     if (failed)
         g.unreadable.append("passwords");
     QByteArray keyringKey;
+    QByteArray v10Key;
+    QByteArray v11Key;
     bool keyringTried = false;
     for (const auto &row : rows) {
         const QByteArray blob = row[2].toByteArray();
@@ -324,17 +301,27 @@ Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
         if (v11 && !keyringTried) {
             keyringKey = keyringPassword(kind.keyringApp);
             keyringTried = true;
+            if (!keyringKey.isEmpty()) {
+                v11Key = pbkdf2(keyringKey);
+                cleanse(keyringKey);
+                keyringKey.clear();
+            }
         }
-        if (v11 && keyringKey.isEmpty()) {
+        if (v11 && v11Key.isEmpty()) {
             ++g.undecryptable;
             continue;
         }
+        if (!v11 && v10Key.isEmpty())
+            v10Key = pbkdf2(QByteArray("peanuts"));
         QString password;
-        if (decryptChromium(pbkdf2(v11 ? keyringKey : QByteArray("peanuts")), blob.mid(3), &password))
+        if (decryptChromium(v11 ? v11Key : v10Key, blob.mid(3), &password))
             g.logins.append({row[0].toString(), row[1].toString(), password});
         else
             ++g.undecryptable;
     }
+    cleanse(keyringKey);
+    cleanse(v10Key);
+    cleanse(v11Key);
     return g;
 }
 
@@ -363,7 +350,7 @@ Gathered gatherCsv(const QString &path) {
     QString content = QString::fromUtf8(bytes);
     if (content.startsWith(QChar(0xFEFF)))
         content.remove(0, 1);
-    const QList<QStringList> rows = parseCsv(content);
+    const QList<QStringList> rows = Importer::parseCsv(content);
     if (rows.size() < 2) {
         g.ok = false;
         g.error = "That file has no passwords in it.";
@@ -397,6 +384,72 @@ Importer::Importer(Backend *backend, Vault *vault, QObject *parent) : QObject(pa
 
 Importer::~Importer() {
     m_running.waitForFinished();
+}
+
+QList<QStringList> Importer::parseCsv(const QString &text) {
+    return parseCsvImpl(text);
+}
+
+QList<QVariantList> Importer::readSqliteRows(const QString &dbFile, const QString &sql, int columns, bool *failed) {
+    QList<QVariantList> rows;
+    if (!QFileInfo::exists(dbFile))
+        return rows;
+    if (failed)
+        *failed = true;
+    QTemporaryDir temp;
+    if (!temp.isValid())
+        return rows;
+    const QString copy = temp.filePath(QStringLiteral("db.sqlite"));
+    if (!QFile::copy(dbFile, copy))
+        return rows;
+    bool needsWritableCopy = false;
+    for (const char *suffix : {"-journal", "-wal", "-shm"}) {
+        const QFileInfo sidecar(dbFile + QLatin1String(suffix));
+        if (!sidecar.exists())
+            continue;
+        // Skip an empty rollback journal left after a clean shutdown.
+        if (QLatin1String(suffix) == QLatin1String("-journal") && sidecar.size() == 0)
+            continue;
+        const QString dest = copy + QLatin1String(suffix);
+        if (QFile::copy(sidecar.filePath(), dest)) {
+            if (QLatin1String(suffix) == QLatin1String("-wal")
+                || (sidecar.size() > 0 && QLatin1String(suffix) != QLatin1String("-shm")))
+                needsWritableCopy = true;
+        }
+    }
+    if (needsWritableCopy) {
+        const auto rw = QFile::ReadOwner | QFile::WriteOwner;
+        QFile::setPermissions(copy, rw);
+        for (const char *suffix : {"-journal", "-wal", "-shm"}) {
+            const QString dest = copy + QLatin1String(suffix);
+            if (QFileInfo::exists(dest))
+                QFile::setPermissions(dest, rw);
+        }
+    }
+
+    const QString connection = QStringLiteral("nodaysidle-import-%1").arg(reinterpret_cast<quintptr>(&rows));
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(copy);
+        if (!needsWritableCopy)
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        if (db.open()) {
+            QSqlQuery query(db);
+            if (query.exec(sql)) {
+                while (query.next()) {
+                    QVariantList row;
+                    for (int i = 0; i < columns; ++i)
+                        row.append(query.value(i));
+                    rows.append(row);
+                }
+                if (failed)
+                    *failed = false;
+            }
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase(connection);
+    return rows;
 }
 
 QVariantList Importer::sources() const {

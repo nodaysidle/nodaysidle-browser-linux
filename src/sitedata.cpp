@@ -14,6 +14,7 @@
 #include <QUrl>
 #include <QWebEngineCookieStore>
 #include <QWebEnginePermission>
+#include <algorithm>
 
 // Qt's cookie jar refuses a cookie set for a public suffix ("co.uk", "github.io") using its
 // built-in copy of the Public Suffix List. Asking it is how a suffix is recognised here
@@ -175,20 +176,65 @@ QString SiteData::cookieHost(const QNetworkCookie &cookie) {
     QString host = cookie.domain().toLower();
     while (host.startsWith('.'))
         host.remove(0, 1);
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
+        host = host.mid(1, host.size() - 2);
     return host;
 }
 
 QString SiteData::hostOf(const QString &urlOrHost) {
-    // An address has a scheme and only http(s) ones belong to a site; anything else is a host.
-    const QUrl url(urlOrHost);
-    QString host = urlOrHost;
-    if (!url.scheme().isEmpty()) {
-        if (url.scheme() != "http" && url.scheme() != "https")
+    const QString input = urlOrHost.trimmed();
+    if (input.isEmpty())
+        return {};
+    QString host;
+    if (input.contains(QLatin1String("://"))) {
+        // Full URL: only http(s) addresses belong to a site.
+        const QUrl url(input);
+        const QString scheme = url.scheme().toLower();
+        if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
             return {};
         host = url.host();
+    } else if (input.startsWith(QLatin1Char('['))) {
+        // Bracketed IPv6 literal with optional :port ("[::1]", "[::1]:8080").
+        const qsizetype close = input.indexOf(QLatin1Char(']'));
+        if (close <= 1)
+            return {};
+        const QString tail = input.mid(close + 1);
+        if (!tail.isEmpty()) {
+            if (!tail.startsWith(QLatin1Char(':')))
+                return {};
+            const QString portStr = tail.mid(1);
+            bool ok = false;
+            const int port = portStr.toInt(&ok);
+            if (!ok || port < 1 || port > 65535
+                || !std::all_of(portStr.cbegin(), portStr.cend(), [](QChar c) { return c.isDigit(); }))
+                return {};
+        }
+        const QString inner = input.mid(1, close - 1);
+        if (QHostAddress(inner).isNull())
+            return {};
+        host = inner;
+    } else if (!QHostAddress(input).isNull()) {
+        // Bare IPv4 or IPv6 literal ("192.168.1.1", "fe80::1", "::1").
+        host = input;
+    } else {
+        // Bare "host:port" vs non-http scheme without "://" ("about:blank", "qrc:/home.html").
+        const qsizetype colon = input.indexOf(QLatin1Char(':'));
+        if (colon >= 0) {
+            const QString portStr = input.mid(colon + 1);
+            bool ok = false;
+            const int port = portStr.toInt(&ok);
+            if (colon > 0 && ok && port >= 1 && port <= 65535
+                && std::all_of(portStr.cbegin(), portStr.cend(), [](QChar c) { return c.isDigit(); })) {
+                host = input.left(colon);
+            } else {
+                return {};
+            }
+        } else {
+            host = input;
+        }
     }
     host = host.toLower();
-    while (host.endsWith('.'))
+    while (host.endsWith(QLatin1Char('.')))
         host.chop(1);
     return host;
 }
@@ -258,8 +304,11 @@ QStringList SiteData::storageOrigins(const QString &site, const QStringList &ope
     // (HTTPS-only off, "Continue over HTTP", a local name) keeps its own storage.
     const bool subdomains = hasSubdomains(site);
     auto addHost = [&](const QString &host) {
-        add("https://" + host);
-        add("http://" + host);
+        const QString hostPart = host.contains(QLatin1Char(':'))
+            ? (QLatin1Char('[') + host + QLatin1Char(']'))
+            : host;
+        add(QStringLiteral("https://") + hostPart);
+        add(QStringLiteral("http://") + hostPart);
     };
     addHost(site);
     if (subdomains)

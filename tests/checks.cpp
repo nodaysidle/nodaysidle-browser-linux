@@ -4,17 +4,21 @@
 
 #include "adblock.h"
 #include "backend.h"
+#include "importer.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
+#include "vault.h"
 
 #include <QClipboard>
 #include <QColor>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QEventLoop>
 #include <QMap>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -83,6 +87,63 @@ void urlChecks(Backend &b) {
     check(Backend::normalizeAddress("qrc:/Main.qml").startsWith("https://duckduckgo.com/?q="),
           "other internal pages are searched, not opened");
     check(Backend::normalizeAddress("file:///etc/hostname") == "file:///etc/hostname", "a file address opens");
+
+    // Local !bangs: instant search without a redirect hop.
+    checkEq(b.normalizeUrl("!aw Hyprland config"), "https://wiki.archlinux.org/index.php?search=Hyprland%20config", "!aw bang");
+    checkEq(b.normalizeUrl("!AW qt6"), "https://wiki.archlinux.org/index.php?search=qt6", "!bang is case-insensitive");
+    checkEq(b.normalizeUrl("!aur yay"), "https://aur.archlinux.org/packages?K=yay", "!aur bang");
+    checkEq(b.normalizeUrl("!gh c++ & qt #1"), "https://github.com/search?q=c%2B%2B%20%26%20qt%20%231", "!gh bang encodes query");
+    checkEq(b.normalizeUrl("!yt rust"), "https://www.youtube.com/results?search_query=rust", "!yt bang");
+    checkEq(b.normalizeUrl("!w Wayland"), "https://en.wikipedia.org/w/index.php?search=Wayland", "!w bang");
+    checkEq(b.normalizeUrl("!ddg privacy"), "https://duckduckgo.com/?q=privacy", "!ddg bang");
+    checkEq(b.normalizeUrl("!g linux"), "https://www.google.com/search?q=linux", "!g bang");
+    checkEq(b.normalizeUrl("!b arch"), "https://search.brave.com/search?q=arch", "!b bang");
+    checkEq(b.normalizeUrl("!k qt6"), "https://kagi.com/search?q=qt6", "!k bang");
+    checkEq(b.normalizeUrl("!mdn popover"), "https://developer.mozilla.org/en-US/search?q=popover", "!mdn bang");
+    check(b.normalizeUrl("!aw").startsWith("https://duckduckgo.com/?q="), "bare !bang without query searches normally");
+    check(b.normalizeUrl("!aw   ").startsWith("https://duckduckgo.com/?q="), "!bang with spaces only searches normally");
+    check(b.normalizeUrl("!unknown foo bar").startsWith("https://duckduckgo.com/?q="), "unknown !bang falls through to search");
+    check(b.normalizeUrl("hello !aw world").startsWith("https://duckduckgo.com/?q="), "mid-string !bang is not expanded");
+
+    // Backend::cleanUrl: strips tracking params, keeps order, encoding and fragments.
+    checkEq(b.cleanUrl("https://example.com/a?utm_source=x&id=42&fbclid=abc&q=hello+world&flag&p=%2F#sec"),
+            "https://example.com/a?id=42&q=hello+world&flag&p=%2F#sec",
+            "cleanUrl strips tracking params while preserving order, encoding and fragment");
+    checkEq(b.cleanUrl("https://example.com/post?fbclid=1&gclid=2&gbraid=3&wbraid=4&dclid=5&msclkid=6"
+                       "&mc_cid=7&mc_eid=8&igshid=9&yclid=10&_hsenc=11&_hsmi=12#top"),
+            "https://example.com/post#top", "cleanUrl drops ? when only tracking params existed");
+    checkEq(b.cleanUrl("https://example.com/a?utm_medium=m&utm_campaign=c&utm_term=t&utm_content=co"
+                       "&utm_id=i&utm_cid=ci&utm_reader=r&utm_name=n&utm_pubreferrer=pr&utm_swu=s"),
+            "https://example.com/a", "cleanUrl strips all utm_* tracking params");
+    checkEq(b.cleanUrl("https://example.com/p?x=1&y=2#frag"),
+            "https://example.com/p?x=1&y=2#frag", "cleanUrl returns URL unchanged when nothing stripped");
+    checkEq(b.cleanUrl("https://example.com/article?mkt_tok=secret&id=5"),
+            "https://example.com/article?id=5", "cleanUrl strips mkt_tok on normal paths");
+    checkEq(b.cleanUrl("https://example.com/email/Unsubscribe?mkt_tok=secret&id=5"),
+            "https://example.com/email/Unsubscribe?mkt_tok=secret&id=5", "cleanUrl keeps mkt_tok on unsubscribe paths");
+    checkEq(b.cleanUrl("https://example.com/optout?mkt_tok=secret"),
+            "https://example.com/optout?mkt_tok=secret", "cleanUrl keeps mkt_tok on optout paths");
+    checkEq(b.cleanUrl("https://example.com/account/preferences?mkt_tok=secret"),
+            "https://example.com/account/preferences?mkt_tok=secret", "cleanUrl keeps mkt_tok on preferences paths");
+    checkEq(b.cleanUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=track123&t=42"),
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42", "cleanUrl strips si on youtube.com");
+    checkEq(b.cleanUrl("https://youtu.be/dQw4w9WgXcQ?si=track123"),
+            "https://youtu.be/dQw4w9WgXcQ", "cleanUrl strips si on youtu.be");
+    checkEq(b.cleanUrl("https://open.spotify.com/track/123?si=track123"),
+            "https://open.spotify.com/track/123", "cleanUrl strips si on open.spotify.com");
+    checkEq(b.cleanUrl("https://example.com/page?si=keepme"),
+            "https://example.com/page?si=keepme", "cleanUrl keeps si on other domains");
+    checkEq(b.cleanUrl("https://notyoutube.com/watch?si=keepme"),
+            "https://notyoutube.com/watch?si=keepme", "cleanUrl si check requires dot boundary");
+    checkEq(b.cleanUrl("file:///tmp/test.html?utm_source=x"),
+            "file:///tmp/test.html?utm_source=x", "cleanUrl leaves non-http(s) URLs untouched");
+
+    // pdfPath: truncates overlong page titles below NAME_MAX.
+    const QString longPdf = b.pdfPath(QString(400, 'a'));
+    const QString longFile = QFileInfo(longPdf).fileName();
+    check(longFile.endsWith(".pdf") && longFile.toUtf8().size() <= 124,
+          QString("pdfPath caps long title filename (got %1 bytes)").arg(longFile.toUtf8().size()));
+    checkEq(QFileInfo(b.pdfPath("   ...   ")).fileName(), "page.pdf", "pdfPath falls back to page.pdf for dot/space titles");
 }
 
 // --- History -------------------------------------------------------------------------
@@ -254,7 +315,11 @@ void prefsChecks(const QString &dataDir) {
         }
         checkEq(p.zoomHost("https://A.Example/x"), "a.example", "zoom host is the lower-cased host");
         check(p.httpsOnly(), "HTTPS-only is on by default");
+        check(p.stripTrackingParams(), "stripTrackingParams is on by default");
+        check(p.sendGpc(), "sendGpc is on by default");
         p.setHttpsOnly(false);
+        p.setStripTrackingParams(false);
+        p.setSendGpc(false);
         p.setZoomFor("https://round.example/", 1.0);
         check(p.zoomFor("https://round.example/") == 1.0, "100% removes the entry");
     }
@@ -268,6 +333,8 @@ void prefsChecks(const QString &dataDir) {
         check(p.zoomFor("https://example.com/") == 1.5, "zoom survives a restart");
         check(p.zoomFor("https://round.example/") == 1.0, "a removed zoom stays removed");
         check(!p.httpsOnly(), "turning HTTPS-only off is saved");
+        check(!p.stripTrackingParams(), "turning stripTrackingParams off is saved");
+        check(!p.sendGpc(), "turning sendGpc off is saved");
         check(p.zoomFor("http://[::1]:8080/") == 1.75, "an IPv6 host's zoom survives a restart");
         check(p.zoomFor("https://big.example/") == 5.0, "clamped zoom saved as clamped");
         for (int i = 0; i < Preferences::maxZoomHosts + 10; ++i)
@@ -476,6 +543,37 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(scoped.match("redirected.example", "x.example")), "redirected.example",
             "an exception with an option this blocker cannot honour is skipped");
 
+    // Negated-only, wildcard-TLD, or empty $domain= exceptions must be skipped, never promoted to global allowlists.
+    BlockRules domGuard;
+    domGuard.parseList("[Adblock Plus 2.0]\n"
+                       "||negonly.example^\n@@||negonly.example^$domain=~foo.com\n"
+                       "||wildtld.example^\n@@||wildtld.example^$domain=example.*\n"
+                       "||emptydom.example^\n@@||emptydom.example^$domain=\n");
+    checkEq(QString::fromLatin1(domGuard.match("negonly.example", "bar.com")), "negonly.example",
+            "negated-only $domain=~foo.com exception is skipped, not global");
+    checkEq(QString::fromLatin1(domGuard.match("negonly.example", "foo.com")), "negonly.example",
+            "negated-only $domain=~foo.com still blocks foo.com");
+    checkEq(QString::fromLatin1(domGuard.match("wildtld.example", "example.com")), "wildtld.example",
+            "wildcard $domain=example.* exception is skipped, not global");
+    checkEq(QString::fromLatin1(domGuard.match("wildtld.example", "other.org")), "wildtld.example",
+            "wildcard $domain=example.* does not allow unrelated sites");
+    checkEq(QString::fromLatin1(domGuard.match("emptydom.example", "other.org")), "emptydom.example",
+            "empty $domain= exception is skipped, not global");
+    check(domGuard.skippedRules >= 3, QString("all 3 unsafe $domain= rules counted as skipped, got %1").arg(domGuard.skippedRules));
+
+    // Bundled curated core blocklist (:/blocklist_core.txt) loaded with zero network calls.
+    check(BlockRules::builtIn().size() >= 400,
+          QString("bundled core blocklist loaded (%1 domains)").arg(BlockRules::builtIn().size()));
+    for (const char *tracker : {"clarity.ms", "triplelift.com", "33across.com", "indexww.com",
+                                "adform.net", "logrocket.io", "chartbeat.com", "doubleverify.com",
+                                "omtrdc.net", "exelator.com"}) {
+        checkEq(AdBlocker::blockedDomain(tracker), tracker, QString("bundled tracker blocked: %1").arg(tracker));
+    }
+    for (const char *safe : {"github.com", "google.com", "accounts.google.com", "stripe.com",
+                             "cloudflare.com", "youtube.com", "example.com"}) {
+        checkEq(AdBlocker::blockedDomain(safe), "", QString("core site/auth/CDN not blocked: %1").arg(safe));
+    }
+
     BlockRules plain;
     plain.parseList("six.example\nseven.example\nnot a domain\n");
     checkEq(QString::fromLatin1(plain.match("six.example")), "six.example", "plain domain list");
@@ -521,6 +619,20 @@ void siteDataChecks() {
 
     check(sites.inSite("https://a.b.example.com/x", "example.com"), "a deep subdomain is in the site");
     check(sites.inSite("example.com", "example.com"), "a bare host is in its own site");
+    check(sites.inSite("fe80::1", "fe80::1"), "a bare IPv6 host is in its own site");
+    check(sites.inSite("[::1]", "::1"), "a bracketed IPv6 host is in its own site");
+    check(sites.inSite("[::1]:8080", "::1"), "a bracketed IPv6 host:port is in its own site");
+    check(sites.inSite("http://[::1]:8080/x", "::1"), "an IPv6 URL is in its own site");
+    check(sites.inSite("example.com:8080", "example.com"), "a bare host:port is in its site");
+    check(sites.inSite("sub.example.com:8443", "example.com"), "a subdomain host:port is in its site");
+    checkEq(SiteData::hostOf("fe80::1"), "fe80::1", "hostOf bare IPv6");
+    checkEq(SiteData::hostOf("[::1]"), "::1", "hostOf bracketed IPv6");
+    checkEq(SiteData::hostOf("[::1]:8080"), "::1", "hostOf bracketed IPv6 with port");
+    checkEq(SiteData::hostOf("example.com:8080"), "example.com", "hostOf host:port");
+    checkEq(SiteData::hostOf("localhost:3000"), "localhost", "hostOf localhost:port");
+    checkEq(SiteData::hostOf("http://[::1]:8080/x"), "::1", "hostOf IPv6 URL");
+    checkEq(SiteData::hostOf("about:blank"), "", "hostOf about:blank is empty");
+    checkEq(SiteData::hostOf("qrc:/home.html"), "", "hostOf qrc is empty");
     check(!sites.inSite("https://notexample.com/", "example.com"), "a name that only ends the same is not");
     check(!sites.inSite("https://bar.github.io/", "foo.github.io"), "a sibling on a shared suffix is not");
     check(!sites.inSite("https://foo.github.io/", "github.io"), "a suffix site does not take its subdomains");
@@ -537,6 +649,12 @@ void siteDataChecks() {
     const QStringList local = sites.storageOrigins("localhost", {"http://localhost:3000/app"});
     check(local == QStringList({"http://localhost:3000", "https://localhost", "http://localhost"}),
           QString("a dotless site gets no www, got %1").arg(local.join(' ')));
+    const QStringList v6 = sites.storageOrigins("::1", {"http://[::1]:8080/app"});
+    check(v6 == QStringList({"http://[::1]:8080", "https://[::1]", "http://[::1]"}),
+          QString("IPv6 storageOrigins brackets the host, got %1").arg(v6.join(' ')));
+    const QStringList fe80 = sites.storageOrigins("fe80::1", {});
+    check(fe80 == QStringList({"https://[fe80::1]", "http://[fe80::1]"}),
+          QString("bare IPv6 storageOrigins brackets the host, got %1").arg(fe80.join(' ')));
     check(sites.storageOrigins("", {"https://example.com/"}).isEmpty(), "no site, no origins");
     check(sites.cookieCount("example.com") == 0 && sites.clearSite("example.com") == 0,
           "without a profile nothing is counted or cleared");
@@ -635,6 +753,237 @@ void httpsOnlyChecks() {
     blocker.setHttpsOnly(false);
     check(blocker.decideHttp(QUrl("http://plain.example/"), false, &upgraded) == AdBlocker::HttpDecision::Allow,
           "with HTTPS-only off nothing is upgraded");
+
+    // Composed main-frame HTTPS-only + tracking-parameter stripping (single redirect, no loop) + Sec-GPC.
+    AdBlocker priv;
+    QUrl target;
+    check(priv.decideMainFrame(QUrl("http://example.com/a?utm_source=tw&id=7#sec"), false, &target)
+              == AdBlocker::MainFrameAction::Redirect,
+          "http + tracking params redirects once");
+    checkEq(target.toString(QUrl::FullyEncoded), "https://example.com/a?id=7#sec",
+            "composed redirect upgrades to https AND strips tracking params together");
+    check(priv.decideMainFrame(target, true, &target) == AdBlocker::MainFrameAction::Allow,
+          "resulting clean https URL is allowed with no second redirect");
+    check(priv.decideMainFrame(QUrl("https://example.com/a?id=7&utm_source=forced#sec"), true, &target)
+              == AdBlocker::MainFrameAction::Allow,
+          "server re-adding a tracking param on redirect does not loop");
+
+    // Paused host skips tracking stripping and Sec-GPC.
+    priv.toggleHostAllowed("paused.example");
+    check(priv.decideMainFrame(QUrl("https://paused.example/?fbclid=123"), false, &target)
+              == AdBlocker::MainFrameAction::Allow,
+          "paused host skips tracking param stripping");
+    check(!priv.shouldSendGpc(QUrl("https://paused.example/"), QUrl("https://paused.example/"), true),
+          "paused host does not send Sec-GPC on main frame");
+    check(!priv.shouldSendGpc(QUrl("https://cdn.other.example/a.js"), QUrl("https://paused.example/"), false),
+          "paused host does not send Sec-GPC on subresources");
+    check(priv.shouldSendGpc(QUrl("https://example.com/"), QUrl("https://example.com/"), true),
+          "unpaused https page sends Sec-GPC");
+    check(!priv.shouldSendGpc(QUrl("file:///tmp/x.html"), QUrl("file:///tmp/x.html"), true),
+          "non-http(s) URL does not send Sec-GPC");
+
+    priv.setStripTrackingParams(false);
+    check(priv.decideMainFrame(QUrl("https://clean-off.example/?fbclid=123"), false, &target)
+              == AdBlocker::MainFrameAction::Allow,
+          "with stripTrackingParams off, tracking params stay");
+    priv.setSendGpc(false);
+    check(!priv.shouldSendGpc(QUrl("https://example.com/"), QUrl("https://example.com/"), true),
+          "with sendGpc off, Sec-GPC is not sent");
+}
+
+// --- Password vault (P0-2 IPv6, AES-GCM, generator, upsert) -------------------------
+
+void vaultChecks(const QString &dataDir) {
+    // Vault::originOf + IPv6 bracketing + passwordFillAllowed.
+    checkEq(Vault::originOf("http://[::1]:8080/login"), "http://[::1]:8080", "originOf brackets IPv6 with port");
+    checkEq(Vault::originOf(Vault::originOf("http://[::1]:8080/login")), "http://[::1]:8080",
+            "IPv6 origin round-trips through originOf");
+    checkEq(Vault::originOf("http://[::1]:80/"), "http://[::1]", "originOf drops default port 80 on IPv6");
+    checkEq(Vault::originOf("https://[2001:db8::1]:443/path"), "https://[2001:db8::1]",
+            "originOf brackets IPv6 and drops default port 443");
+    checkEq(Vault::originOf("https://Example.COM:443/a"), "https://example.com", "originOf lowercases host");
+    checkEq(Vault::originOf("ftp://example.com/"), "", "originOf rejects non-http(s)");
+    checkEq(Vault::originOf("javascript:alert(1)"), "", "originOf rejects javascript:");
+
+    check(Vault::passwordFillAllowed("https://example.com"), "https allowed for password fill");
+    check(Vault::passwordFillAllowed("https://[2001:db8::1]"), "https IPv6 allowed for password fill");
+    check(Vault::passwordFillAllowed("http://localhost:3000"), "http localhost allowed");
+    check(Vault::passwordFillAllowed("http://127.0.0.1:8000"), "http 127.0.0.1 allowed");
+    check(Vault::passwordFillAllowed(Vault::originOf("http://[::1]:8080/login")),
+          "originOf(http://[::1]:8080/) matches passwordFillAllowed");
+    check(Vault::passwordFillAllowed("http://[::1]"), "http [::1] without port allowed");
+    check(!Vault::passwordFillAllowed("http://example.com"), "plain http remote host refused");
+    check(!Vault::passwordFillAllowed("http://[2001:db8::1]"), "plain http non-loopback IPv6 refused");
+    check(!Vault::passwordFillAllowed("file:///etc/passwd"), "file scheme refused");
+
+    // AES-256-GCM seal / unseal + tamper rejection.
+    const QByteArray key(32, '\x42');
+    const QByteArray wrongKey(32, '\x24');
+    const QByteArray plain = R"({"logins":[{"id":1,"origin":"https://a.example","user":"u","pass":"p"}]})";
+    const QByteArray blob1 = Vault::seal(key, plain);
+    const QByteArray blob2 = Vault::seal(key, plain);
+    check(!blob1.isEmpty() && blob1 != blob2, "seal produces non-empty blobs with fresh random IVs");
+    QByteArray out;
+    check(Vault::unseal(key, blob1, &out) && out == plain, "unseal recovers exact plaintext");
+    check(!Vault::unseal(wrongKey, blob1, &out) && out.isEmpty(), "wrong key rejected and output cleared");
+    QByteArray badCipher = blob1;
+    badCipher[badCipher.size() - 1] = badCipher[badCipher.size() - 1] ^ 0x01;
+    check(!Vault::unseal(key, badCipher, &out) && out.isEmpty(), "tampered ciphertext rejected");
+    QByteArray badTag = blob1;
+    badTag[4 + 12] = badTag[4 + 12] ^ 0x80;
+    check(!Vault::unseal(key, badTag, &out) && out.isEmpty(), "tampered GCM tag rejected");
+    QByteArray badMagic = blob1;
+    badMagic[0] = 'X';
+    check(!Vault::unseal(key, badMagic, &out), "tampered magic header rejected");
+    check(!Vault::unseal(key, blob1.left(10), &out), "truncated blob rejected");
+    check(Vault::seal(QByteArray(16, 'a'), plain).isEmpty(), "seal rejects non-32-byte key");
+
+    // End-to-end encrypted vault store (no keyring touched via openWithKey).
+    const QString vaultPath = dataDir + "/check.vault";
+    QFile::remove(vaultPath);
+    {
+        auto v = Vault::openWithKey(vaultPath, key, false);
+        check(v->available(), "direct-key vault opens cleanly");
+        check(v->upsertLogin("http://[::1]:8080/login", "alice", "s3cr3t!"), "upsertLogin saves IPv6 login");
+        const QString script = v->fillScript("http://[::1]:8080", "alice", false);
+        check(script.contains("alice") && script.contains("s3cr3t!"),
+              "fillScript succeeds for http://[::1]:8080");
+        check(v->upsertLogin("http://[::1]:8080/other", "alice", "updated99!"),
+              "upsertLogin updates existing origin+user");
+        const QVariantList items = v->list("");
+        check(items.size() == 1, QString("upsert updated in place, got %1 entries").arg(items.size()));
+        checkEq(v->reveal(items.first().toMap().value("id").toInt()), "updated99!", "revealed updated password");
+        check(!v->upsertLogin("javascript:alert(1)", "a", "b"), "upsertLogin rejects invalid origin");
+        check(!v->upsertLogin("https://example.com", "a", ""), "upsertLogin rejects empty password");
+
+        // Password generator: clamped 12..64, all 4 character classes guaranteed, random.
+        check(v->generatePassword().size() == 20, "generatePassword default length is 20");
+        check(v->generatePassword(4).size() == 12, "generatePassword clamps min length to 12");
+        check(v->generatePassword(200).size() == 64, "generatePassword clamps max length to 64");
+        QSet<QString> seenPw;
+        bool classesOk = true;
+        for (int i = 0; i < 25; ++i) {
+            const QString pw = v->generatePassword(16);
+            seenPw.insert(pw);
+            bool hasU = false, hasL = false, hasD = false, hasS = false;
+            for (const QChar c : pw) {
+                if (c.isUpper()) hasU = true;
+                else if (c.isLower()) hasL = true;
+                else if (c.isDigit()) hasD = true;
+                else hasS = true;
+            }
+            if (!(pw.size() == 16 && hasU && hasL && hasD && hasS))
+                classesOk = false;
+        }
+        check(classesOk, "generatePassword guarantees upper, lower, digit and symbol classes");
+        check(seenPw.size() == 25, "generatePassword produces distinct random passwords");
+    }
+    {
+        QFile f(vaultPath);
+        const QFileDevice::Permissions mode = f.permissions() & ~(QFile::ReadUser | QFile::WriteUser | QFile::ExeUser);
+        check(mode == (QFile::ReadOwner | QFile::WriteOwner), "vault file is 0600");
+        // Reopen in private mode: reads saved login, refuses writes.
+        auto priv = Vault::openWithKey(vaultPath, key, true);
+        check(priv->available() && priv->list("").size() == 1, "private vault reads existing encrypted logins");
+        check(!priv->upsertLogin("https://new.example", "bob", "pass123"), "private vault refuses upsertLogin");
+        check(priv->list("").size() == 1, "failed private upsert leaves vault state untouched");
+    }
+    {
+        // Tamper with vault file on disk: must fail to open.
+        QFile f(vaultPath);
+        check(f.open(QIODevice::ReadWrite), "open vault for tamper test");
+        QByteArray data = f.readAll();
+        data[data.size() - 1] = data[data.size() - 1] ^ 0xFF;
+        f.seek(0);
+        f.write(data);
+        f.close();
+        auto tampered = Vault::openWithKey(vaultPath, key, false);
+        check(!tampered->available() && !tampered->problem().isEmpty(), "tampered vault file is rejected");
+    }
+    QFile::remove(vaultPath);
+}
+
+// --- Importer (CSV parsing + active SQLite WAL read) ---------------------------------
+
+void importerChecks(const QString &dataDir) {
+    // CSV parser edge cases: quotes, escaped quotes, commas inside quotes, CRLF, embedded newline.
+    const QString csvText =
+        "url,username,password\r\n"
+        "https://a.example/login,alice,\"p,a\"\"ss\"\r\n"
+        "\r\n"
+        "\"http://[::1]:8080/\",\"bob\",\"line1\nline2\"\n";
+    const QList<QStringList> parsed = Importer::parseCsv(csvText);
+    check(parsed.size() == 3, QString("parseCsv parsed header + 2 rows, got %1").arg(parsed.size()));
+    if (parsed.size() == 3) {
+        checkEq(parsed[1][0], "https://a.example/login", "CSV row 1 url");
+        checkEq(parsed[1][2], "p,a\"ss", "CSV quoted comma and escaped quote");
+        checkEq(parsed[2][0], "http://[::1]:8080/", "CSV row 2 IPv6 url");
+        checkEq(parsed[2][2], "line1\nline2", "CSV embedded newline inside quoted field");
+    }
+
+    // End-to-end CSV import into a direct-key Vault (UTF-8 BOM + dedup).
+    const QString csvPath = dataDir + "/import-check.csv";
+    const QString vaultPath = dataDir + "/import-check.vault";
+    QFile::remove(csvPath);
+    QFile::remove(vaultPath);
+    {
+        QFile f(csvPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write CSV fixture");
+        f.write("\xEF\xBB\xBF"
+                "url,username,password\r\n"
+                "https://alpha.example/signin,alice,\"p,1\"\"x\"\r\n"
+                "http://[::1]:8080/login,bob,loopbackPw\r\n");
+    }
+    {
+        Backend backend(true);
+        auto vault = Vault::openWithKey(vaultPath, QByteArray(32, '\x77'), false);
+        Importer importer(&backend, vault.get());
+        QVariantMap res;
+        QEventLoop loop;
+        QObject::connect(&importer, &Importer::importFinished, &loop, [&](const QVariantMap &r) {
+            res = r;
+            loop.quit();
+        });
+        importer.importPasswordsCsv(csvPath);
+        loop.exec();
+        check(res.value("ok").toBool(), "CSV import succeeded: " + res.value("message").toString());
+        check(vault->list("").size() == 2, QString("CSV import added 2 logins, got %1").arg(vault->list("").size()));
+        check(vault->accountsFor("http://[::1]:8080/").size() == 1, "CSV imported IPv6 login normalized cleanly");
+    }
+    QFile::remove(csvPath);
+    QFile::remove(vaultPath);
+
+    // Active SQLite WAL read: uncheckpointed write while writer connection holds DB open.
+    QTemporaryDir walDir;
+    check(walDir.isValid(), "create temp dir for WAL importer fixture");
+    const QString walDb = walDir.filePath("places.sqlite");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "nds-checks-wal-writer");
+        db.setDatabaseName(walDb);
+        check(db.open(), "open WAL writer fixture");
+        QSqlQuery q(db);
+        check(q.exec("PRAGMA journal_mode=WAL"), "enable WAL mode");
+        check(q.exec("PRAGMA wal_autocheckpoint=0"), "disable autocheckpoint so write stays in -wal");
+        check(q.exec("CREATE TABLE items(url TEXT, title TEXT)"), "create items table");
+        check(q.exec("INSERT INTO items VALUES('https://one.example/','One')"), "insert row 1");
+        check(q.exec("PRAGMA wal_checkpoint(TRUNCATE)"), "checkpoint row 1 to main db");
+        check(q.exec("INSERT INTO items VALUES('https://two.example/','Two')"), "insert row 2 into live -wal");
+        check(QFileInfo(walDb + "-wal").size() > 0, "live -wal file has uncheckpointed data");
+
+        bool failed = false;
+        const auto rows = Importer::readSqliteRows(walDb, "SELECT url, title FROM items ORDER BY url", 2, &failed);
+        check(!failed, "readSqliteRows succeeded on active WAL database");
+        check(rows.size() == 2, QString("readSqliteRows saw both main and -wal rows, got %1").arg(rows.size()));
+        if (rows.size() == 2)
+            checkEq(rows[1][0].toString(), "https://two.example/", "uncheckpointed WAL row recovered");
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("nds-checks-wal-writer");
+
+    bool missingFailed = false;
+    check(Importer::readSqliteRows(walDir.filePath("nope.sqlite"), "SELECT 1", 1, &missingFailed).isEmpty()
+              && !missingFailed,
+          "missing sqlite file returns empty without setting failed");
 }
 
 // --- Theme contrast ------------------------------------------------------------------
@@ -739,6 +1088,8 @@ int main(int argc, char **argv) {
     adblockChecks();
     httpsOnlyChecks();
     siteDataChecks();
+    vaultChecks(dataDir);
+    importerChecks(dataDir);
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)

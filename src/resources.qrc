@@ -12,5 +12,6 @@
         <file>TabSwitcher.qml</file>
         <file>ThemedMenu.qml</file>
         <file>ThemedMenuItem.qml</file>
+        <file>blocklist_core.txt</file>
     </qresource>
 </RCC>

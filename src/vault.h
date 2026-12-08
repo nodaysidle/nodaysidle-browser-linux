@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <memory>
 
 // Saved logins, encrypted at rest with AES-256-GCM. The 32-byte key lives in the
 // desktop keyring (Secret Service) and never touches the disk; without a keyring
@@ -40,9 +41,22 @@ public:
 
     // scheme://host[:port] for http(s) URLs, empty for anything else.
     static QString originOf(const QString &url);
+    // True when a stored password may be filled into this normalized origin (https, or loopback http).
+    static bool passwordFillAllowed(const QString &origin);
+    // AES-256-GCM authenticated encryption for vault blobs (exposed for direct unit testing).
+    static QByteArray seal(const QByteArray &key, const QByteArray &plain);
+    static bool unseal(const QByteArray &key, const QByteArray &blob, QByteArray *plain);
+    // Opens a vault directly with a 32-byte key without touching the desktop keyring (for tests).
+    static std::unique_ptr<Vault> openWithKey(const QString &path, const QByteArray &key,
+                                              bool privateSession = false, QObject *parent = nullptr);
 
     // True when both are http(s) URLs or origins with the same scheme, host and port.
     Q_INVOKABLE bool sameOrigin(const QString &a, const QString &b) const;
+    // Generates a cryptographically strong random password (clamped to 12..64 chars) with at least
+    // one uppercase letter, lowercase letter, digit and symbol.
+    Q_INVOKABLE QString generatePassword(int length = 20) const;
+    // Manually adds or updates a login after normalizing origin via originOf().
+    Q_INVOKABLE bool upsertLogin(const QString &origin, const QString &user, const QString &pass);
 
     // JavaScript that fills the page's login form, or empty when nothing matches.
     // documentOrigin is the asking document's own location.origin. The script compares it
@@ -72,6 +86,9 @@ signals:
     void changed();
 
 private:
+    struct DirectKeyTag {};
+    Vault(DirectKeyTag, const QString &path, const QByteArray &key, QObject *parent, bool privateSession);
+
     struct Entry {
         int id = 0;
         Login login;

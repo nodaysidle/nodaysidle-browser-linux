@@ -49,6 +49,8 @@ struct BlockRules {
 class AdBlocker : public QWebEngineUrlRequestInterceptor {
     Q_OBJECT
     Q_PROPERTY(bool httpsOnly READ httpsOnly WRITE setHttpsOnly NOTIFY httpsOnlyChanged)
+    Q_PROPERTY(bool stripTrackingParams READ stripTrackingParams WRITE setStripTrackingParams NOTIFY stripTrackingParamsChanged)
+    Q_PROPERTY(bool sendGpc READ sendGpc WRITE setSendGpc NOTIFY sendGpcChanged)
     Q_PROPERTY(int listDomains READ listDomains NOTIFY rulesChanged)
     Q_PROPERTY(int listFiles READ listFiles NOTIFY rulesChanged)
     Q_PROPERTY(QString listsDirectory READ listsDirectory CONSTANT)
@@ -78,6 +80,16 @@ public:
 
     bool httpsOnly() const { return m_httpsOnly.load(std::memory_order_relaxed); }
     void setHttpsOnly(bool on);
+    bool stripTrackingParams() const { return m_stripTrackingParams.load(std::memory_order_relaxed); }
+    void setStripTrackingParams(bool on);
+    bool sendGpc() const { return m_sendGpc.load(std::memory_order_relaxed); }
+    void setSendGpc(bool on);
+
+    // Strips known tracking parameters from an http(s) URL while preserving the order and
+    // encoding of all other parameters and fragments. Returns url unchanged if nothing matched.
+    static QUrl cleanTrackingUrl(const QUrl &url, bool *changed = nullptr);
+    static QString cleanUrl(const QString &url);
+
     // Hosts that are never upgraded: IP addresses, single-label and local names (localhost,
     // .local, .lan, .home.arpa, .internal), and any address with a port other than 80.
     static bool upgradeExempt(const QUrl &url);
@@ -95,6 +107,12 @@ public:
     // the browser back to http: a loop).
     enum class HttpDecision { Allow, Upgrade, Block };
     HttpDecision decideHttp(const QUrl &url, bool isRedirect, QUrl *upgraded);
+    // Composes HTTPS-only upgrade and tracking-parameter stripping into at most one redirect
+    // for main-frame GET/HEAD navigations.
+    enum class MainFrameAction { Allow, Redirect, Block };
+    MainFrameAction decideMainFrame(const QUrl &url, bool isRedirect, QUrl *target);
+    // True when Sec-GPC: 1 should be added to an outgoing http(s) request.
+    bool shouldSendGpc(const QUrl &requestUrl, const QUrl &firstPartyUrl, bool isMainFrame) const;
 
     void interceptRequest(QWebEngineUrlRequestInfo &info) override;
 
@@ -102,6 +120,8 @@ signals:
     void changed();
     void rulesChanged();
     void httpsOnlyChanged();
+    void stripTrackingParamsChanged();
+    void sendGpcChanged();
 
 private:
     std::shared_ptr<const BlockRules> rules() const;
@@ -114,13 +134,17 @@ private:
     QTimer m_reloadDebounce;
 
     std::atomic<bool> m_httpsOnly{true};
+    std::atomic<bool> m_stripTrackingParams{true};
+    std::atomic<bool> m_sendGpc{true};
     struct Upgrade {
         QString from;
         qint64 at = 0;
     };
-    // Under m_mutex. The last upgrade per host, and hosts allowed http this session.
+    // Under m_mutex. The last upgrade per host, hosts allowed http this session, and recent
+    // stripped targets (prevents redirect loops if a server re-adds stripped tracking params).
     QHash<QString, Upgrade> m_upgrades;
     QSet<QString> m_httpAllowed;
+    QHash<QString, qint64> m_recentStrips;
 
     mutable QMutex m_mutex;
     QSet<QString> m_allowedHosts;

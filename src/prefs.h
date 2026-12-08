@@ -20,6 +20,10 @@ class Preferences : public QObject {
     Q_PROPERTY(bool blockAutoplay READ blockAutoplay WRITE setBlockAutoplay NOTIFY changed)
     // WebRTC offers no local network address, only the public one (on unless turned off).
     Q_PROPERTY(bool webrtcPublicOnly READ webrtcPublicOnly WRITE setWebrtcPublicOnly NOTIFY changed)
+    // Strip known tracking query parameters on navigation (on unless turned off).
+    Q_PROPERTY(bool stripTrackingParams READ stripTrackingParams WRITE setStripTrackingParams NOTIFY changed)
+    // Send the Sec-GPC: 1 Global Privacy Control header (on unless turned off).
+    Q_PROPERTY(bool sendGpc READ sendGpc WRITE setSendGpc NOTIFY changed)
     // The search engine's id (one of searchEngines, or "custom"), and the address template in
     // use, with %s where the query goes.
     Q_PROPERTY(QString searchEngine READ searchEngine WRITE setSearchEngine NOTIFY changed)
@@ -49,6 +53,10 @@ public:
     void setBlockAutoplay(bool on) { setFlag("blockAutoplay", on); }
     bool webrtcPublicOnly() const { return flag("webrtcPublicOnly", true); }
     void setWebrtcPublicOnly(bool on) { setFlag("webrtcPublicOnly", on); }
+    bool stripTrackingParams() const { return flag("stripTrackingParams", true); }
+    void setStripTrackingParams(bool on) { setFlag("stripTrackingParams", on); }
+    bool sendGpc() const { return flag("sendGpc", true); }
+    void setSendGpc(bool on) { setFlag("sendGpc", on); }
 
     // Search. A stored id that is unknown, or "custom" without a valid template, reads as the
     // default; nothing ever makes the address bar search an empty or broken address.
