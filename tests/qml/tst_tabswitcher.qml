@@ -27,6 +27,9 @@ Item {
         when: windowShown
 
         function init() {
+            host.width = 800;
+            host.height = 600;
+            switcher.currentIndex = 1;
             tabs.clear();
             tabs.append({ title: "GitHub · nodaysidle", url: "https://github.com/nodaysidle", icon: "", audible: false, muted: false });
             tabs.append({ title: "Arch Wiki: Hyprland", url: "https://wiki.archlinux.org/title/Hyprland", icon: "", audible: false, muted: false });
@@ -40,6 +43,23 @@ Item {
         function cleanup() {
             switcher.close();
             tryCompare(switcher, "visible", false);
+            host.width = 800;
+            host.height = 600;
+            switcher.currentIndex = 1;
+        }
+
+        function findCloseButton(item, title) {
+            if (!item)
+                return null;
+            if (item.Accessible && item.Accessible.name === "Close tab " + title)
+                return item;
+            const kids = item.children || [];
+            for (let i = 0; i < kids.length; ++i) {
+                const found = findCloseButton(kids[i], title);
+                if (found)
+                    return found;
+            }
+            return null;
         }
 
         function typeText(text) {
@@ -90,6 +110,122 @@ Item {
             compare(switcher.selected, n - 1, "Up from the first goes to the last");
             keyClick(Qt.Key_Down);
             compare(switcher.selected, 0, "Down from the last goes to the first");
+        }
+
+        function test_tab_and_shift_tab_wrap() {
+            // Opens on index 1 (4 tabs total: 0..3).
+            compare(switcher.selected, 1);
+            keyClick(Qt.Key_Tab);
+            compare(switcher.selected, 2, "Tab moves down");
+            keyClick(Qt.Key_Tab);
+            compare(switcher.selected, 3);
+            keyClick(Qt.Key_Tab);
+            compare(switcher.selected, 0, "Tab wraps to first");
+
+            // Shift+Tab via Key_Backtab (XKB ISO_Left_Tab).
+            keyClick(Qt.Key_Backtab);
+            compare(switcher.selected, 3, "Key_Backtab wraps up to last");
+            keyClick(Qt.Key_Backtab);
+            compare(switcher.selected, 2, "Key_Backtab moves up");
+
+            // Shift+Tab via Key_Tab + Qt.ShiftModifier.
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(switcher.selected, 1, "Key_Tab + ShiftModifier moves up");
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(switcher.selected, 0);
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            compare(switcher.selected, 3, "Key_Tab + ShiftModifier wraps up to last");
+        }
+
+        function test_page_up_and_page_down() {
+            switcher.close();
+            tryCompare(switcher, "visible", false);
+            tabs.clear();
+            for (let i = 0; i < 12; ++i)
+                tabs.append({ title: "Tab " + i, url: "https://example.com/" + i, icon: "", audible: false, muted: false });
+            switcher.currentIndex = 0;
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+            compare(switcher.selected, 0);
+
+            keyClick(Qt.Key_PageDown);
+            compare(switcher.selected, 8, "PageDown jumps forward by 8");
+            keyClick(Qt.Key_PageDown);
+            compare(switcher.selected, 11, "PageDown clamps at the last tab");
+            keyClick(Qt.Key_PageUp);
+            compare(switcher.selected, 3, "PageUp jumps back by 8");
+            keyClick(Qt.Key_PageUp);
+            compare(switcher.selected, 0, "PageUp clamps at the first tab");
+        }
+
+        function test_narrow_parent_width_clamp() {
+            compare(switcher.width, 520, "capped at 520 on wide parent");
+            host.width = 420;
+            compare(switcher.width, 396, "clamped to parent.width - 24 on narrow parent");
+        }
+
+        function test_row_close_button_click() {
+            waitForRendering(switcher.contentItem);
+            const closeBtn = findCloseButton(switcher.contentItem, "Arch Wiki: Hyprland");
+            verify(closeBtn !== null, "found close button on the highlighted row");
+            mouseClick(closeBtn);
+            compare(tabs.count, 3, "clicking row close button closes that tab");
+            verify(switcher.visible, "switcher stays open after row close click");
+            compare(switcher.matches.length, 3);
+            compare(switcher.matches[1].title, "YouTube", "remaining tabs shift cleanly");
+        }
+
+        function test_mru_ordering_and_previous_tab_preselection() {
+            switcher.close();
+            tryCompare(switcher, "visible", false);
+            tabs.clear();
+            // Tab 1 is active (newest), Tab 3 was previous, Tab 0 and Tab 2 share a timestamp (tie-break by index).
+            tabs.append({ title: "Oldest A", url: "https://a.example/", icon: "", audible: false, muted: false, lastActiveAt: 100 });
+            tabs.append({ title: "Current Tab", url: "https://current.example/", icon: "", audible: false, muted: false, lastActiveAt: 500 });
+            tabs.append({ title: "Oldest B", url: "https://b.example/", icon: "", audible: false, muted: false, lastActiveAt: 100 });
+            tabs.append({ title: "Previous Tab", url: "https://prev.example/", icon: "", audible: false, muted: false, lastActiveAt: 400 });
+            switcher.currentIndex = 1;
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+
+            compare(switcher.matches.length, 4);
+            compare(switcher.matches[0].index, 1, "most recent tab is first");
+            compare(switcher.matches[1].index, 3, "previously active tab is second");
+            compare(switcher.matches[2].index, 0, "tie breaks by original tab index");
+            compare(switcher.matches[3].index, 2, "tie breaks by original tab index");
+            compare(switcher.selected, 1, "previously active tab is pre-selected for Ctrl+K, Enter ping-pong");
+
+            keyClick(Qt.Key_Return);
+            compare(host.activated, [3], "Enter immediately switches to the previously active tab");
+        }
+
+        function test_subsequence_fuzzy_match() {
+            switcher.close();
+            tryCompare(switcher, "visible", false);
+            tabs.clear();
+            tabs.append({ title: "GitHub Pull Requests", url: "https://github.com/org/repo/pulls", icon: "", audible: false, muted: false });
+            tabs.append({ title: "ghpr Docs", url: "https://docs.example.com/ghpr", icon: "", audible: false, muted: false });
+            tabs.append({ title: "Notes about ghpr", url: "https://notes.example.com/", icon: "", audible: false, muted: false });
+            tabs.append({ title: "Unrelated Page", url: "https://example.org/", icon: "", audible: false, muted: false });
+            switcher.currentIndex = 3;
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+
+            typeText("ghpr");
+            compare(switcher.matches.length, 3, "prefix, substring, and subsequence all match");
+            compare(switcher.matches[0].index, 1, "title prefix match ranks first");
+            compare(switcher.matches[1].index, 2, "substring match ranks second");
+            compare(switcher.matches[2].index, 0, "subsequence fuzzy match ranks third");
+
+            // Pure subsequence query with no substring match.
+            switcher.close();
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+            typeText("gprq");
+            compare(switcher.matches.length, 1, "subsequence matches GitHub Pull Requests");
+            compare(switcher.matches[0].index, 0);
+            keyClick(Qt.Key_Return);
+            compare(host.activated, [0]);
         }
 
         function test_shift_delete_closes_the_highlighted_tab_and_stays_open() {

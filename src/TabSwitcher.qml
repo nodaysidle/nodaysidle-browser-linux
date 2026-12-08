@@ -2,10 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Ctrl+K: find an open tab by its title or address and go to it. Every word typed has to
-// appear in the title or the address; tabs whose title starts with the first word come first,
-// the rest keep their order on the strip. Enter goes, Ctrl+W or Shift+Delete closes the
-// highlighted tab and keeps the list open, Escape (handled by the window) closes it.
+// Ctrl+K: find an open tab by its title or address and go to it. When tabs carry lastActiveAt
+// timestamps and the query is empty, rows are ordered most-recently-used first with the previous
+// tab pre-selected; otherwise strip order is kept. Non-empty queries rank title prefix matches,
+// then multi-word substring matches, then single-token subsequence fuzzy matches. Enter goes,
+// Ctrl+W or Shift+Delete closes the highlighted tab and keeps the list open, Escape closes it.
 Popup {
     id: root
 
@@ -27,11 +28,35 @@ Popup {
     y: 56
     closePolicy: Popup.CloseOnPressOutside
 
+    function hasMruData() {
+        for (let i = 0; i < tabs.count; ++i) {
+            const ts = tabs.get(i).lastActiveAt;
+            if (typeof ts === "number" && ts > 0)
+                return true;
+        }
+        return false;
+    }
+
+    function isSubsequence(needle, haystack) {
+        let ni = 0;
+        const nlen = needle.length;
+        for (let hi = 0; hi < haystack.length && ni < nlen; ++hi) {
+            if (haystack.charCodeAt(hi) === needle.charCodeAt(ni))
+                ni++;
+        }
+        return ni === nlen;
+    }
+
     function openSwitcher() {
         query.text = "";
         refresh();
-        // With nothing typed the active tab is highlighted, so Down picks its neighbour.
-        selected = Math.max(0, matches.findIndex(m => m.index === currentIndex));
+        if (hasMruData() && matches.length > 1 && matches[0].index === currentIndex) {
+            // Ping-pong: Ctrl+K, Enter jumps straight to the previously active tab.
+            selected = 1;
+        } else {
+            // Without MRU timestamps, highlight the active tab so Down picks its neighbour.
+            selected = Math.max(0, matches.findIndex(m => m.index === currentIndex));
+        }
         open();
         query.forceActiveFocus();
         list.positionViewAtIndex(selected, ListView.Contain);
@@ -39,19 +64,63 @@ Popup {
 
     function refresh() {
         const words = query.text.toLowerCase().split(/\s+/).filter(w => w.length > 0);
-        const first = [];
-        const rest = [];
+        if (words.length === 0) {
+            const rows = [];
+            let hasMru = false;
+            for (let i = 0; i < tabs.count; ++i) {
+                const tab = tabs.get(i);
+                const ts = (typeof tab.lastActiveAt === "number" && tab.lastActiveAt > 0) ? tab.lastActiveAt : 0;
+                if (ts > 0)
+                    hasMru = true;
+                rows.push({
+                    index: i,
+                    title: tab.title || tab.url,
+                    url: tab.url,
+                    icon: tab.icon || "",
+                    audible: tab.audible === true,
+                    muted: tab.muted === true,
+                    lastActiveAt: ts
+                });
+            }
+            if (hasMru) {
+                rows.sort(function(a, b) {
+                    return (b.lastActiveAt - a.lastActiveAt) || (a.index - b.index);
+                });
+            }
+            matches = rows;
+            selected = Math.min(selected, Math.max(0, matches.length - 1));
+            return;
+        }
+
+        const prefix = [];
+        const substring = [];
+        const fuzzyTitle = [];
+        const fuzzyUrl = [];
+        const allowFuzzy = words.length === 1 && words[0].length >= 2;
+        const token = words[0];
+
         for (let i = 0; i < tabs.count; ++i) {
             const tab = tabs.get(i);
             const title = (tab.title || "").toLowerCase();
             const url = (tab.url || "").toLowerCase();
-            if (!words.every(w => title.includes(w) || url.includes(w)))
-                continue;
-            const row = { index: i, title: tab.title || tab.url, url: tab.url, icon: tab.icon || "",
-                          audible: tab.audible === true, muted: tab.muted === true };
-            (words.length > 0 && title.startsWith(words[0]) ? first : rest).push(row);
+            const row = {
+                index: i,
+                title: tab.title || tab.url,
+                url: tab.url,
+                icon: tab.icon || "",
+                audible: tab.audible === true,
+                muted: tab.muted === true
+            };
+            if (words.every(w => title.includes(w) || url.includes(w))) {
+                (title.startsWith(token) ? prefix : substring).push(row);
+            } else if (allowFuzzy) {
+                if (isSubsequence(token, title))
+                    fuzzyTitle.push(row);
+                else if (isSubsequence(token, url))
+                    fuzzyUrl.push(row);
+            }
         }
-        matches = first.concat(rest);
+        matches = prefix.concat(substring, fuzzyTitle, fuzzyUrl);
         selected = Math.min(selected, Math.max(0, matches.length - 1));
     }
 
@@ -117,7 +186,8 @@ Popup {
                 if (event.key === Qt.Key_Down || (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier))) {
                     root.move(1);
                     event.accepted = true;
-                } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab) {
+                } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
+                           || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
                     root.move(-1);
                     event.accepted = true;
                 } else if (event.key === Qt.Key_PageDown) {

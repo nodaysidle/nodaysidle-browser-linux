@@ -52,17 +52,21 @@
     const INTERACTIVE_DESCENDANT = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [onclick]';
 
     // Important declarations of the shadow tree's :host rule beat the page's, inline styles with
-    // !important included, so a page style cannot hide, move, shrink or clip the overlay.
+    // !important included, and UA [popover] defaults, so a page style cannot hide, move, shrink
+    // or clip the overlay.
     const SHADOW_CSS = [
         ':host {',
         '    all: initial !important;',
         '    position: fixed !important;',
-        '    inset: 0 auto auto 0 !important;',
-        '    width: 0 !important;',
-        '    height: 0 !important;',
+        '    inset: 0 !important;',
+        '    top: 0 !important;',
+        '    left: 0 !important;',
+        '    width: 100% !important;',
+        '    height: 100% !important;',
         '    margin: 0 !important;',
         '    padding: 0 !important;',
-        '    border: 0 none !important;',
+        '    border: 0 !important;',
+        '    background: transparent !important;',
         '    overflow: visible !important;',
         '    pointer-events: none !important;',
         '    z-index: 2147483647 !important;',
@@ -104,12 +108,16 @@
         '    color: #111111;',
         '    border: 1px solid #9a7b00;',
         '    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);',
-        '    will-change: transform;',
         '}',
         '.nd-hint.nd-newtab {',
         '    background: #7dd3fc;',
         '    color: #0a1929;',
         '    border-color: #0369a1;',
+        '}',
+        '.nd-hint.nd-yank {',
+        '    background: #6ee7b7;',
+        '    color: #052e16;',
+        '    border-color: #047857;',
         '}',
         '.nd-hint.nd-hidden {',
         '    display: none;',
@@ -122,13 +130,15 @@
     const HOST_STYLES = [
         ['all', 'initial'],
         ['position', 'fixed'],
+        ['inset', '0'],
         ['top', '0px'],
         ['left', '0px'],
-        ['width', '0px'],
-        ['height', '0px'],
+        ['width', '100%'],
+        ['height', '100%'],
         ['margin', '0px'],
         ['padding', '0px'],
         ['border', '0px none'],
+        ['background', 'transparent'],
         ['overflow', 'visible'],
         ['z-index', '2147483647'],
         ['pointer-events', 'none'],
@@ -141,6 +151,24 @@
         ['contain', 'none']
     ];
 
+    const INLINE_WRAP_TAGS = new Set(['A', 'LABEL', 'SPAN', 'EM', 'STRONG', 'B', 'I', 'CODE', 'SMALL']);
+
+    function normalizeMode(arg) {
+        if (typeof arg === 'string')
+            return (arg === 'newTab' || arg === 'yank') ? arg : 'open';
+        if (typeof arg === 'boolean')
+            return arg ? 'newTab' : 'open';
+        if (arg && typeof arg === 'object') {
+            if (typeof arg.mode === 'string')
+                return (arg.mode === 'newTab' || arg.mode === 'yank') ? arg.mode : 'open';
+            if (typeof arg.mode === 'boolean')
+                return arg.mode ? 'newTab' : 'open';
+            if (arg.newTab)
+                return 'newTab';
+        }
+        return 'open';
+    }
+
     // The element handed to the browser for a real click, kept for a script click if the
     // browser cannot deliver one.
     let pendingClick = null;
@@ -152,7 +180,7 @@
     function emptyState() {
         return {
             phase: 'off',
-            newTab: false,
+            mode: 'open',
             typed: '',
             hints: [],
             chosen: null,
@@ -172,22 +200,56 @@
         return doc.createElementNS(XHTML_NS, tag);
     }
 
-    function frameContentBox(frame, offsetX, offsetY) {
+    function getFrameInfo(frame, cache) {
+        if (cache) {
+            const cached = cache.get(frame);
+            if (cached !== undefined)
+                return cached;
+        }
         const r = frame.getBoundingClientRect();
-        const cs = frame.ownerDocument.defaultView.getComputedStyle(frame);
-        const bl = parseFloat(cs.borderLeftWidth) || 0;
-        const bt = parseFloat(cs.borderTopWidth) || 0;
-        const br = parseFloat(cs.borderRightWidth) || 0;
-        const bb = parseFloat(cs.borderBottomWidth) || 0;
-        const pl = parseFloat(cs.paddingLeft) || 0;
-        const pt = parseFloat(cs.paddingTop) || 0;
-        const pr = parseFloat(cs.paddingRight) || 0;
-        const pb = parseFloat(cs.paddingBottom) || 0;
+        const untransformed = Math.abs(r.width - frame.offsetWidth) <= 1 &&
+                              Math.abs(r.height - frame.offsetHeight) <= 1;
+        let box = null;
+        if (untransformed) {
+            const cs = frame.ownerDocument.defaultView.getComputedStyle(frame);
+            const bl = parseFloat(cs.borderLeftWidth) || 0;
+            const bt = parseFloat(cs.borderTopWidth) || 0;
+            const br = parseFloat(cs.borderRightWidth) || 0;
+            const bb = parseFloat(cs.borderBottomWidth) || 0;
+            const pl = parseFloat(cs.paddingLeft) || 0;
+            const pt = parseFloat(cs.paddingTop) || 0;
+            const pr = parseFloat(cs.paddingRight) || 0;
+            const pb = parseFloat(cs.paddingBottom) || 0;
+            box = {
+                left: r.left + bl + pl,
+                top: r.top + bt + pt,
+                right: r.right - br - pr,
+                bottom: r.bottom - bb - pb
+            };
+        }
+        const info = { untransformed: untransformed, box: box };
+        if (cache)
+            cache.set(frame, info);
+        return info;
+    }
+
+    function frameContentBox(frame, offsetX, offsetY, cache) {
+        const info = getFrameInfo(frame, cache);
+        const box = info.box;
+        if (!box) {
+            const r = frame.getBoundingClientRect();
+            return {
+                left: offsetX + r.left,
+                top: offsetY + r.top,
+                right: offsetX + r.right,
+                bottom: offsetY + r.bottom
+            };
+        }
         return {
-            left: offsetX + r.left + bl + pl,
-            top: offsetY + r.top + bt + pt,
-            right: offsetX + r.right - br - pr,
-            bottom: offsetY + r.bottom - bb - pb
+            left: offsetX + box.left,
+            top: offsetY + box.top,
+            right: offsetX + box.right,
+            bottom: offsetY + box.bottom
         };
     }
 
@@ -200,7 +262,7 @@
         };
     }
 
-    function frameGeometry(frameChain, vw, vh) {
+    function frameGeometry(frameChain, vw, vh, cache) {
         let offsetX = 0;
         let offsetY = 0;
         let clip = { left: 0, top: 0, right: vw, bottom: vh };
@@ -208,7 +270,7 @@
             const frame = frameChain[i];
             if (!frame.isConnected)
                 return null;
-            const box = frameContentBox(frame, offsetX, offsetY);
+            const box = frameContentBox(frame, offsetX, offsetY, cache);
             clip = intersectRect(clip, box);
             if (clip.right - clip.left < 1 || clip.bottom - clip.top < 1)
                 return null;
@@ -218,29 +280,26 @@
         return { offsetX: offsetX, offsetY: offsetY, clip: clip };
     }
 
-    function pickRect(el, offsetX, offsetY, clip) {
-        const rects = el.getClientRects();
-        for (let i = 0; i < rects.length; ++i) {
-            const r = rects[i];
-            if (r.width < 1 || r.height < 1)
-                continue;
-            const cl = Math.max(offsetX + r.left, clip.left);
-            const ct = Math.max(offsetY + r.top, clip.top);
-            const cr = Math.min(offsetX + r.right, clip.right);
-            const cb = Math.min(offsetY + r.bottom, clip.bottom);
-            if (cr - cl >= 1 && cb - ct >= 1)
-                return { left: cl, top: ct, right: cr, bottom: cb };
-        }
-        const br = el.getBoundingClientRect();
-        if (br.width < 1 || br.height < 1)
+    function clipRect(r, offsetX, offsetY, clip) {
+        if (r.width < 1 || r.height < 1)
             return null;
-        const cl = Math.max(offsetX + br.left, clip.left);
-        const ct = Math.max(offsetY + br.top, clip.top);
-        const cr = Math.min(offsetX + br.right, clip.right);
-        const cb = Math.min(offsetY + br.bottom, clip.bottom);
+        const cl = Math.max(offsetX + r.left, clip.left);
+        const ct = Math.max(offsetY + r.top, clip.top);
+        const cr = Math.min(offsetX + r.right, clip.right);
+        const cb = Math.min(offsetY + r.bottom, clip.bottom);
         if (cr - cl < 1 || cb - ct < 1)
             return null;
         return { left: cl, top: ct, right: cr, bottom: cb };
+    }
+
+    function pickRect(el, offsetX, offsetY, clip) {
+        const rects = el.getClientRects();
+        for (let i = 0; i < rects.length; ++i) {
+            const clipped = clipRect(rects[i], offsetX, offsetY, clip);
+            if (clipped)
+                return clipped;
+        }
+        return clipRect(el.getBoundingClientRect(), offsetX, offsetY, clip);
     }
 
     function isTabindexContainer(el, rect) {
@@ -268,9 +327,8 @@
     // A frame scaled by a CSS transform (its own or an ancestor's) maps points in a way the
     // offsets below do not follow: its border box differs from its layout size. offsetWidth is a
     // whole number, hence the tolerance.
-    function isUntransformedFrame(frame) {
-        const r = frame.getBoundingClientRect();
-        return Math.abs(r.width - frame.offsetWidth) <= 1 && Math.abs(r.height - frame.offsetHeight) <= 1;
+    function isUntransformedFrame(frame, cache) {
+        return getFrameInfo(frame, cache).untransformed;
     }
 
     function hitsElement(el, rectEl, hit) {
@@ -291,16 +349,16 @@
     // is checked: the top document must hit the first frame there, each frame's document the
     // next frame, and the last document el itself. A cover in any ancestor document (a sticky
     // header, a transparent cross-origin frame) fails it.
-    function hitsAt(el, rectEl, frameChain, x, y) {
+    function hitsAt(el, rectEl, frameChain, x, y, cache) {
         let offsetX = 0;
         let offsetY = 0;
         for (let i = 0; i < frameChain.length; ++i) {
             const frame = frameChain[i];
-            if (!frame.isConnected || !isUntransformedFrame(frame))
+            if (!frame.isConnected || !isUntransformedFrame(frame, cache))
                 return false;
             if (hitFrom(frame, x - offsetX, y - offsetY) !== frame)
                 return false;
-            const box = frameContentBox(frame, offsetX, offsetY);
+            const box = frameContentBox(frame, offsetX, offsetY, cache);
             offsetX = box.left;
             offsetY = box.top;
         }
@@ -309,14 +367,14 @@
 
     // The middle of the visible box, then a point just inside its top-left corner (a control
     // whose middle is under a small overlay can still be clicked at its corner).
-    function visiblePoint(el, rectEl, rect, frameChain) {
+    function visiblePoint(el, rectEl, rect, frameChain, cache) {
         const points = [
             [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2],
             [rect.left + Math.min(4, (rect.right - rect.left) / 2),
              rect.top + Math.min(4, (rect.bottom - rect.top) / 2)]
         ];
         for (let i = 0; i < points.length; ++i) {
-            if (hitsAt(el, rectEl, frameChain, points[i][0], points[i][1]))
+            if (hitsAt(el, rectEl, frameChain, points[i][0], points[i][1], cache))
                 return { x: points[i][0], y: points[i][1] };
         }
         return null;
@@ -335,7 +393,7 @@
             if (el.isContentEditable && el.parentElement && el.parentElement.isContentEditable)
                 continue;
 
-            // Fast viewport cull before any computed-style or hit-test work.
+            // Fast viewport cull before any visibility or hit-test work.
             let rectEl = el;
             let br = el.getBoundingClientRect();
             if ((br.width < 1 || br.height < 1) && el.tagName === 'A' && el.childElementCount > 0) {
@@ -345,29 +403,40 @@
                     rectEl = media;
                 }
             }
-            if (br.width < 1 || br.height < 1)
-                continue;
-            if (offsetX + br.right <= clip.left || offsetX + br.left >= clip.right ||
-                offsetY + br.bottom <= clip.top || offsetY + br.top >= clip.bottom)
+            const brClipped = clipRect(br, offsetX, offsetY, clip);
+            if (!brClipped)
                 continue;
 
-            if (typeof el.checkVisibility === 'function' &&
-                !el.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }))
-                continue;
-            const cs = win.getComputedStyle(el);
-            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' ||
-                cs.pointerEvents === 'none' || !(parseFloat(cs.opacity) > 0))
-                continue;
+            // checkVisibility covers display:none, visibility:hidden/collapse, opacity:0 and
+            // content-visibility; elementFromPoint below already skips pointer-events:none.
+            if (typeof el.checkVisibility === 'function') {
+                if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }))
+                    continue;
+            } else {
+                const cs = win.getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' ||
+                    cs.pointerEvents === 'none' || !(parseFloat(cs.opacity) > 0))
+                    continue;
+            }
 
-            const rect = pickRect(rectEl, offsetX, offsetY, clip);
+            const rectTag = rectEl.tagName ? rectEl.tagName.toUpperCase() : '';
+            const mayWrap = INLINE_WRAP_TAGS.has(rectTag);
+            let rect = (mayWrap && br.height > 24) ? pickRect(rectEl, offsetX, offsetY, clip) : brClipped;
             if (!rect)
                 continue;
             if (isTabindexContainer(el, rect))
                 continue;
             // Every candidate is hit-tested through its whole frame chain: a covered control
-            // gets no label.
-            if (!visiblePoint(el, rectEl, rect, frameChain))
-                continue;
+            // gets no label. For inline elements that used brClipped, retry with getClientRects()
+            // on a miss so wrapped multi-line links still match.
+            if (!visiblePoint(el, rectEl, rect, frameChain, ctx.frameCache)) {
+                if (!mayWrap || br.height > 24)
+                    continue;
+                const lineRect = pickRect(rectEl, offsetX, offsetY, clip);
+                if (!lineRect || !visiblePoint(el, rectEl, lineRect, frameChain, ctx.frameCache))
+                    continue;
+                rect = lineRect;
+            }
 
             ctx.seen.add(el);
             ctx.items.push({
@@ -405,7 +474,7 @@
             const fcs = win.getComputedStyle(frame);
             if (fcs.display === 'none' || fcs.visibility === 'hidden' || !(parseFloat(fcs.opacity) > 0))
                 continue;
-            if (!isUntransformedFrame(frame))
+            if (!isUntransformedFrame(frame, ctx.frameCache))
                 continue;
             let childDoc = null;
             let childWin = null;
@@ -418,7 +487,7 @@
             }
             if (!childDoc || !childWin || !childDoc.documentElement)
                 continue;
-            const box = frameContentBox(frame, offsetX, offsetY);
+            const box = frameContentBox(frame, offsetX, offsetY, ctx.frameCache);
             const childClip = intersectRect(clip, box);
             if (childClip.right - childClip.left < 1 || childClip.bottom - childClip.top < 1)
                 continue;
@@ -451,10 +520,19 @@
         return labels;
     }
 
-    function positionBadge(hint, left, top, hostRect, vw, vh) {
-        const x = Math.max(2, Math.min(vw - 28, left)) - hostRect.left;
-        const y = Math.max(2, Math.min(vh - 18, top)) - hostRect.top;
-        hint.badge.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+    function positionBadge(hint, left, top, offsetX, offsetY, vw, vh) {
+        const x = Math.round(Math.max(2, Math.min(vw - 28, left)) - offsetX);
+        const y = Math.round(Math.max(2, Math.min(vh - 18, top)) - offsetY);
+        hint.badge.style.left = x + 'px';
+        hint.badge.style.top = y + 'px';
+    }
+
+    function showHostPopover(host) {
+        try {
+            host.popover = 'manual';
+            if (typeof host.showPopover === 'function')
+                host.showPopover();
+        } catch (e) {}
     }
 
     function reposition() {
@@ -463,7 +541,18 @@
             return;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
-        const hostRect = state.host.getBoundingClientRect();
+        let hostLeft = 0;
+        let hostTop = 0;
+        let inTopLayer = false;
+        try {
+            inTopLayer = typeof state.host.matches === 'function' && state.host.matches(':popover-open');
+        } catch (e) {}
+        if (!inTopLayer) {
+            const hostRect = state.host.getBoundingClientRect();
+            hostLeft = hostRect.left;
+            hostTop = hostRect.top;
+        }
+        const frameCache = new Map();
         const updates = [];
         for (let i = 0; i < state.hints.length; ++i) {
             const h = state.hints[i];
@@ -473,7 +562,7 @@
                 updates.push({ hint: h, rect: null });
                 continue;
             }
-            const geom = frameGeometry(h.frameChain, vw, vh);
+            const geom = frameGeometry(h.frameChain, vw, vh, frameCache);
             const rect = geom ? pickRect(h.rectEl, geom.offsetX, geom.offsetY, geom.clip) : null;
             updates.push({ hint: h, rect: rect });
         }
@@ -486,7 +575,7 @@
             } else {
                 h.outOfView = false;
                 h.badge.classList.remove('nd-hidden');
-                positionBadge(h, r.left, r.top, hostRect, vw, vh);
+                positionBadge(h, r.left, r.top, hostLeft, hostTop, vw, vh);
             }
         }
     }
@@ -543,6 +632,7 @@
             state.reattached++;
             state.observer.disconnect();
             root.appendChild(host);
+            showHostPopover(host);
             state.observer.takeRecords();
             observeHost();
             scheduleReposition();
@@ -573,7 +663,8 @@
         const ctx = {
             items: [],
             seen: new Set(),
-            frameWindows: new Set()
+            frameWindows: new Set(),
+            frameCache: new Map()
         };
         collectFromRoot(document, document, window, 0, 0,
                         { left: 0, top: 0, right: vw, bottom: vh }, [], 0, ctx);
@@ -592,9 +683,9 @@
             return rowDiff !== 0 ? rowDiff : a.left - b.left;
         });
 
-        const newTab = !!(opts && opts.newTab);
-        const nonce = opts && typeof opts.nonce === 'string' ? opts.nonce : '';
-        const seq = opts && typeof opts.seq === 'number' ? opts.seq : 0;
+        const mode = normalizeMode(opts);
+        const nonce = opts && typeof opts === 'object' && typeof opts.nonce === 'string' ? opts.nonce : '';
+        const seq = opts && typeof opts === 'object' && typeof opts.seq === 'number' ? opts.seq : 0;
         const labels = makeLabels(items.length);
 
         const host = createEl(document, 'nd-hints-root');
@@ -617,40 +708,39 @@
             shadow.appendChild(styleEl);
         }
 
-        document.documentElement.appendChild(host);
-        const hostRect = host.getBoundingClientRect();
+        const badgeClass = mode === 'newTab' ? 'nd-hint nd-newtab'
+                         : (mode === 'yank' ? 'nd-hint nd-yank' : 'nd-hint');
         const frag = document.createDocumentFragment();
         const hints = new Array(items.length);
 
         for (let i = 0; i < items.length; ++i) {
             const item = items[i];
             const badge = createEl(document, 'span');
-            badge.className = newTab ? 'nd-hint nd-newtab' : 'nd-hint';
-            const typedSpan = createEl(document, 'span');
-            typedSpan.className = 'nd-typed';
-            const restSpan = createEl(document, 'span');
-            restSpan.textContent = labels[i];
-            badge.appendChild(typedSpan);
-            badge.appendChild(restSpan);
+            badge.className = badgeClass;
+            badge.textContent = labels[i];
             const hint = {
                 el: item.el,
                 rectEl: item.rectEl,
                 frameChain: item.frameChain,
                 label: labels[i],
                 badge: badge,
-                typedSpan: typedSpan,
-                restSpan: restSpan,
+                typedSpan: null,
+                restSpan: null,
                 matched: true,
                 outOfView: false
             };
-            positionBadge(hint, item.left, item.top, hostRect, vw, vh);
+            positionBadge(hint, item.left, item.top, 0, 0, vw, vh);
             frag.appendChild(badge);
             hints[i] = hint;
         }
         shadow.appendChild(frag);
+        // Single DOM write pass, promoted to the CSS Top Layer so page pointer-events:none
+        // covers cannot paint above the badges and no forced layout read follows insertion.
+        document.documentElement.appendChild(host);
+        showHostPopover(host);
 
         state.phase = 'active';
-        state.newTab = newTab;
+        state.mode = mode;
         state.typed = '';
         state.hints = hints;
         state.host = host;
@@ -681,14 +771,29 @@
 
     function applyFilter() {
         let remaining = 0;
+        const prefix = state.typed;
+        const prefixLen = prefix.length;
         for (let i = 0; i < state.hints.length; ++i) {
             const h = state.hints[i];
-            const match = h.label.startsWith(state.typed);
+            const match = prefixLen === 0 || h.label.startsWith(prefix);
             h.matched = match;
             if (match) {
                 remaining++;
-                h.typedSpan.textContent = state.typed;
-                h.restSpan.textContent = h.label.slice(state.typed.length);
+                if (prefixLen > 0) {
+                    if (!h.typedSpan) {
+                        h.badge.textContent = '';
+                        h.typedSpan = createEl(document, 'span');
+                        h.typedSpan.className = 'nd-typed';
+                        h.restSpan = createEl(document, 'span');
+                        h.badge.appendChild(h.typedSpan);
+                        h.badge.appendChild(h.restSpan);
+                    }
+                    h.typedSpan.textContent = prefix;
+                    h.restSpan.textContent = h.label.slice(prefixLen);
+                } else if (h.typedSpan) {
+                    h.typedSpan.textContent = '';
+                    h.restSpan.textContent = h.label;
+                }
                 if (!h.outOfView)
                     h.badge.classList.remove('nd-hidden');
             } else {
@@ -736,19 +841,30 @@
         }
     }
 
+    function isAllowedHintUrl(url) {
+        if (!url)
+            return false;
+        if (/^https?:\/\//i.test(url))
+            return true;
+        if (/^file:\/\//i.test(url) && /^file:\/\//i.test(window.location.href || ''))
+            return true;
+        return false;
+    }
+
     // The point to click, in the top document's viewport (CSS pixels), measured now: the middle
     // (or the top-left corner) of the element's visible box, kept only if a click there would
     // reach the element through every frame. Otherwise the reason it cannot be clicked.
     function clickPoint(hint) {
         if (!hint.el.isConnected || !hint.rectEl.isConnected)
             return { refuse: 'gone' };
-        const geom = frameGeometry(hint.frameChain, window.innerWidth, window.innerHeight);
+        const frameCache = new Map();
+        const geom = frameGeometry(hint.frameChain, window.innerWidth, window.innerHeight, frameCache);
         if (!geom)
             return { refuse: 'offscreen' };
         const rect = pickRect(hint.rectEl, geom.offsetX, geom.offsetY, geom.clip);
         if (!rect)
             return { refuse: 'offscreen' };
-        const point = visiblePoint(hint.el, hint.rectEl, rect, hint.frameChain);
+        const point = visiblePoint(hint.el, hint.rectEl, rect, hint.frameChain, frameCache);
         if (!point)
             return { refuse: 'covered' };
         return point;
@@ -771,13 +887,22 @@
         state.clickTimer = setTimeout(done, CLEAR_AFTER_CLICK_MS);
     }
 
-    function activateHint(hint, newTab) {
+    function activateHint(hint, modeOrNewTab) {
         const el = hint.el;
         if (!el || !el.isConnected) {
             clear();
             return { status: 'refused', reason: 'gone' };
         }
-        if (newTab) {
+        // Checked now, not when the label was drawn, across every mode (open, newTab, yank):
+        // the page may have moved or covered it. A control that cannot be reached is refused;
+        // it is never opened, yanked or script-clicked instead.
+        const point = clickPoint(hint);
+        if (point.refuse) {
+            clear();
+            return { status: 'refused', reason: point.refuse };
+        }
+        const mode = normalizeMode(modeOrNewTab);
+        if (mode === 'newTab') {
             const anchor = findAnchor(el);
             if (anchor) {
                 clear();
@@ -790,12 +915,15 @@
                 return { status: 'ignored' };
             }
         }
-        // Checked now, not when the label was drawn: the page may have moved or covered it.
-        // A control that cannot be reached is refused; it is never script-clicked instead.
-        const point = clickPoint(hint);
-        if (point.refuse) {
+        if (mode === 'yank') {
             clear();
-            return { status: 'refused', reason: point.refuse };
+            const anchor = findAnchor(el);
+            if (!anchor)
+                return { status: 'noUrl' };
+            const url = resolveHref(anchor);
+            if (isAllowedHintUrl(url))
+                return { status: 'yankUrl', url: url };
+            return { status: 'noUrl' };
         }
         const win = el.ownerDocument && el.ownerDocument.defaultView;
         if (isTextInput(el)) {
@@ -833,7 +961,7 @@
     function commit() {
         if (state.phase !== 'chosen' || !state.chosen)
             return { status: 'inactive' };
-        return activateHint(state.chosen, state.newTab);
+        return activateHint(state.chosen, state.mode);
     }
 
     function key(ch) {

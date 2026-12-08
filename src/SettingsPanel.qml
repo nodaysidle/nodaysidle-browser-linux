@@ -22,14 +22,29 @@ Rectangle {
         customField.text = prefs.customSearch;
         // The chosen engine takes the keyboard, as in any radio group (the custom field when the
         // custom address is in use); arrows move the choice and Tab walks on.
+        let target = customField;
         const engines = prefs.searchEngines;
         for (let i = 0; i < engines.length; ++i) {
             if (engines[i].id === prefs.searchEngine) {
-                engineRepeater.itemAt(i).forceActiveFocus();
-                return;
+                const item = engineRepeater.itemAt(i);
+                if (item)
+                    target = item;
+                break;
             }
         }
-        customField.forceActiveFocus();
+        target.forceActiveFocus();
+        // Focusing before the panel's first layout pass can make PanelScroller scroll down while
+        // its height is still 0; pin the scroll offset to the top so the heading is never clipped.
+        scroller.contentY = 0;
+        Qt.callLater(function() {
+            if (root.visible)
+                scroller.contentY = 0;
+        });
+    }
+
+    onVisibleChanged: {
+        if (visible)
+            scroller.contentY = 0;
     }
 
     function handleEscape() {
@@ -55,7 +70,8 @@ Rectangle {
         signal toggled(bool on)
 
         Layout.fillWidth: true
-        implicitHeight: toggleText.implicitHeight + 16
+        implicitHeight: toggleText.implicitHeight + 12
+        Layout.minimumHeight: implicitHeight
         radius: root.cornerRadius
         color: toggleArea.containsMouse ? Qt.alpha(theme.text, 0.06) : "transparent"
         border.color: activeFocus ? theme.focusRing : "transparent"
@@ -158,7 +174,7 @@ Rectangle {
         parent: scroller.contentItem
         width: scroller.width
         height: scroller.contentHeight
-        spacing: 6
+        spacing: 4
 
         RowLayout {
             Layout.fillWidth: true
@@ -184,6 +200,7 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
+            Layout.minimumHeight: implicitHeight
             text: "Used for words typed in the address bar or on the start page."
             color: theme.mutedText
             font.pixelSize: 11
@@ -201,7 +218,7 @@ Rectangle {
                 readonly property bool chosen: prefs.searchEngine === modelData.id
 
                 Layout.fillWidth: true
-                implicitHeight: 30
+                implicitHeight: 28
                 radius: root.cornerRadius
                 color: engineArea.containsMouse ? Qt.alpha(theme.text, 0.06) : "transparent"
                 border.color: activeFocus ? theme.focusRing : "transparent"
@@ -300,6 +317,7 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
+            Layout.minimumHeight: implicitHeight
             visible: root.customError.length > 0
             text: root.customError
             textFormat: Text.PlainText
@@ -337,6 +355,7 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
+            Layout.minimumHeight: implicitHeight
             text: adBlocker.listFiles > 0
                   ? adBlocker.listFiles + (adBlocker.listFiles === 1 ? " filter list, " : " filter lists, ")
                     + adBlocker.listDomains.toLocaleString(Qt.locale(), "f", 0) + " domains, plus the built-in list."
@@ -357,7 +376,9 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
-            Layout.topMargin: 8
+            Layout.topMargin: 6
+            Layout.minimumHeight: implicitHeight
+            bottomPadding: 2
             text: prefs.privateSession ? "Private window: changes last until it closes, and settings.json is not changed" : "Saved in " + prefs.path
             textFormat: Text.PlainText
             color: theme.mutedText

@@ -162,6 +162,15 @@
 
     let lastKey = '';
     let lastAt = 0;
+    // Held only in this isolated ApplicationWorld closure so plaintext credentials are never
+    // written to console.log; the browser pulls and clears it once on save-ready.
+    let pendingSave = null;
+
+    window.__ndTakePendingSave = function () {
+        const p = pendingSave;
+        pendingSave = null;
+        return p;
+    };
 
     function report(pw) {
         if (!pw.value)
@@ -173,7 +182,10 @@
             return;
         lastKey = key;
         lastAt = Date.now();
-        send({ t: 'save', user: user, pass: pw.value });
+        const origin = location.origin;
+        const entry = { user: user, pass: pw.value, origin: origin };
+        pendingSave = entry;
+        send({ t: 'save-ready', o: origin });
         // A form that stays on screen means the sign-in did not go through.
         let ticks = 0;
         const timer = setInterval(() => {
@@ -182,6 +194,8 @@
                 send({ t: 'gone' });
             } else if (++ticks > 25) {
                 clearInterval(timer);
+                if (pendingSave === entry)
+                    pendingSave = null;
                 send({ t: 'stuck' });
             }
         }, 400);
