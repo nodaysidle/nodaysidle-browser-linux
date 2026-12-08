@@ -238,23 +238,22 @@ competitor research is committed as `docs/research/competition-2026-12.md`.
   wrong.
 - Replies to this owner start with `ALAN`.
 
-## Clean state (as the previous sessions left it)
+## Clean state (after the release, 2026-12-08)
 
-- **Processes:** no test browsers, headless seats, fixture servers or test keyrings were
-  running when this session started (checked 2026-12-08).
-- **Left in `/tmp`:** five sets of validate caches, `/tmp/nds-browser-{validate,checks,qmltests}-<hash>`,
-  one per source path that ran `scripts/validate.sh`. They are safe to delete; validate
-  rebuilds them.
+- **Processes:** no test browser, headless seat, fixture server or test keyring is running
+  (checked by executable path after the last evaluator stopped), and ports 19401 to 19460
+  are free.
+- **`/tmp`:** the validate caches `/tmp/nds-browser-{validate,checks,qmltests}-<hash>` were
+  deleted; `scripts/validate.sh` rebuilds them.
 - **Not touched, not ours:**
-  - a Playwright driver under `kurekizmo/.venv`, part of the owner's Kurek daemon, running
-    since 2026-12-06;
+  - a Playwright driver under `kurekizmo/.venv`, part of the owner's Kurek daemon;
   - `/tmp/swarm.LjfI`, `/tmp/swarm.LKQM` and `/tmp/swarm.PyIP`, from sessions of 12-04 and
     12-05.
-- **Removed:**
-  - every worktree and its branch (`f07-clear-site-data`, `f08-settings-panel`,
-    `f09-link-hints`, `f10-private-window`, `f09-repair1`); their work is on this branch;
-  - the scratch builds;
-  - the seat state in `/run/user/1000/nds-*`.
+- **Still there:** two merged worktrees, `.claude/worktrees/agent-ac798778218163060` and
+  `.claude/worktrees/agent-a20381df88fc50868`, with their branches; the owner's session had
+  its working directory in the second, so neither was removed (see "Left to do").
+- **In the checkout, uncommitted and never to be committed:** the `.claude/agents/*`
+  deletions, `.claude/settings.json` and `opencode.json`, all older than this session.
 - **Kept:** `artifacts/` (gitignored), which holds every evaluation's evidence.
 - **History:** `HANDOFF.2026-12-03.prev.md` holds the earlier audits' tables. The 2026-12-02
   audit's own text (its L2, L3 and Batch 6) was never committed anywhere; L2 and L3 were
