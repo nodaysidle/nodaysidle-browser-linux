@@ -747,6 +747,72 @@ void adblockChecks() {
 
 // --- Clear site data: what one "site" covers -------------------------------------------
 
+// A Chromium Cookies file with the given (host_key, name) rows, all live and persistent.
+void writeCookieFixture(const QString &dbPath, const QList<QPair<QString, QString>> &rows) {
+    constexpr qint64 chromiumEpochOffsetUs = 11644473600000000LL;
+    const qint64 futureUs = QDateTime::currentMSecsSinceEpoch() * 1000LL + chromiumEpochOffsetUs + 3600LL * 1000000LL;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "nds-checks-cookie-fixture");
+        db.setDatabaseName(dbPath);
+        check(db.open(), "open cookie fixture " + dbPath);
+        QSqlQuery q(db);
+        check(q.exec("CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, "
+                     "is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, expires_utc INTEGER NOT NULL, "
+                     "has_expires INTEGER NOT NULL, is_persistent INTEGER NOT NULL, top_frame_site_key TEXT NOT NULL DEFAULT '')"),
+              "create cookie fixture table");
+        for (const auto &[host, name] : rows) {
+            q.prepare("INSERT INTO cookies(host_key, name, path, is_secure, is_httponly, expires_utc, has_expires, is_persistent) "
+                      "VALUES(?,?,'/',1,0,?,1,1)");
+            q.addBindValue(host);
+            q.addBindValue(name);
+            q.addBindValue(futureUs);
+            check(q.exec(), "insert fixture cookie " + name);
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("nds-checks-cookie-fixture");
+}
+
+// An IDN site is one site in either spelling. Chromium stores cookie hosts in ASCII
+// (punycode) while QUrl::host() gives Unicode for both spellings in Qt 6.
+void idnSiteChecks() {
+    const QString unicode = QString::fromUtf8("m\xC3\xBCnchen.de");
+    const QString ace = "xn--mnchen-3ya.de";
+    QTemporaryDir dir;
+    check(dir.isValid(), "temp dir for the IDN Cookies fixture");
+    writeCookieFixture(dir.filePath("Cookies"), {{"." + ace, "root"}, {"www." + ace, "www"}, {"other.example", "other"}});
+    SiteData sites(nullptr);
+    check(sites.loadPersistedCookies(dir.filePath("Cookies")) == 3, "IDN fixture cookies loaded");
+
+    const QString siteU = sites.siteFor("https://" + unicode + "/");
+    const QString siteA = sites.siteFor("https://" + ace + "/");
+    checkEq(siteU, siteA, "both spellings of an IDN address are one site");
+    checkEq(sites.siteFor("https://shop." + unicode + "/a"), siteA, "a subdomain of an IDN site is that site");
+    checkEq(siteU, unicode, "the site reads as the person typed it");
+    for (const QString &site : {unicode, ace, siteU}) {
+        check(sites.cookieCount(site) == 2, QString("cookies stored in punycode count for %1, got %2").arg(site).arg(sites.cookieCount(site)));
+        check(sites.inSite("https://www." + unicode + "/", site), "a Unicode address is in " + site);
+        check(sites.inSite("https://www." + ace + "/", site), "a punycode address is in " + site);
+        check(sites.inSite("shop." + ace, site) && sites.inSite("shop." + unicode, site), "both spellings of a bare host are in " + site);
+        check(!sites.inSite("https://other.example/", site), "another site is not in " + site);
+    }
+    const QStringList origins = sites.storageOrigins(siteU, {"https://www." + unicode + "/page", "https://shop." + ace + "/"});
+    for (const char *want : {"https://xn--mnchen-3ya.de", "http://xn--mnchen-3ya.de", "https://www.xn--mnchen-3ya.de",
+                             "https://shop.xn--mnchen-3ya.de"})
+        check(origins.contains(want), QString("IDN storage origin %1 listed (got %2)").arg(want, origins.join(' ')));
+    bool allAscii = true;
+    for (const QString &origin : origins) {
+        const QUrl url(origin);
+        if (!url.isValid() || url.toString(QUrl::FullyEncoded) != origin || url.path() != ""
+            || std::any_of(origin.cbegin(), origin.cend(), [](QChar c) { return c.unicode() > 0x7f; }))
+            allAscii = false;
+    }
+    check(allAscii && origins.size() == QSet<QString>(origins.cbegin(), origins.cend()).size(),
+          "IDN storage origins are valid ASCII origins, each listed once: " + origins.join(' '));
+    // Without a cookie store nothing is cleared, and the count stays as it was.
+    check(sites.clearSite(siteU) == 0 && sites.cookieCount(siteU) == 2, "without a profile clearSite deletes nothing");
+}
+
 void siteDataChecks() {
     SiteData sites(nullptr);
     const QList<QPair<const char *, const char *>> siteOf = {
@@ -868,6 +934,8 @@ void siteDataChecks() {
     SiteData noSession(nullptr);
     check(noSession.loadPersistedCookies(dbPath, false) == 7 && noSession.cookieCount("site.example") == 6,
           "session cookies skipped when restoreSessionCookies is false");
+
+    idnSiteChecks();
 }
 
 // --- HTTPS-only ----------------------------------------------------------------------

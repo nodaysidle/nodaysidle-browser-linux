@@ -37,14 +37,16 @@ public:
     explicit SiteData(QQuickWebEngineProfile *profile, QObject *parent = nullptr);
     ~SiteData() override;
 
-    // The site an http(s) address belongs to; empty for any other address.
+    // The site an http(s) address belongs to; empty for any other address. An IDN site comes
+    // back as people read it ("münchen.de"). Every method that takes a site accepts it in
+    // either spelling and compares in punycode, the form Chromium stores cookie hosts in.
     Q_INVOKABLE QString siteFor(const QString &url) const;
     // Whether an address (or a bare host) is the site or one of its subdomains.
     Q_INVOKABLE bool inSite(const QString &urlOrHost, const QString &site) const;
     // Cookies stored for the site, counting every subdomain.
     Q_INVOKABLE int cookieCount(const QString &site) const;
     // Origins whose page storage a clear should reach: the site and www, the hosts its cookies
-    // name, and the origins of the given open addresses that are in the site.
+    // name, and the origins of the given open addresses that are in the site. Always ASCII.
     Q_INVOKABLE QStringList storageOrigins(const QString &site, const QStringList &openUrls) const;
     // Deletes the site's cookies and resets the permissions given to it; returns the cookies
     // deleted.
@@ -53,6 +55,7 @@ public:
     int loadPersistedCookies(const QString &dbPath, bool restoreSessionCookies = true);
 
     QString registrableDomain(const QString &host) const;
+    // The host of an address or of a bare host[:port], lower-cased and in punycode.
     static QString hostOf(const QString &urlOrHost);
 
 signals:
@@ -61,6 +64,9 @@ signals:
 private:
     static QString key(const QNetworkCookie &cookie);
     static QString cookieHost(const QNetworkCookie &cookie);
+    // A site as given by a caller, in the punycode form the comparisons use.
+    static QString siteKey(const QString &site);
+    QList<QNetworkCookie> cookiesInSite(const QString &key) const;
     static bool hostInSite(const QString &host, const QString &site, bool subdomains);
     bool hasSubdomains(const QString &site) const;
 

@@ -16,6 +16,22 @@
 #include <QWebEnginePermission>
 #include <algorithm>
 
+namespace {
+
+// The ASCII (punycode) spelling of a host, which is how Chromium stores cookie hosts:
+// "münchen.de" and "xn--mnchen-3ya.de" are one name. IP literals and plain ASCII names are
+// only lower-cased; a name QUrl cannot convert is left as it is.
+QString asciiHost(const QString &host) {
+    const QString lower = host.toLower();
+    const bool ascii = std::all_of(lower.cbegin(), lower.cend(), [](QChar c) { return c.unicode() < 0x80; });
+    if (ascii || lower.isEmpty() || !QHostAddress(lower).isNull())
+        return lower;
+    const QByteArray ace = QUrl::toAce(lower);
+    return ace.isEmpty() ? lower : QString::fromLatin1(ace);
+}
+
+}  // namespace
+
 bool SuffixProbe::isPublicSuffix(const QString &domain) const {
     const QUrl url(QStringLiteral("https://probe.") + domain + QLatin1Char('/'));
     // The cookie's domain must be spelled as the URL's host is, and QUrl shows an IDN in
@@ -179,7 +195,7 @@ QString SiteData::cookieHost(const QNetworkCookie &cookie) {
         host.remove(0, 1);
     if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']')))
         host = host.mid(1, host.size() - 2);
-    return host;
+    return asciiHost(host);
 }
 
 QString SiteData::hostOf(const QString &urlOrHost) {
@@ -193,7 +209,8 @@ QString SiteData::hostOf(const QString &urlOrHost) {
         const QString scheme = url.scheme().toLower();
         if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
             return {};
-        host = url.host();
+        // host() would give an IDN in Unicode; cookies name it in punycode.
+        host = url.host(QUrl::FullyEncoded);
     } else if (input.startsWith(QLatin1Char('['))) {
         // Bracketed IPv6 literal with optional :port ("[::1]", "[::1]:8080").
         const qsizetype close = input.indexOf(QLatin1Char(']'));
@@ -234,10 +251,9 @@ QString SiteData::hostOf(const QString &urlOrHost) {
             host = input;
         }
     }
-    host = host.toLower();
     while (host.endsWith(QLatin1Char('.')))
         host.chop(1);
-    return host;
+    return asciiHost(host);
 }
 
 QString SiteData::registrableDomain(const QString &host) const {
@@ -259,7 +275,23 @@ QString SiteData::registrableDomain(const QString &host) const {
 }
 
 QString SiteData::siteFor(const QString &url) const {
-    return registrableDomain(hostOf(url));
+    // Worked out in punycode and handed back as people read it ("münchen.de"); every method
+    // that takes a site accepts either spelling.
+    const QString site = registrableDomain(hostOf(url));
+    return QHostAddress(site).isNull() ? QUrl::fromAce(site.toLatin1()) : site;
+}
+
+QString SiteData::siteKey(const QString &site) {
+    return hostOf(site);
+}
+
+QList<QNetworkCookie> SiteData::cookiesInSite(const QString &key) const {
+    const bool subdomains = hasSubdomains(key);
+    QList<QNetworkCookie> found;
+    for (const QNetworkCookie &cookie : m_cookies)
+        if (hostInSite(cookieHost(cookie), key, subdomains))
+            found.append(cookie);
+    return found;
 }
 
 bool SiteData::hasSubdomains(const QString &site) const {
@@ -272,19 +304,18 @@ bool SiteData::hostInSite(const QString &host, const QString &site, bool subdoma
 }
 
 bool SiteData::inSite(const QString &urlOrHost, const QString &site) const {
-    return hostInSite(hostOf(urlOrHost), site, hasSubdomains(site));
+    const QString key = siteKey(site);
+    return hostInSite(hostOf(urlOrHost), key, hasSubdomains(key));
 }
 
 int SiteData::cookieCount(const QString &site) const {
-    const bool subdomains = hasSubdomains(site);
-    int count = 0;
-    for (const QNetworkCookie &cookie : m_cookies)
-        if (hostInSite(cookieHost(cookie), site, subdomains))
-            ++count;
-    return count;
+    const QString key = siteKey(site);
+    return key.isEmpty() ? 0 : int(cookiesInSite(key).size());
 }
 
-QStringList SiteData::storageOrigins(const QString &site, const QStringList &openUrls) const {
+QStringList SiteData::storageOrigins(const QString &siteName, const QStringList &openUrls) const {
+    // In punycode, so each origin is ASCII and listed once whichever spelling came in.
+    const QString site = siteKey(siteName);
     if (site.isEmpty())
         return {};
     QStringList origins;
@@ -299,7 +330,7 @@ QStringList SiteData::storageOrigins(const QString &site, const QStringList &ope
         const QUrl url(open);
         if ((url.scheme() == "http" || url.scheme() == "https") && inSite(open, site))
             add(url.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)
-                    .toString());
+                    .toString(QUrl::FullyEncoded));
     }
     // Storage is per origin, and http and https are two origins of one host: an http page
     // (HTTPS-only off, "Continue over HTTP", a local name) keeps its own storage.
@@ -322,14 +353,12 @@ QStringList SiteData::storageOrigins(const QString &site, const QStringList &ope
     return origins;
 }
 
-int SiteData::clearSite(const QString &site) {
+int SiteData::clearSite(const QString &siteName) {
+    const QString site = siteKey(siteName);
     if (site.isEmpty() || !m_store)
         return 0;
-    const bool subdomains = hasSubdomains(site);
-    QList<QNetworkCookie> doomed;
-    for (const QNetworkCookie &cookie : std::as_const(m_cookies))
-        if (hostInSite(cookieHost(cookie), site, subdomains))
-            doomed.append(cookie);
+    // The same cookies cookieCount() counts.
+    const QList<QNetworkCookie> doomed = cookiesInSite(site);
     for (const QNetworkCookie &cookie : std::as_const(doomed)) {
         m_cookies.remove(key(cookie));
         m_store->deleteCookie(cookie);
