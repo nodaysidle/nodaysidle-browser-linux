@@ -8,7 +8,10 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHostAddress>
+#include <QThread>
+#include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
+#include <utility>
 
 namespace {
 
@@ -388,15 +391,40 @@ void AdBlocker::reloadLists() {
     auto *watcher = new QFutureWatcher<std::shared_ptr<const BlockRules>>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation] {
         watcher->deleteLater();
-        if (generation != m_loadGeneration.load())
-            return;  // a newer reload is on its way
-        {
-            QMutexLocker locker(&m_rulesMutex);
-            m_rules = watcher->result();
+        std::shared_ptr<const BlockRules> loaded = watcher->result();
+        // The future keeps its own reference; drop it so the set's last owner is the one
+        // that frees it, never the watcher's deleteLater on this thread.
+        watcher->setFuture(QFuture<std::shared_ptr<const BlockRules>>());
+        if (generation != m_loadGeneration.load()) {
+            releaseOffThread(std::move(loaded));  // a newer reload is on its way
+            return;
         }
-        emit rulesChanged();
+        swapRules(std::move(loaded));
     });
     watcher->setFuture(QtConcurrent::run(&BlockRules::load, m_listsDirectory));
+}
+
+void AdBlocker::releaseOffThread(std::shared_ptr<const BlockRules> rules) {
+    if (!rules)
+        return;
+    // Freeing 300,000 domains takes tens of milliseconds. A request still matching against
+    // the old set holds a reference for microseconds; waiting it out here keeps the free off
+    // the IO thread as well as off this one.
+    QThreadPool::globalInstance()->start([rules = std::move(rules)]() mutable {
+        while (rules.use_count() > 1)
+            QThread::usleep(200);
+        rules.reset();
+    });
+}
+
+void AdBlocker::swapRules(std::shared_ptr<const BlockRules> next) {
+    std::shared_ptr<const BlockRules> previous;
+    {
+        QMutexLocker locker(&m_rulesMutex);
+        previous = std::exchange(m_rules, std::move(next));
+    }
+    releaseOffThread(std::move(previous));
+    emit rulesChanged();
 }
 
 void AdBlocker::waitForLists() {

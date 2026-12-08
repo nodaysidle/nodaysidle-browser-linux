@@ -17,6 +17,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QMap>
 #include <QFile>
@@ -38,6 +39,8 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
@@ -972,6 +975,89 @@ void adblockChecks() {
     checkEq(blocker.matchedDomain("a.tracker.eight"), "tracker.eight", "a list in the folder is used");
     checkEq(blocker.matchedDomain("doubleclick.net"), "doubleclick.net", "the built-in core stays on");
     check(blocker.listFiles() == 1, QString("one list file counted, got %1").arg(blocker.listFiles()));
+}
+
+// F12 C07: a reload swaps the rule set while requests are being matched on other threads.
+// The GUI thread only exchanges a pointer; the old set is freed on a pool thread.
+std::shared_ptr<const BlockRules> generatedRules(int domains, const QByteArray &tag) {
+    auto rules = std::make_shared<BlockRules>();
+    rules->blocked.reserve(domains + 2);
+    for (int i = 0; i < domains; ++i)
+        rules->blocked.insert("d" + QByteArray::number(i) + "." + tag + ".example");
+    rules->blocked.insert("always.example");
+    rules->blocked.insert(tag + ".only.example");
+    return rules;
+}
+
+void ruleSwapChecks() {
+    AdBlocker blocker;
+    blocker.swapRules(generatedRules(300000, "old"));
+    std::atomic<bool> stop{false};
+    std::atomic<int> wrong{0};
+    std::atomic<long long> matched{0};
+    std::atomic<qint64> slowestNs{0};
+    QList<QThread *> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads << QThread::create([&] {
+            bool seenNew = false;
+            QElapsedTimer call;
+            while (!stop.load()) {
+                call.start();
+                const QString always = blocker.matchedDomain("x.always.example");
+                const QString never = blocker.matchedDomain("never.example");
+                const QString newOnly = blocker.matchedDomain("new.only.example");
+                const QString oldOnly = blocker.matchedDomain("old.only.example");
+                const qint64 took = call.nsecsElapsed();
+                qint64 slowest = slowestNs.load();
+                while (took > slowest && !slowestNs.compare_exchange_weak(slowest, took)) {}
+                if (always != "always.example" || !never.isEmpty())
+                    ++wrong;
+                // Each answer comes from one whole set, and once the new set has answered the
+                // old one never answers again (newOnly is asked first, so both at once is torn).
+                if ((!newOnly.isEmpty() && !oldOnly.isEmpty()) || (seenNew && (newOnly.isEmpty() || !oldOnly.isEmpty())))
+                    ++wrong;
+                seenNew = seenNew || !newOnly.isEmpty();
+                ++matched;
+            }
+        });
+        threads.last()->start();
+    }
+    while (matched.load() < 2000)
+        QThread::yieldCurrentThread();
+    auto next = generatedRules(300000, "new");
+    slowestNs = 0;
+    const long long before = matched.load();
+    QElapsedTimer timer;
+    timer.start();
+    blocker.swapRules(std::move(next));
+    const qint64 swapNs = timer.nsecsElapsed();
+    // Long enough for the old set to be freed while the threads keep matching.
+    QThreadPool::globalInstance()->waitForDone();
+    while (matched.load() < before + 2000)
+        QThread::yieldCurrentThread();
+    stop = true;
+    for (QThread *thread : threads) {
+        thread->wait();
+        delete thread;
+    }
+    check(wrong.load() == 0, QString("no wrong answer while the set is swapped, got %1").arg(wrong.load()));
+    check(swapNs < 2000000, QString("the GUI-thread part of a 300,000-domain swap is under 2 ms, took %1 us").arg(swapNs / 1000));
+    // Freeing the old set where a request is matched would stall that request for as long as
+    // the free takes (tens of milliseconds at this size).
+    check(slowestNs.load() < 15000000,
+          QString("no request waits on the old set being freed, slowest took %1 us").arg(slowestNs.load() / 1000));
+    checkEq(blocker.matchedDomain("d299999.new.example"), "d299999.new.example", "the new set is in place");
+    checkEq(blocker.matchedDomain("d1.old.example"), "", "the old set is gone");
+    if (qEnvironmentVariableIsSet("NDS_BENCH_SWAP")) {
+        auto alone = generatedRules(300000, "free");
+        QElapsedTimer freeTimer;
+        freeTimer.start();
+        alone.reset();
+        std::printf("bench-swap: GUI-thread swap %lld us; slowest request during the swap %lld us; "
+                    "freeing a 300,000-domain set where it is dropped %lld us\n",
+                    static_cast<long long>(swapNs / 1000), static_cast<long long>(slowestNs.load() / 1000),
+                    static_cast<long long>(freeTimer.nsecsElapsed() / 1000));
+    }
 }
 
 // --- Clear site data: what one "site" covers -------------------------------------------
@@ -2307,6 +2393,7 @@ int main(int argc, char **argv) {
     prefsChecks(dataDir);
     searchChecks(dataDir);
     adblockChecks();
+    ruleSwapChecks();
     httpsOnlyChecks();
     siteDataChecks();
     vaultChecks(dataDir);

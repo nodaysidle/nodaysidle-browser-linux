@@ -81,6 +81,9 @@ public:
     Q_INVOKABLE void reloadLists();
     // Waits for a running reload; for tests and startup ordering only.
     void waitForLists();
+    // Puts a new rule set in place. Requests already matching finish on the old set, which is
+    // freed on a pool thread once the last of them lets go.
+    void swapRules(std::shared_ptr<const BlockRules> next);
 
     Q_INVOKABLE bool isHostAllowed(const QString &urlOrHost) const;
     Q_INVOKABLE void toggleHostAllowed(const QString &urlOrHost);
@@ -134,6 +137,7 @@ signals:
 
 private:
     std::shared_ptr<const BlockRules> rules() const;
+    static void releaseOffThread(std::shared_ptr<const BlockRules> rules);
 
     QString m_listsDirectory;
     mutable QMutex m_rulesMutex;
