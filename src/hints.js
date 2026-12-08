@@ -86,6 +86,13 @@
         '    content-visibility: visible !important;',
         '    mix-blend-mode: normal !important;',
         '}',
+        // The host is a div, so a page's div::before / div::after rules (a clearfix, say) reach
+        // its pseudo-elements: none are drawn.
+        ':host::before, :host::after {',
+        '    all: initial !important;',
+        '    content: none !important;',
+        '    display: none !important;',
+        '}',
         '.nd-hint {',
         '    all: initial;',
         '    position: fixed;',
@@ -699,7 +706,11 @@
         const seq = opts && typeof opts === 'object' && typeof opts.seq === 'number' ? opts.seq : 0;
         const labels = makeLabels(items.length);
 
-        const host = createEl(document, 'nd-hints-root');
+        // A plain div, not a custom element: a page could define a custom element of any valid
+        // custom-element name before us, have our host upgraded with its own constructor and
+        // reach the closed shadow root (ElementInternals.shadowRoot) or make attachShadow throw.
+        // A div created without `is` can be neither upgraded nor customised.
+        const host = createEl(document, 'div');
         for (let i = 0; i < HOST_STYLES.length; ++i)
             host.style.setProperty(HOST_STYLES[i][0], HOST_STYLES[i][1], 'important');
 
