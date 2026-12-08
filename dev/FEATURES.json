@@ -81,14 +81,15 @@
     {
       "id": "F07",
       "title": "Clear site data",
-      "status": "in_progress",
+      "status": "done",
       "contract": "CONTRACT.md",
-      "code_revision": "0a736d4",
+      "code_revision": "e32c818",
       "evidence": [
         "artifacts/20261207_210523_2d475a1/eval/",
-        "artifacts/20261207_233807_0a736d4/eval/"
+        "artifacts/20261207_233807_0a736d4/eval/",
+        "artifacts/eval-f07-smoke-e32c818/REPORT.md"
       ],
-      "note": "Delete this site's cookies, permissions and storage from site info. Evaluation 1 (2d475a1) failed C03/C04 (sessionStorage survived) and found saved cookies invisible after a restart; repair round 1 reads them from Chromium's Cookies file and wipes the tab's sessionStorage on its next load. Repair cap reached (2 rounds), owner review. Evaluation of repair 2 on 0a736d4: C01–C14 pass as written; cookies, localStorage, IndexedDB, caches, service workers and permissions over https and http hold. Open: F1 a tab discarded at an earlier clear skips the sessionStorage wipe on later cross-site documents (stale storage on Back); F2 a window.open popup opened after the clear keeps stale storage; F3 cross-site iframes wipe each other and can restore old keys; F4 the marker key __nodaysidle_cleared is readable by pagehide/unload handlers; F5 a popup open at clear time keeps its storage. Clearing takes about 13.5 ms per origin (27.8 s for 2004 origins). Repair 3 (owner's \"finish the repaired browser\", 2026-12-08, past the cap after the three options were put to the owner): the sessionStorage wipe and its marker are removed and the claim narrowed; session storage lasts until the tab closes. Contract C15–C16."
+      "note": "Delete this site's cookies, permissions and storage from site info. Evaluation 1 (2d475a1) failed C03/C04 (sessionStorage survived) and found saved cookies invisible after a restart; repair round 1 reads them from Chromium's Cookies file and wipes the tab's sessionStorage on its next load. Repair cap reached (2 rounds), owner review. Evaluation of repair 2 on 0a736d4: C01–C14 pass as written; cookies, localStorage, IndexedDB, caches, service workers and permissions over https and http hold. Open: F1 a tab discarded at an earlier clear skips the sessionStorage wipe on later cross-site documents (stale storage on Back); F2 a window.open popup opened after the clear keeps stale storage; F3 cross-site iframes wipe each other and can restore old keys; F4 the marker key __nodaysidle_cleared is readable by pagehide/unload handlers; F5 a popup open at clear time keeps its storage. Clearing takes about 13.5 ms per origin (27.8 s for 2004 origins). Repair 3 (owner's \"finish the repaired browser\", 2026-12-08, past the cap after the three options were put to the owner): the sessionStorage wipe and its marker are removed and the claim narrowed; session storage lasts until the tab closes. Contract C15–C16. Independent evaluation of repair 3 on e32c818: PASS across C01–C09, C13, C15, C16, and the C07 runtime mutant (5/5 C02 mutants and cross-feature smoke also passed)."
     },
     {
       "id": "F08",

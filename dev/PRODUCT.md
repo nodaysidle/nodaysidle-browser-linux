@@ -39,8 +39,8 @@ It focuses on:
 
 Setup: `./bin/build` (qmake6 + make into `build/nodaysidle-browser`)
 Start: `./bin/run [URL]`
-Unit/Integration Checks: none automated in the Qt app; verify in the running app with a scratch `HOME`/`XDG_DATA_HOME` (see `.trail/learnings`)
-Release Validation: `bash scripts/validate.sh` (build, then qmllint)
+Unit/Integration Checks: `bash scripts/validate.sh` (out-of-tree build, qmllint, `tests/checks.cpp` window-less checks, and `tests/qml/` QML tests)
+Release Validation: `bash scripts/validate.sh` plus headless UI testing on a private Wayland seat (`scripts/ui-seat.sh`) with sealed test browsers (`scripts/ui-browser.sh`)
 Local Verification: `cd dev && ./harness status`
 
 ## Scope Boundary
