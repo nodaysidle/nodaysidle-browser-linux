@@ -1,23 +1,37 @@
 # HANDOFF: nodaysidle-browser-linux
 
-Date: 2026-12-08, rewritten the same day after six more commits landed. For the agent taking over. Read this file, then `AGENTS.md`, then
+Date: 2026-12-08, last rewritten that day during the `v0.6.0` release run. For the agent taking over. Read this file, then `AGENTS.md`, then
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
 ## Where things stand
 
-- **Branch:** `polish-2026-12-07`, HEAD `aba7e14` when this was written, about 41 commits past
+- **Branch:** `polish-2026-12-07`, HEAD `1888101` when this was written, 62 commits past
   `master` @ `9f2bcc9`. `master` equals `origin/master` and release `v0.5.0`, which is the
   version installed on the owner's machine (`pacman -Q nodaysidle-browser` says `0.5.0-1`).
-  **Nothing is pushed, released or installed.** Each needs the owner's explicit yes.
+- **The owner ordered `v0.6.0` on 2026-12-08**, in these words: "spin sonnet to help with this
+  task to finish it install it git commit + push it", then "yes make a release note and tag it
+  as the new version, but before that open the browser and check if everything works as it
+  supposed to work". So the order is: seat evaluation first, then notes, tag, push. Nothing is
+  pushed, tagged or installed until the evaluation is read and its failures are fixed.
 - **Goal (the owner's /goal, restated 2026-12-08):** a polished, production-ready release that
   beats what an Omarchy power user would otherwise pick (Helium, qutebrowser, Brave, Zen,
   Falkon, Chromium) on privacy by default, keyboard speed and reliability. The owner allows
   challenging existing rules and removing low-value code, and wants sub-agents used for the
   work.
-- **`bash scripts/validate.sh` is green at `aba7e14`:** out-of-tree build, `qmllint: clean`,
-  5294 window-less checks (4879 of them theme contrast pairs) and 21 QML tests.
-- **The goal is not reached.** See "Left to do".
+- **`bash scripts/validate.sh` is green at `1888101`:** out-of-tree build, `qmllint: clean`,
+  5468 window-less checks (4879 of them theme contrast pairs) and 40 QML tests.
+- **In flight when this was written** (if you take over mid-run, check each before acting):
+  - three independent evaluators on private seats `eval-hints`, `eval-data`, `eval-browse`,
+    testing a `git archive` build of `01e75eb`; reports land in
+    `artifacts/eval-f09-01e75eb/`, `artifacts/eval-data-01e75eb/` and
+    `artifacts/eval-browse-01e75eb/` as `REPORT.md`. `git diff 01e75eb..1888101 -- src/` is
+    one read-only accessor (`SiteData::siteCookies`), so their results hold for HEAD.
+  - a worker adding checks for `Backend::canOpenDownload` to `tests/checks.cpp`. **It mutates
+    `src/backend.cpp` temporarily in the main checkout.** Do not run `makepkg` or tag while
+    `git diff --stat -- src/` prints anything.
+  - uncommitted in the main checkout: `README.md` and `docs/releases/v0.6.0.md` (rewritten for
+    0.6.0; the README's package sizes are still the 0.5.0 figures), this file.
 
 ## The six commits after the previous handoff (`e32c818..aba7e14`)
 
@@ -85,37 +99,83 @@ cap (repair 1, then the "Wave 2" changes). The choices are the owner's: accept C
 on a seat without a GPU, order one more performance round, or hold F09. Do not reword the
 contract to get a PASS. `dev/FEATURES.json` keeps F09 `in_progress` until then.
 
-Draft release notes: `docs/releases/v0.6.0.md`. They and the README predate the six commits.
+Release notes: `docs/releases/v0.6.0.md`, rewritten for the whole branch on 2026-12-08 (uncommitted
+at the time of writing), with the README.
 
-## Review wave of 2026-12-08 (this session)
+## Review wave of 2026-12-08
 
-Five read-only scouts were started on `aba7e14`: a security audit, a QML correctness review, a
-test-gap survey, a performance review (hints C09, site clear, the request path, startup) and
-competitor research. Their findings and what was done about them are recorded below under
-"Review findings" once they land; if that section is missing, the wave was interrupted and
-must be run again.
+Five read-only scouts read the six commits at `aba7e14`: security, QML correctness, test gaps
+(with mutation testing), performance and competitor research. No critical or high finding.
+Their reports were kept only in a session scratchpad; what matters from them is below, and the
+competitor research is committed as `docs/research/competition-2026-12.md`.
+
+**Fixed and merged** (two implementers in worktrees; merges `01e75eb` and `1888101`):
+
+| Commit | Fix |
+|---|---|
+| `9cea1ad` | instance socket never falls back to `/tmp` (`src/launch.{h,cpp}` is new) |
+| `be8d707` | `--incognito`, `--private-window`, `--help`, `--version`. Omarchy's launcher probes `--help` for `MOZ_LOG` and passes `--incognito`; before this its private-browser key opened a normal window |
+| `5c9f835` | ad-block `@@` exceptions honour `~site` negations |
+| `dbb4509` | a list with a BOM keeps its first entry; a public-suffix-only line blocks nothing. Cost: a 500k-line hosts list parses in about 1.4 s, was 0.5 s, off the GUI thread |
+| `339c075` | a second history clear keeps the Undo backup |
+| `84ab4a3` | a backslash ends the host in `Backend::splitUrl` |
+| `f730e2b` | site clear finds an IDN site's cookies (compares in punycode) |
+| `8e1fc75` | masked password save is keyed by a per-run secret (`Vault::maskKey`, injected as `__ndMaskKey`) that no console line carries. The `// checks: begin/end` comments in `src/login.js` are how `tests/checks.cpp` finds the real masking code: keep them |
+| `9367f07` | 65 more checks (fill gate, vault store, imports, bangs, cookie loading); 35 of 36 mutants killed, the survivor is equivalent |
+| `0308c31` | download Retry only resumes, never navigates a tab |
+| `4d033c3` | download shelf shows a name's real ending (`src/safetext.js`); `Backend::canOpenDownload` withholds Open for files that can run code |
+| `c64f1cd` | site clear does not wait 3 s on an unloaded tab |
+| `fd9fdec` | a sign-in popup that closes itself hands its save offer to the opener's window |
+| `757efee` | Settings keeps the focused field in view; restored tabs get no MRU stamp; `Alt+Y` copies mail and phone links |
+| `f05728c` | the hint overlay host is a plain `div` (a page could pre-define `nd-hints-root`). Fixtures that matched the host by name must match `html > div` |
+| `4ad024d` | hints: popover shown before the badges are appended, badge shadow dropped |
+| `ec0aa00` | dead branches removed in link hints and site clearing |
+
+**Found and not fixed:**
+
+- A site clear leaves the service workers of origins whose only tabs are unloaded or not yet
+  restored. The release notes say so under "Known limits".
+- The clearing page may leave an empty storage bucket and OPFS directory per origin (measured
+  in stock Chromium 159, not in the app).
+- Address-bar suggestions cost about 6 ms per keystroke over 5,000 history entries (a prefix
+  index would make it about 0.4 ms). History is written on the GUI thread, about 21 ms per
+  visit. A filter-list reload stalls the GUI thread about 37 ms at 300k domains.
+- `src/adblock.h:20` may misstate which thread the interceptor runs on.
+- Test gaps not started: importer fixtures, a seam around `decideRequest`, an injectable
+  clock, the forwarded-console-line filter (QA rows 3, 4, 11, 12, 13).
+- "Safer than other browsers" is not a claim this project can make: Arch's `qt6-webengine`
+  trails Chrome's security fixes (the research agent measured 27 days or more; not
+  re-checked). Defensible: private by default, small attack surface in its own code.
 
 ## Left to do, in order
 
-1. **Triage and fix what the review wave finds** in the six commits. Each fix gets a check in
-   `tests/checks.cpp` or `tests/qml/` where one is possible.
-2. **Give the uncontracted features a contract or remove them.** Each of the features listed
-   above needs a short contract and an independent evaluation on the seat, or it comes out
-   before the release. The download shelf's "Open" must never be pressed in a test (xdg-open
-   reaches the owner's desktop).
-3. **F09 C09:** the owner's decision, above.
-4. **Re-evaluate what the six commits touched after it passed:** F05 (MRU, fuzzy ranking), F06
-   (redirect upgrade, tracking-parameter stripping with a loop guard), F08 (new toggles), the
-   password save flow, session restore (now lazy).
-5. **Before a release, if the owner says yes:**
-   - Finish `docs/releases/v0.6.0.md` and bring the README to 0.6.0 (badge, download links,
-     "New in" section, sizes, the measured-performance paragraph).
-   - Update the vault page `wiki/concepts/Nodaysidle-Browser-Linux.md` in
-     `/home/arch/dev/nodaysidle/nodaysidle-vault`, through `/claude-obsidian:save`; that
-     vault's `AGENTS.md` has the rules. Its Stop hook fails on four stale Cascade V3 claims;
-     the owner says they are legacy: ignore them.
-   - The apps site (`nodaysidle-apps`) hard-codes version, date, download names, sizes and
-     SHA-256; it moves only when a GitHub release is published.
+1. **Read the three evaluation reports.** A FAIL is fixed and that check re-run on the fixed
+   commit. UNVERIFIED is not a pass: run it or list it for the owner. F09 goes to PASS in
+   `dev/FEATURES.json` only on an all-pass report; C09 over 700 ms stays the owner's call.
+2. **Merge the `canOpenDownload` checks**, run `validate.sh`, and put the new check count in
+   README line 246 and the notes' "Measured" section.
+3. **Release `v0.6.0`** (ordered by the owner, see above):
+   - commit README, notes, this file and `dev/FEATURES.json`; fast-forward `master`;
+   - build the assets from a clean export of the tagged commit, never from a checkout a
+     worker is editing: `git archive v0.6.0 | tar -x`, `makepkg -f --noconfirm` in its
+     `pkgbuild/`, tarball from the package's files, `SHA256SUMS`, all in `dist/v0.6.0/`;
+     the README's sizes must be those files' sizes;
+   - annotated tag; push branch, `master` and tag with `NDS_ALLOW_PUSH=1` (the global
+     pre-push hook blocks `master` and tags otherwise); `gh release create v0.6.0
+     --verify-tag --latest -F docs/releases/v0.6.0.md` with the three assets; download them
+     back and run `sha256sum -c`;
+   - install needs the owner's `sudo`: give them
+     `sudo pacman -U dist/v0.6.0/nodaysidle-browser-0.6.0-1-x86_64.pkg.tar.zst`.
+4. **After the release:** update the vault page through `/claude-obsidian:save` (last save
+   `80bd98d` in the vault records the pre-release state) and commit the vault; tell the owner
+   the apps site (`nodaysidle-apps/data/apps.json`) hard-codes version, date, names, sizes
+   and SHA-256 and needs a manual update; remove the two worktrees
+   (`.claude/worktrees/agent-*`) and their branches once the owner's session has left them.
+5. **For the owner to choose from `docs/research/competition-2026-12.md`:** cosmetic, path and
+   type filter rules with list updates; more than one window; DevTools; web notifications;
+   Widevine opt-in; screen sharing; passkey UI; spellcheck; rebindable keys.
+6. **The features the six commits added still have no contract in `dev/`.** The release
+   evaluation covers them as a smoke test, not as a harness evaluation.
 
 ## Owner actions outstanding (repeat them in your final report)
 
@@ -206,7 +266,8 @@ must be run again.
 | `src/ShortcutsOverlay.qml` | F1 shortcut list |
 | `src/login.js` | login detection, fill, masked save |
 | `src/importer.{h,cpp}` | bookmarks, history and passwords from other browsers |
-| `src/main.cpp` | instance lock and socket, `--private` |
+| `src/main.cpp`, `src/launch.{h,cpp}` | instance lock and socket; flags, usage text and the version string |
+| `src/safetext.js` | download names and link labels made safe to show |
 | `src/vault.{h,cpp}` | passwords |
 | `tests/checks.cpp`, `tests/qml/`, `scripts/validate.sh` | test suite |
 | `scripts/ui-seat.sh`, `scripts/ui-browser.sh` | headless testing |
