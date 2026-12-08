@@ -22,6 +22,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJSEngine>
+#include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
@@ -1011,6 +1013,93 @@ void httpsOnlyChecks() {
           "with sendGpc off, Sec-GPC is not sent");
 }
 
+// --- The real login.js mask, run in QJSEngine ----------------------------------------
+
+// The "// checks: begin <name>" ... "// checks: end <name>" part of the shipped login.js.
+QString loginJsPart(const QString &name) {
+    QFile file(":/login.js");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QString source = QString::fromUtf8(file.readAll());
+    const QString begin = "// checks: begin " + name + "\n";
+    const QString end = "// checks: end " + name;
+    const qsizetype from = source.indexOf(begin);
+    const qsizetype to = source.indexOf(end, from);
+    return from < 0 || to < 0 ? QString() : source.mid(from + begin.size(), to - from - begin.size());
+}
+
+// Runs login.js's own send() and maskPayload() the way a submitted login does, and returns
+// the console line it would print. Only what a page's isolated world has and QJSEngine lacks
+// is stubbed here (TextEncoder, crypto.getRandomValues, btoa, console, location); the SHA-256,
+// the keystream and the message come from the shipped file.
+class LoginJs {
+public:
+    LoginJs(const QString &nonce, const QString &maskKey) {
+        const QString send = loginJsPart("send");
+        const QString mask = loginJsPart("mask");
+        check(!send.isEmpty() && !mask.isEmpty(), "login.js has its checks: send and mask parts");
+        const QString program = QStringLiteral(R"JS((function () {
+    var lines = [];
+    var console = { log: function (line) { lines.push(String(line)); } };
+    var location = { origin: 'https://login.example' };
+    function TextEncoder() {}
+    TextEncoder.prototype.encode = function (text) {
+        var out = [];
+        for (var i = 0; i < text.length; ++i) {
+            var c = text.codePointAt(i);
+            if (c > 0xffff) ++i;
+            if (c < 0x80) out.push(c);
+            else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+            else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+            else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+        }
+        return new Uint8Array(out);
+    };
+    var crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; ++i) a[i] = Math.floor(Math.random() * 256); return a; } };
+    function btoa(bin) {
+        var abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', out = '';
+        for (var i = 0; i < bin.length; i += 3) {
+            var n = (bin.charCodeAt(i) << 16) | ((i + 1 < bin.length ? bin.charCodeAt(i + 1) : 0) << 8) | (i + 2 < bin.length ? bin.charCodeAt(i + 2) : 0);
+            out += abc[(n >> 18) & 63] + abc[(n >> 12) & 63] + (i + 1 < bin.length ? abc[(n >> 6) & 63] : '=') + (i + 2 < bin.length ? abc[n & 63] : '=');
+        }
+        return out;
+    }
+    var __ndNonce = %1, __ndMaskKey = %2;
+%3
+%4
+    return function (json) {
+        var masked = maskPayload(JSON.parse(json));
+        send({ t: 'save-masked', s: masked.s, d: masked.d });
+        return lines[lines.length - 1];
+    };
+})())JS")
+                                    .arg(jsString(nonce), jsString(maskKey), send, mask);
+        m_submit = m_engine.evaluate(program, "login.js");
+        check(!m_submit.isError() && m_submit.isCallable(), "login.js mask code runs in QJSEngine: " + m_submit.toString());
+    }
+
+    // The console line for a submitted login given as compact JSON.
+    QString submit(const QString &json) {
+        const QJSValue line = m_submit.call({QJSValue(json)});
+        check(!line.isError(), "login.js masks a login: " + line.toString());
+        return line.toString();
+    }
+
+private:
+    static QString jsString(const QString &text) {
+        return QString::fromUtf8(QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact)).mid(1).chopped(1);
+    }
+    QJSEngine m_engine;
+    QJSValue m_submit;
+};
+
+// The masked payload of one console line: the JSON after the nonce.
+QJsonObject loginLine(const QString &line, const QString &nonce) {
+    if (!line.startsWith(nonce))
+        return {};
+    return QJsonDocument::fromJson(line.mid(nonce.size()).toUtf8()).object();
+}
+
 // --- Password vault (P0-2 IPv6, AES-GCM, generator, upsert) -------------------------
 
 void vaultChecks(const QString &dataDir) {
@@ -1098,10 +1187,31 @@ void vaultChecks(const QString &dataDir) {
         check(classesOk, "generatePassword guarantees upper, lower, digit and symbol classes");
         check(seenPw.size() == 25, "generatePassword produces distinct random passwords");
 
-        // Vault::unmaskPayload: SHA-256 CTR unmasking (ASCII, non-ASCII UTF-8, >64-byte multi-block, tamper/mismatch).
-        auto maskWith = [](const QString &nonce, const QString &saltHex, const QString &plainStr) -> QString {
+        // The save-masked line: login.js's real masking code against Vault::unmaskPayload.
+        check(v->maskKey().size() >= 64 && v->maskKey() != v->nonce() && !v->maskKey().contains(v->nonce())
+                  && !v->nonce().contains(v->maskKey()),
+              "the mask key is its own 256-bit secret, not the nonce");
+        check(Vault::openWithKey(dataDir + "/check-key2.vault", key, true)->maskKey() != v->maskKey(),
+              "each run gets its own mask key");
+        LoginJs js(v->nonce(), v->maskKey());
+        const QString shortJson = R"({"user":"alice","pass":"s3cr3t!"})";
+        const QString line = js.submit(shortJson);
+        const QJsonObject message = loginLine(line, v->nonce());
+        check(message.value("t").toString() == "save-masked" && message.value("o").toString() == "https://login.example",
+              "login.js sends save-masked behind the nonce: " + line);
+        check(!line.contains("s3cr3t!") && !line.contains("alice") && !line.contains(v->maskKey()),
+              "the console line carries neither the login nor the mask key");
+        const QString salt = message.value("s").toString();
+        const QString shortB64 = message.value("d").toString();
+        check(QJsonDocument::fromJson(v->unmaskPayload(salt, shortB64).toUtf8()).object()
+                  == QJsonDocument::fromJson(shortJson.toUtf8()).object(),
+              "a login masked by login.js unmasks in the vault");
+
+        // C++ mirror of login.js's keystream, for keys the page never has (kept in step with
+        // maskPayload in src/login.js; the round trips above run the real one).
+        auto maskWith = [](const QString &maskKey, const QString &saltHex, const QString &plainStr) -> QString {
             QByteArray bytes = plainStr.toUtf8();
-            const QByteArray prefix = nonce.toUtf8() + ':' + saltHex.toUtf8() + ':';
+            const QByteArray prefix = maskKey.toUtf8() + ':' + saltHex.toUtf8() + ':';
             for (qsizetype off = 0, counter = 0; off < bytes.size(); off += 32, ++counter) {
                 const QByteArray block = QCryptographicHash::hash(prefix + QByteArray::number(counter), QCryptographicHash::Sha256);
                 const qsizetype n = std::min<qsizetype>(32, bytes.size() - off);
@@ -1110,29 +1220,43 @@ void vaultChecks(const QString &dataDir) {
             }
             return QString::fromLatin1(bytes.toBase64());
         };
-        const QString salt = "0123456789abcdef0123456789abcdef";
-        const QString shortJson = R"({"user":"alice","pass":"s3cr3t!"})";
-        const QString shortB64 = maskWith(v->nonce(), salt, shortJson);
-        check(!shortB64.contains("s3cr3t!"), "masked save payload does not contain plaintext password");
-        checkEq(v->unmaskPayload(salt, shortB64), shortJson, "unmaskPayload round-trips ASCII payload");
+        // One console line carries the nonce, the salt and the masked data. A keystream made
+        // from the nonce would let anyone holding that line unmask the password.
+        const QString fromLogLine = maskWith(v->nonce(), salt, shortJson);
+        check(!v->unmaskPayload(salt, fromLogLine).contains("s3cr3t!"),
+              "a payload masked with the nonce alone (what one log line shows) does not unmask");
+        check(!v->unmaskPayload(salt, shortB64).isEmpty() && maskWith(v->maskKey(), salt, shortJson) == shortB64,
+              "the C++ mirror matches login.js");
 
         // Multi-block (>64 bytes) + multi-byte UTF-8 characters (accented, CJK, 4-byte emoji).
         const QString longUtf8Json = QString::fromUtf8(
             "{\"user\":\"\xC3\xA9lise@\xE6\x9D\xB1\xE4\xBA\xAC.example\",\"pass\":\"p\xC3\xA4ssw\xC3\xB6rd\xF0\x9F\x94\x90"
             "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-extra-block-padding!\"}");
-        check(longUtf8Json.toUtf8().size() > 96, "UTF-8 multi-block payload spans >3 SHA-256 blocks");
-        const QString longB64 = maskWith(v->nonce(), salt, longUtf8Json);
-        checkEq(v->unmaskPayload(salt, longB64), longUtf8Json,
-                "unmaskPayload round-trips multi-block non-ASCII UTF-8 payload");
+        const QJsonObject longMessage = loginLine(js.submit(longUtf8Json), v->nonce());
+        const QString longSalt = longMessage.value("s").toString();
+        const QString longB64 = longMessage.value("d").toString();
+        check(v->unmaskPayload(longSalt, longB64) == longUtf8Json,
+              "a multi-block non-ASCII login masked by login.js unmasks in the vault");
+        // Each 32-byte block has its own keystream: XOR of the masked bytes with the known
+        // plaintext gives the keystream, and its blocks must differ.
+        const QByteArray longPlain = longUtf8Json.toUtf8();
+        const QByteArray longMasked = QByteArray::fromBase64(longB64.toLatin1());
+        QByteArray stream(longMasked.size(), 0);
+        for (qsizetype i = 0; i < longMasked.size() && i < longPlain.size(); ++i)
+            stream[i] = static_cast<char>(longMasked[i] ^ longPlain[i]);
+        check(longMasked.size() == longPlain.size() && stream.size() > 96 && stream.mid(0, 32) != stream.mid(32, 32)
+                  && stream.mid(32, 32) != stream.mid(64, 32),
+              "login.js's keystream changes from block to block");
+        check(js.submit(shortJson) != line, "every submit gets a fresh salt");
 
-        // Wrong salt or wrong nonce must garble the output (never recover plaintext).
+        // Wrong salt or wrong mask key must garble the output (never recover plaintext).
         const QString wrongSaltOut = v->unmaskPayload("fedcba9876543210fedcba9876543210", longB64);
         check(wrongSaltOut != longUtf8Json && !wrongSaltOut.contains("extra-block-padding"),
               "unmaskPayload with wrong salt does not recover plaintext");
         auto otherVault = Vault::openWithKey(dataDir + "/check-other.vault", key, true);
-        const QString wrongNonceOut = otherVault->unmaskPayload(salt, longB64);
-        check(wrongNonceOut != longUtf8Json && !wrongNonceOut.contains("extra-block-padding"),
-              "unmaskPayload with wrong nonce does not recover plaintext");
+        const QString wrongKeyOut = otherVault->unmaskPayload(longSalt, longB64);
+        check(wrongKeyOut != longUtf8Json && !wrongKeyOut.contains("extra-block-padding"),
+              "unmaskPayload with another run's mask key does not recover plaintext");
 
         // Invalid base64 / empty inputs return empty string.
         checkEq(v->unmaskPayload("", shortB64), "", "unmaskPayload rejects empty salt");

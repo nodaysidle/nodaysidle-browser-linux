@@ -1,10 +1,13 @@
 // Runs in an isolated world on every top-level page, so page scripts cannot see or forge it.
 // It finds login forms, reports a submitted login and fills a saved one. Messages reach the
 // browser as console lines that start with the per-run nonce (__ndNonce, set by the host).
+// __ndMaskKey, also set by the host, keys the mask on a submitted login and is never sent.
 (function () {
     // Every message names the document that sent it (o), so the browser never has to guess
     // from the tab's address, which already shows the next site while this page still runs.
+    // checks: begin send
     const send = (message) => console.log(__ndNonce + JSON.stringify(Object.assign({ o: location.origin }, message)));
+    // checks: end send
     // Kept in this isolated world only: page scripts cannot read or write it.
     let rememberedUser = '';
     const textTypes = new Set(['text', 'email', 'tel', '']);
@@ -160,9 +163,14 @@
     }
     const scheduleScan = () => { clearTimeout(scanTimer); scanTimer = setTimeout(scan, 250); };
 
-    // Synchronous FIPS 180-4 SHA-256 + CTR keystream mask so submitted credentials are sent
-    // in the single pre-unload console message (race-free on fast POST redirects) without
-    // ever exposing plaintext passwords in Chromium's DevTools console or logs.
+    // A submitted login goes out in one synchronous console line before the page unloads (so a
+    // fast POST redirect cannot lose it), masked with a SHA-256 counter-mode keystream keyed by
+    // __ndMaskKey and a fresh random salt. The nonce, salt and masked data on that line are not
+    // enough to unmask it, so a copy of the line (a Chromium log written with --enable-logging,
+    // a saved console transcript) does not reveal the password. It is a mask, not encryption
+    // against anyone inside this process: a debugger attached to the page can read the password
+    // field itself, and the isolated world's __ndMaskKey with it.
+    // checks: begin mask
     const SHA256_K = new Uint32Array([
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -233,7 +241,7 @@
         const plain = utf8Encoder.encode(JSON.stringify(obj));
         const masked = new Uint8Array(plain.length);
         for (let off = 0, counter = 0; off < plain.length; off += 32, ++counter) {
-            const block = sha256(utf8Encoder.encode(__ndNonce + ':' + saltHex + ':' + counter));
+            const block = sha256(utf8Encoder.encode(__ndMaskKey + ':' + saltHex + ':' + counter));
             const n = Math.min(32, plain.length - off);
             for (let i = 0; i < n; ++i)
                 masked[off + i] = plain[off + i] ^ block[i];
@@ -243,6 +251,7 @@
             bin += String.fromCharCode(masked[i]);
         return { s: saltHex, d: btoa(bin) };
     }
+    // checks: end mask
 
     let lastKey = '';
     let lastAt = 0;

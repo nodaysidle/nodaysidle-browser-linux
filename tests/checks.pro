@@ -1,6 +1,6 @@
 # Window-less checks of the browser's core, run by scripts/validate.sh.
 # Uses only modules the app already links; no test framework.
-QT += core gui network sql webenginecore webenginequick concurrent
+QT += core gui qml network sql webenginecore webenginequick concurrent
 LIBS += -lcrypto
 CONFIG += c++17 console
 CONFIG -= app_bundle

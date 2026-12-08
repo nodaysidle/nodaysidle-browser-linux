@@ -111,7 +111,8 @@ bool Vault::unseal(const QByteArray &key, const QByteArray &blob, QByteArray *pl
 
 Vault::Vault(DirectKeyTag, const QString &path, const QByteArray &key, QObject *parent, bool privateSession)
     : QObject(parent), m_path(path), m_keyKind(QStringLiteral("direct")),
-      m_nonce(QString::fromLatin1(randomBytes(16).toHex())), m_privateSession(privateSession) {
+      m_nonce(QString::fromLatin1(randomBytes(16).toHex())), m_maskKey(QString::fromLatin1(randomBytes(32).toHex())),
+      m_privateSession(privateSession) {
     m_usedFlush.setSingleShot(true);
     m_usedFlush.setInterval(5000);
     connect(&m_usedFlush, &QTimer::timeout, this, &Vault::flushPending);
@@ -130,7 +131,7 @@ std::unique_ptr<Vault> Vault::openWithKey(const QString &path, const QByteArray 
 
 Vault::Vault(const QString &path, const QString &keyKind, QObject *parent, bool privateSession)
     : QObject(parent), m_path(path), m_keyKind(keyKind), m_nonce(QString::fromLatin1(randomBytes(16).toHex())),
-      m_privateSession(privateSession) {
+      m_maskKey(QString::fromLatin1(randomBytes(32).toHex())), m_privateSession(privateSession) {
     // The keyring can sit locked behind its own password prompt, so it is opened
     // from the event loop: the window is on screen before secret-tool is even started.
     m_problem = "Unlocking the keyring…";
@@ -346,7 +347,7 @@ bool Vault::sameOrigin(const QString &a, const QString &b) const {
 }
 
 QString Vault::unmaskPayload(const QString &saltHex, const QString &b64) const {
-    if (m_nonce.isEmpty() || saltHex.isEmpty() || saltHex.size() > 128 || b64.isEmpty())
+    if (m_maskKey.isEmpty() || saltHex.isEmpty() || saltHex.size() > 128 || b64.isEmpty())
         return QString();
     const auto decoded = QByteArray::fromBase64Encoding(b64.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
     if (!decoded)
@@ -356,7 +357,8 @@ QString Vault::unmaskPayload(const QString &saltHex, const QString &b64) const {
         cleanse(plain);
         return QString();
     }
-    QByteArray prefix = m_nonce.toUtf8() + ':' + saltHex.toUtf8() + ':';
+    // Keyed by the mask key, never by the nonce: the nonce is in clear on the same line.
+    QByteArray prefix = m_maskKey.toUtf8() + ':' + saltHex.toUtf8() + ':';
     for (qsizetype offset = 0, counter = 0; offset < plain.size(); offset += 32, ++counter) {
         QByteArray input = prefix + QByteArray::number(counter);
         QByteArray block = QCryptographicHash::hash(input, QCryptographicHash::Sha256);
