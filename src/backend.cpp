@@ -822,15 +822,43 @@ bool Backend::canOpenDownload(const QString &path) const {
     return true;
 }
 
-bool Backend::removePartialDownload(const QString &dir, const QString &fileName) const {
-    if (dir.isEmpty() || fileName.isEmpty() || fileName.contains(QLatin1Char('/'))
-        || fileName == QLatin1String(".") || fileName == QLatin1String(".."))
+bool Backend::removePartialDownload(const QString &dir, const QString &partialFileName) const {
+    if (dir.isEmpty() || partialFileName.isEmpty() || partialFileName.contains(QLatin1Char('/'))
+        || !partialFileName.endsWith(QLatin1String(".download")))
         return false;
-    const QString path = QDir(dir).filePath(fileName + QLatin1String(".download"));
+    const QString path = QDir(dir).filePath(partialFileName);
     const QFileInfo info(path);
     if (info.isSymLink() || !info.isFile())
         return false;
     return QFile::remove(path);
+}
+
+QString Backend::partialDownloadFor(const QString &dir, const QString &downloadFileName,
+                                    qint64 receivedBytes) const {
+    if (dir.isEmpty() || downloadFileName.isEmpty() || downloadFileName.contains(QLatin1Char('/')))
+        return QString();
+    const QString exact = downloadFileName + QLatin1String(".download");
+    // Chromium's uniquified temp name when the plain "<name>.download" was already taken.
+    const QRegularExpression renamed(
+        QLatin1String("^") + QRegularExpression::escape(downloadFileName)
+        + QLatin1String(" \\(\\d+\\)\\.download$"));
+    // NoSymLinks drops a link named like a partial; Files drops a directory.
+    const QFileInfoList entries =
+        QDir(dir).entryInfoList(QDir::Files | QDir::NoSymLinks | QDir::Hidden);
+    QString sizeMatch, onlyStem;
+    int stemMatches = 0;
+    for (const QFileInfo &fi : entries) {
+        const QString name = fi.fileName();
+        if (name != exact && !renamed.match(name).hasMatch())
+            continue;
+        ++stemMatches;
+        onlyStem = name;
+        if (sizeMatch.isEmpty() && fi.size() == receivedBytes)
+            sizeMatch = name;
+    }
+    if (!sizeMatch.isEmpty())
+        return sizeMatch;
+    return stemMatches == 1 ? onlyStem : QString();
 }
 
 bool Backend::openDownload(const QString &path) const {

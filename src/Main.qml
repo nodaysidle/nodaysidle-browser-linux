@@ -1282,18 +1282,16 @@ ApplicationWindow {
                                  item.req.state === WebEngineDownloadRequest.DownloadInProgress)) {
             item.req.cancel();
         } else if (item && item.req && item.req.state === WebEngineDownloadRequest.DownloadInterrupted) {
-            // QtWebEngine deletes the partial file only when a running download is cancelled; a
-            // failed one keeps "<name>.download" in the folder for good. Remove it here, unless
-            // another row is still using a file of the same name.
-            const name = item.req.downloadFileName;
-            const shared = downloads.some(function (d) {
-                return d.req !== item.req && d.req.downloadFileName === name
-                    && d.req.state !== WebEngineDownloadRequest.DownloadCompleted
-                    && d.req.state !== WebEngineDownloadRequest.DownloadCancelled;
-            });
+            // QtWebEngine deletes the partial only when a running download is cancelled; a failed
+            // one keeps its temp file ("<name>.download", or a renamed "<name> (N).download" when
+            // a partial of that name already existed) in the folder for good. Find this download's
+            // own temp file by name and received size, so two downloads of one name never delete
+            // each other's, then remove it.
+            const dir = item.req.downloadDirectory || backend.downloadDir();
+            const partial = backend.partialDownloadFor(dir, item.req.downloadFileName, item.req.receivedBytes);
             item.req.cancel();
-            if (!shared)
-                backend.removePartialDownload(item.req.downloadDirectory || backend.downloadDir(), name);
+            if (partial.length > 0)
+                backend.removePartialDownload(dir, partial);
         }
         // The Repeater hands its delegate a copy of the entry: compare the request, not the entry.
         downloads = downloads.filter(function (d) { return !item || d.req !== item.req; });
