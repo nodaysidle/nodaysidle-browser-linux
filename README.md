@@ -22,7 +22,7 @@
 <p align="center">
   <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.6.0/nodaysidle-browser-0.6.0-1-x86_64.pkg.tar.zst"><strong>Download Arch package (343 KiB)</strong></a>
   ·
-  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.6.0/nodaysidle-browser-0.6.0-linux-x86_64.tar.gz"><strong>Download tarball (327 KiB)</strong></a>
+  <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.6.0/nodaysidle-browser-0.6.0-linux-x86_64.tar.gz"><strong>Download tarball (328 KiB)</strong></a>
   ·
   <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases">All Releases</a>
 </p>
@@ -164,10 +164,10 @@ Start time, CPU, memory and frame rate were measured on `v0.3.0` and not re-meas
 | CPU at idle (10 s, all four processes) | 0.00 % |
 | Memory, one tab (proportional, all processes) | 273 MB |
 | Page animation, 300 moving sprites | steady 60 fps, no dropped frames |
-| Arch package (download) | 343 KiB (351,459 bytes) |
-| Tarball (download) | 327 KiB (334,588 bytes) |
-| Installed size of the package | 671 KiB |
-| Stripped binary | 667 KiB |
+| Arch package (download) | 343 KiB (351,181 bytes) |
+| Tarball (download) | 328 KiB (335,542 bytes) |
+| Installed size of the package | 675 KiB |
+| Stripped binary | 671 KiB |
 
 The release is small because the engine is not bundled: it uses the Qt and QtWebEngine you already have (`qt6-webengine` is about 283 MiB, shared with other Qt apps). QtWebEngine paces pages at 60 fps even on a faster display; disabling its frame limit removes vsync entirely, so it is left as is.
 
@@ -243,7 +243,7 @@ cd nodaysidle-browser-linux
 ./bin/run [URL]                    # run it
 ./bin/install                      # makepkg -fsi: install the package so it shows in the launcher
 ./scripts/install-desktop.sh       # or install into ~/.local without a package
-bash scripts/validate.sh           # build, qmllint, 5,551 window-less checks and 40 QML tests
+bash scripts/validate.sh           # build, qmllint, 5,565 window-less checks and 41 QML tests
 ```
 
 Set it as your default browser with `xdg-settings set default-web-browser com.nodaysidle.Browser.desktop`.

@@ -1,37 +1,46 @@
 # HANDOFF: nodaysidle-browser-linux
 
-Date: 2026-12-08, last rewritten that day during the `v0.6.0` release run. For the agent taking over. Read this file, then `AGENTS.md`, then
+Date: 2026-12-08, last rewritten that day at the `v0.6.0` release. For the agent taking over. Read this file, then `AGENTS.md`, then
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
 ## Where things stand
 
-- **Branch:** `polish-2026-12-07`, HEAD `1888101` when this was written, 62 commits past
-  `master` @ `9f2bcc9`. `master` equals `origin/master` and release `v0.5.0`, which is the
-  version installed on the owner's machine (`pacman -Q nodaysidle-browser` says `0.5.0-1`).
-- **The owner ordered `v0.6.0` on 2026-12-08**, in these words: "spin sonnet to help with this
-  task to finish it install it git commit + push it", then "yes make a release note and tag it
-  as the new version, but before that open the browser and check if everything works as it
-  supposed to work". So the order is: seat evaluation first, then notes, tag, push. Nothing is
-  pushed, tagged or installed until the evaluation is read and its failures are fixed.
-- **Goal (the owner's /goal, restated 2026-12-08):** a polished, production-ready release that
+- **`v0.6.0` is released** (2026-12-08): annotated tag `v0.6.0` on `master`, which was
+  fast-forwarded to the branch `polish-2026-12-07`; both pushed to `origin`, with a GitHub
+  release carrying `nodaysidle-browser-0.6.0-1-x86_64.pkg.tar.zst` (351,181 bytes),
+  `nodaysidle-browser-0.6.0-linux-x86_64.tar.gz` (335,542 bytes) and `SHA256SUMS`. The same
+  files are in `dist/v0.6.0/` (gitignored). The assets were built from a clean export of
+  `cef05b6`; the tagged commit differs from it only in documents and `dev/`.
+- **Not installed by the agent.** Installing needs the owner's `sudo`:
+  `sudo pacman -U dist/v0.6.0/nodaysidle-browser-0.6.0-1-x86_64.pkg.tar.zst`. Until the owner
+  runs it, `pacman -Q nodaysidle-browser` says `0.5.0-1`.
+- **The owner ordered the release on 2026-12-08**, in these words: "spin sonnet to help with
+  this task to finish it install it git commit + push it", then "yes make a release note and
+  tag it as the new version, but before that open the browser and check if everything works as
+  it supposed to work".
+- **Goal (the owner's /goal, restated 2026-12-08):** a polished, production-ready browser that
   beats what an Omarchy power user would otherwise pick (Helium, qutebrowser, Brave, Zen,
-  Falkon, Chromium) on privacy by default, keyboard speed and reliability. The owner allows
-  challenging existing rules and removing low-value code, and wants sub-agents used for the
-  work.
-- **`bash scripts/validate.sh` is green at `1888101`:** out-of-tree build, `qmllint: clean`,
-  5468 window-less checks (4879 of them theme contrast pairs) and 40 QML tests.
-- **In flight when this was written** (if you take over mid-run, check each before acting):
-  - three independent evaluators on private seats `eval-hints`, `eval-data`, `eval-browse`,
-    testing a `git archive` build of `01e75eb`; reports land in
-    `artifacts/eval-f09-01e75eb/`, `artifacts/eval-data-01e75eb/` and
-    `artifacts/eval-browse-01e75eb/` as `REPORT.md`. `git diff 01e75eb..1888101 -- src/` is
-    one read-only accessor (`SiteData::siteCookies`), so their results hold for HEAD.
-  - a worker adding checks for `Backend::canOpenDownload` to `tests/checks.cpp`. **It mutates
-    `src/backend.cpp` temporarily in the main checkout.** Do not run `makepkg` or tag while
-    `git diff --stat -- src/` prints anything.
-  - uncommitted in the main checkout: `README.md` and `docs/releases/v0.6.0.md` (rewritten for
-    0.6.0; the README's package sizes are still the 0.5.0 figures), this file.
+  Falkon, Chromium) on privacy by default, keyboard speed and reliability. The release does
+  not finish that goal: see "Left to do" for the feature gaps.
+- **`bash scripts/validate.sh` is green at the tag:** out-of-tree build, `qmllint: clean`,
+  5565 window-less checks (4879 of them theme contrast pairs) and 41 QML tests.
+- **What was checked on the seat before the tag** (three independent evaluators, evidence in
+  `artifacts/eval-f09-01e75eb/`, `artifacts/eval-data-01e75eb/`,
+  `artifacts/eval-browse-01e75eb/`):
+  - everyday browsing, 16 flows at `01e75eb`: all work; three small defects found and fixed
+    (`4013f6c`, then `cef05b6` after a re-check showed the first attempt at two of them did
+    nothing), re-checked passing at `cef05b6`;
+  - clear site data (contract checks plus the unloaded-tab case, 116 to 164 ms), password
+    save and fill, the self-closing sign-in popup, the private window and every flag: all
+    pass at `01e75eb`;
+  - link hints C01 to C20 and five extra hostile-page checks: all pass at `01e75eb`; C09
+    measured 538 to 574 ms (median 557 ms) against the 700 ms limit.
+  - the release binary itself (`dist/v0.6.0/`), two short smokes: start, tabs, `Ctrl+K`, find,
+    Settings and the GPC header, downloads, link hints, restart; flags, the private window,
+    password save and fill, the popup offer, site clearing. All pass, no crash, no QML error.
+  - F09's last check, C21 (130% zoom against the old build), was unverified at the tag: see
+    `dev/FEATURES.json` for whether the full run that was requested has landed.
 
 ## The six commits after the previous handoff (`e32c818..aba7e14`)
 
@@ -149,33 +158,32 @@ competitor research is committed as `docs/research/competition-2026-12.md`.
 
 ## Left to do, in order
 
-1. **Read the three evaluation reports.** A FAIL is fixed and that check re-run on the fixed
-   commit. UNVERIFIED is not a pass: run it or list it for the owner. F09 goes to PASS in
-   `dev/FEATURES.json` only on an all-pass report; C09 over 700 ms stays the owner's call.
-2. **Merge the `canOpenDownload` checks**, run `validate.sh`, and put the new check count in
-   README line 246 and the notes' "Measured" section.
-3. **Release `v0.6.0`** (ordered by the owner, see above):
-   - commit README, notes, this file and `dev/FEATURES.json`; fast-forward `master`;
-   - build the assets from a clean export of the tagged commit, never from a checkout a
-     worker is editing: `git archive v0.6.0 | tar -x`, `makepkg -f --noconfirm` in its
-     `pkgbuild/`, tarball from the package's files, `SHA256SUMS`, all in `dist/v0.6.0/`;
-     the README's sizes must be those files' sizes;
-   - annotated tag; push branch, `master` and tag with `NDS_ALLOW_PUSH=1` (the global
-     pre-push hook blocks `master` and tags otherwise); `gh release create v0.6.0
-     --verify-tag --latest -F docs/releases/v0.6.0.md` with the three assets; download them
-     back and run `sha256sum -c`;
-   - install needs the owner's `sudo`: give them
-     `sudo pacman -U dist/v0.6.0/nodaysidle-browser-0.6.0-1-x86_64.pkg.tar.zst`.
-4. **After the release:** update the vault page through `/claude-obsidian:save` (last save
-   `80bd98d` in the vault records the pre-release state) and commit the vault; tell the owner
-   the apps site (`nodaysidle-apps/data/apps.json`) hard-codes version, date, names, sizes
-   and SHA-256 and needs a manual update; remove the two worktrees
-   (`.claude/worktrees/agent-*`) and their branches once the owner's session has left them.
-5. **For the owner to choose from `docs/research/competition-2026-12.md`:** cosmetic, path and
-   type filter rules with list updates; more than one window; DevTools; web notifications;
-   Widevine opt-in; screen sharing; passkey UI; spellcheck; rebindable keys.
+1. **Owner:** install `v0.6.0` (command above), and update the apps site
+   (`nodaysidle-apps/data/apps.json` hard-codes version, date, file names, sizes and SHA-256).
+2. **For the owner to choose from `docs/research/competition-2026-12.md`**, the gaps against
+   Chrome, Helium, Brave, Zen and qutebrowser, in the research's order of weight: cosmetic,
+   path and type filter rules with list updates; more than one window; DevTools; web
+   notifications; Widevine opt-in; screen sharing; passkey UI; spellcheck; rebindable keys.
+3. **Performance work found by the review, not started:** a prefix index for address-bar
+   suggestions (about 6 ms per keystroke over 5,000 entries today), history writes off the
+   GUI thread (about 21 ms per visit), the filter-list swap (about 37 ms stall at 300k
+   domains).
+4. **Site clear:** remove the service workers of origins whose only tabs are unloaded or not
+   yet restored (stated as a known limit in the notes).
+5. **Download shelf:** a failed download whose temp file Chromium renamed (a second download
+   of the same name while the first partial existed) keeps its partial after Dismiss.
 6. **The features the six commits added still have no contract in `dev/`.** The release
-   evaluation covers them as a smoke test, not as a harness evaluation.
+   evaluation covered them as a smoke test, not as a harness evaluation.
+7. **History Undo** reverses the last "Clear all" only: clear, visit a page, clear, Undo
+   brings back that one page, not the first clear's entries. Left as designed; say so if the
+   owner asks.
+8. **Test gaps not started:** importer fixtures, a seam around `decideRequest`, an injectable
+   clock, the forwarded-console-line filter.
+9. **Housekeeping:** the worktrees `.claude/worktrees/agent-ac798778218163060` and
+   `agent-a20381df88fc50868` and their branches are merged and can be removed once no session
+   has its working directory in them (`git worktree remove`, `git branch -d`).
+   `scripts/ui-seat.sh start` sometimes prints "sway did not come up" although the seat is
+   up (seen twice on 2026-12-08).
 
 ## Owner actions outstanding (repeat them in your final report)
 
