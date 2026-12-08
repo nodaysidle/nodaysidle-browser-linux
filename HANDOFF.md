@@ -4,6 +4,43 @@ Date: 2026-12-08, last rewritten that day at the `v0.6.0` release. For the agent
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
+## Takeover 2026-12-08 (second orchestrator) — current truth
+
+A prior run span up ~7 parallel worktree sessions (one per `w/<name>`), exactly the pattern the
+owner warned against. Those sessions are gone (none reachable via the agent bus); two left
+orphaned headless seats + test browsers running (`nds-v07-core`, `nds-v07-clear`), which the
+owner (or an approved cleanup) must stop — a kill was refused by the harness safety classifier.
+
+All uncommitted worktree work was preserved first, non-invasively, under
+`artifacts/takeover-2026-12-08/<wt>/` (every `git diff` + untracked file). Nothing is lost.
+
+**Integrated into `v0.7-work` (cherry-picked from `w/core`, no merge noise):** F11 history Undo,
+F12 folded-index suggestions, F12 off-thread history writes. `bash scripts/validate.sh` on the
+result is green: build OK, qmllint clean, **5596 checks / 0 failed**, **41 QML tests / 0 failed**
+(`artifacts/takeover-2026-12-08/validate-v07work-integrated.log`). Window-less contract checks
+for these pass; benchmarks (F12 C03/C06) and the independent seat evaluation are still owed
+before marking PASS.
+
+**Per-feature state (worktree WIP is uncommitted and unverified unless noted):**
+
+| ID | Scope | Where the work is | State |
+|---|---|---|---|
+| F11 | SW-after-clear, download partials, history Undo | Undo: **on `v0.7-work`**. SW-clear: `w/clear` WIP (`src/workerclear.js` 174 ln, `tst_workerclear.qml`). Partials: no owner found | Undo integrated+checks green; SW-clear WIP not built/verified; download-partial-rename case unstarted |
+| F12 | No GUI stall: suggestions, history writes, list reload | suggest+history: **on `v0.7-work`**. list reload: `w/adblock` committed (`3aab5fb`) | logic integrated+checks green; bench evidence + eval owed; adblock reload commit not yet integrated |
+| F13 | Adblock path/type rules, element hiding, opt-in updates | `w/adblock` WIP (`src/adfilter.cpp` 500 ln + 257 chg) and `w/lists` WIP (`src/listupdater.cpp` 688 ln + 694 chg) | substantial WIP, uncommitted, not built/verified |
+| F14 | Web notifications via org.freedesktop.Notifications | `w/notify` WIP (`src/notifier.{cpp,h}` 529 ln + 573 chg) | substantial WIP, uncommitted, not built/verified |
+| F15 | More than one window (spike-first) | `w/windows` WIP (`src/windows.{cpp,h}` 185 ln + 87 chg), has `artifacts/v07-windows/inventory.md` | started; S1/S2 spike completeness unconfirmed |
+| F16 | DevTools | none | not started (waits on F15 window-creation design) |
+| F17 | uBO Lite as loadable MV3 extension | `w/ext` tiny WIP (`src/main.cpp` +64 ln) | **blocked-ish**: spike hit a QtWebEngine SIGSEGV in `setExtensionEnabled` from `installFinished` (`docs/upstream/qtwebengine-extension-enable-crash/`); a 500ms-deferred enable avoided it but is timing-dependent. Owner decision owed |
+
+**Plan (advisor-blessed order), integrate one branch at a time, validate after each:**
+1. Finish the "not fixed" list: F11 (SW-clear + partials) and fold in F12's `w/adblock` reload commit, then produce F12 benchmarks.
+2. F13 (treat `w/adblock` + `w/lists` as one unit — same files, one contract).
+3. F14, then the F15 spike → F15 → F16, then F17 last.
+Mark a feature PASS only after an independent evaluator runs its contract checks against a commit.
+Memory is tight (~5 GB free, one test browser per agent) → at most 2–3 agents, never 7.
+Do not push/tag/release while a known-defect list exists (owner's standing order).
+
 ## Where things stand
 
 - **`v0.6.0` is released** (2026-12-08): annotated tag `v0.6.0` on `master`, which was
