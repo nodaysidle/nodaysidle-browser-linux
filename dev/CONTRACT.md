@@ -31,8 +31,8 @@ State: In progress
    or visited this run (also in a private window, in memory), and `https://` and `http://`
    of the site, its `www` and every host the site has cookies on.
 5. Not cleared: the shared HTTP cache (QtWebEngine clears it only whole), zoom, the blocker
-   pause, history and bookmarks. Service workers of origins with no open tab stay registered,
-   because QtWebEngine gives no API for them and a page made in place cannot reach them.
+   pause, history and bookmarks. (F11 withdrew the earlier limit on service workers of
+   origins without a loaded tab; those are now cleared too.)
 
 ## Checks
 
