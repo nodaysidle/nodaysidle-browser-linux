@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtWebEngine
 import "safetext.js" as SafeText
+import "workerclear.js" as WorkerClear
 
 ApplicationWindow {
     id: appWindow
@@ -252,7 +253,8 @@ ApplicationWindow {
 
     // Clear site data. The site's tabs are discarded first, so nothing of theirs runs; then each
     // origin's page storage is cleared from an empty page made at that origin (no request is
-    // sent and none of the site's scripts run), then the cookies go and the tabs reload.
+    // sent and none of the site's scripts run), and its service workers through a hidden
+    // inspector (workerclear.js); then the cookies go and the tabs reload.
     property var siteClear: null
     property int siteClearSeq: 0
     property int siteClearPoolCount: 0
@@ -300,8 +302,13 @@ ApplicationWindow {
             finishing: false,
             views: views,
             waiting: waiting,
+            storageDone: false,
+            workers: null,
             started: Date.now()
         };
+        siteClear.workers = WorkerClear.create(siteClear.origins, function (url) { return siteData.inSite(url, site); });
+        workerChannel.active = true;
+        workerChannelTimeout.restart();
         if (waiting.length > 0)
             swUnregisterPoll.start();
         else
@@ -373,7 +380,10 @@ ApplicationWindow {
             view.clearing = true;
             view.unregistering = false;
         }
+        workerChannelTimeout.restart();
+        sendToWorkerChannel(WorkerClear.release(job.workers));
         if (job.origins.length === 0) {
+            job.storageDone = true;
             finishSiteClear();
             return;
         }
@@ -388,8 +398,10 @@ ApplicationWindow {
         if (!job || !job.swDone || job.finishing || !worker)
             return;
         if (job.next >= job.origins.length) {
-            if (job.inFlight === 0)
+            if (job.inFlight === 0) {
+                job.storageDone = true;
                 finishSiteClear();
+            }
             return;
         }
         const idx = job.next++;
@@ -408,11 +420,42 @@ ApplicationWindow {
         assignNextSiteClearOrigin(worker);
     }
 
+    function sendToWorkerChannel(messages) {
+        if (messages.length > 0 && workerChannel.item)
+            workerChannel.item.send(messages);
+    }
+
+    function onWorkerChannelReady() {
+        const job = siteClear;
+        if (job && job.workers && job.workers.phase === "new")
+            sendToWorkerChannel(WorkerClear.begin(job.workers));
+    }
+
+    function onWorkerChannelMessage(text) {
+        const job = siteClear;
+        const msg = WorkerClear.parseConsole(vault.nonce, text);
+        if (!job || !job.workers || !msg)
+            return;
+        sendToWorkerChannel(WorkerClear.receive(job.workers, msg));
+        // Off the console callback's stack: finishing tears the inspector down.
+        if (job.workers.verdict)
+            Qt.callLater(finishSiteClear);
+    }
+
+    function onWorkerChannelTimeout() {
+        const job = siteClear;
+        if (!job || !job.workers || job.workers.verdict)
+            return;
+        WorkerClear.fail(job.workers, "the inspector did not answer");
+        finishSiteClear();
+    }
+
     function finishSiteClear() {
         const job = siteClear;
-        if (!job || job.finishing)
+        if (!job || job.finishing || !job.storageDone || !job.workers.verdict)
             return;
         job.finishing = true;
+        workerChannelTimeout.stop();
         for (let k = 0; k < siteClearPool.count; ++k) {
             const w = siteClearPool.itemAt(k);
             if (w && w.stopWatchdog)
@@ -434,11 +477,23 @@ ApplicationWindow {
         siteClear = null;
         // Defer tearing down the Repeater pool until after the triggering onTitleChanged unwinds.
         Qt.callLater(function() {
-            if (!siteClear)
+            if (!siteClear) {
                 siteClearPoolCount = 0;
+                if (workerChannel.item)
+                    workerChannel.item.detach();
+                workerChannel.active = false;
+            }
         });
+        const verdict = job.workers.verdict;
+        let workerNote = "";
+        if (verdict.left.length > 0)
+            workerNote = " " + verdict.left.length + (verdict.left.length === 1 ? " service worker of the site is" : " service workers of the site are")
+                + " still registered.";
+        else if (!verdict.ok)
+            workerNote = " Service workers could not be checked: only those of the site's loaded tabs were removed.";
         showUndo("Cleared " + job.site + ": " + cookies + (cookies === 1 ? " cookie" : " cookies")
-                 + " and the storage of " + job.origins.length + (job.origins.length === 1 ? " origin." : " origins."), null);
+                 + " and the storage of " + job.origins.length + (job.origins.length === 1 ? " origin." : " origins.")
+                 + workerNote, null);
     }
     // qmllint enable missing-property
 
@@ -4991,6 +5046,92 @@ ApplicationWindow {
         interval: 100
         repeat: true
         onTriggered: appWindow.pollSiteWorkers()
+    }
+
+    // The service-worker step of a site clear (workerclear.js): a hidden inspector attached to an
+    // empty page speaks Chromium's DevTools protocol in process, with no debugging port. Made
+    // for one clear and torn down after it, because the inspector is heavy.
+    Loader {
+        id: workerChannel
+        active: false
+        sourceComponent: Item {
+            id: channel
+            visible: false
+            width: 1
+            height: 1
+
+            function send(messages) {
+                inspector.runJavaScript(WorkerClear.sendScript(messages));
+            }
+
+            function detach() {
+                hookPoll.stop();
+                hookGrace.stop();
+                inspected.devToolsView = null;
+            }
+
+            WebEngineView {
+                id: inspected
+                width: 1
+                height: 1
+                profile: appProfile
+                settings.javascriptEnabled: false
+                Component.onCompleted: loadHtml("<!doctype html><title></title>")
+                onLoadingChanged: function(info) {
+                    if (info.status === WebEngineView.LoadSucceededStatus && !devToolsView)
+                        devToolsView = inspector;
+                }
+            }
+
+            WebEngineView {
+                id: inspector
+                width: 1
+                height: 1
+                profile: appProfile
+                onLoadingChanged: function(info) {
+                    if (info.status === WebEngineView.LoadStartedStatus)
+                        hookPoll.start();
+                    else if (hookPoll.running)
+                        hookGrace.start();
+                }
+                onJavaScriptConsoleMessage: function(level, message) {
+                    appWindow.onWorkerChannelMessage(message);
+                }
+            }
+
+            Timer {
+                id: hookPoll
+                interval: 15
+                repeat: true
+                onTriggered: inspector.runJavaScript(WorkerClear.hookScript(vault.nonce), function(ready) {
+                    if (ready && hookPoll.running) {
+                        hookPoll.stop();
+                        hookGrace.stop();
+                        appWindow.onWorkerChannelReady();
+                    }
+                })
+            }
+
+            // The hooks exist from the frontend's first script on. A loaded page without them
+            // means an engine whose inspector works differently: fall back now, not at the timeout.
+            Timer {
+                id: hookGrace
+                interval: 1000
+                onTriggered: {
+                    if (hookPoll.running) {
+                        hookPoll.stop();
+                        appWindow.onWorkerChannelTimeout();
+                    }
+                }
+            }
+        }
+    }
+
+    // Waits for each step of the inspector: being ready and answering, then the clear itself.
+    Timer {
+        id: workerChannelTimeout
+        interval: 5000
+        onTriggered: appWindow.onWorkerChannelTimeout()
     }
 
     // Dynamic parallel worker pool active only during F07 site clear (1 view for <=4 origins, up to 6).
