@@ -612,6 +612,31 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "other.example")), "nr-data.net", "scoped exception elsewhere still blocks");
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "notabema.tv")), "nr-data.net", "site match needs a dot boundary");
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net")), "nr-data.net", "scoped exception without a page");
+    // "~x.abema.tv" takes that subdomain, and everything under it, back out of the exception.
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "x.abema.tv")), "nr-data.net",
+            "a ~negated page domain is not excepted");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "a.x.abema.tv")), "nr-data.net",
+            "a subdomain of a ~negated page domain is not excepted");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "xx.abema.tv")), "",
+            "a ~negation needs a dot boundary too");
+    // One rule's negation must not cancel another rule's positive domain for the same host,
+    // and a more specific positive domain under a negated one still counts (longest wins).
+    BlockRules twoRules;
+    twoRules.parseList("[Adblock Plus 2.0]\n||cdn.example^\n"
+                       "@@||cdn.example^$domain=site.example|~shop.site.example\n"
+                       "@@||cdn.example^$domain=shop.site.example\n"
+                       "@@||cdn.example^$domain=~news.example|live.news.example\n");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "shop.site.example")), "",
+            "another rule's positive domain still excepts a page one rule negates");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "www.site.example")), "", "the first rule still applies");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "live.news.example")), "",
+            "a positive domain more specific than a negated one is excepted");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "news.example")), "cdn.example",
+            "the negated parent of a positive domain is not excepted");
+    BlockRules unreadableNegation;
+    unreadableNegation.parseList("[Adblock Plus 2.0]\n||cdn.example^\n@@||cdn.example^$domain=site.example|~shop.*\n");
+    checkEq(QString::fromLatin1(unreadableNegation.match("cdn.example", "site.example")), "cdn.example",
+            "a rule with a ~negation the matcher cannot read is skipped, not widened");
     checkEq(QString::fromLatin1(scoped.match("analytics.amplitude.com", "x.example")), "amplitude.com",
             "a first-party-only exception does not allow third-party loads");
     checkEq(QString::fromLatin1(scoped.match("autocomplete.clearbit.com", "x.example")), "",
