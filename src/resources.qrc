@@ -5,6 +5,7 @@
         <file>chrome_app.js</file>
         <file>login.js</file>
         <file>hints.js</file>
+        <file>safetext.js</file>
         <file>PasswordsPanel.qml</file>
         <file>SettingsPanel.qml</file>
         <file>PanelScroller.qml</file>

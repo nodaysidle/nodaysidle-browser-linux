@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QProcess>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -602,6 +603,51 @@ QString Backend::downloadDir() const {
 
 void Backend::openPath(const QString &path) const {
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+// Types whose desktop handler runs code or launches something: programs, scripts (every
+// script type in shared-mime-info derives from application/x-executable), desktop entries,
+// AppImages, Windows programs and shortcuts (Wine), Java, installer packages.
+static const char *const kRunnableTypes[] = {
+    "application/x-executable", "application/x-sharedlib", "application/x-pie-executable",
+    "application/x-shellscript", "text/x-shellscript", "application/x-desktop",
+    "application/vnd.appimage", "application/x-iso9660-appimage",
+    "application/x-ms-dos-executable", "application/x-msdownload",
+    "application/vnd.microsoft.portable-executable", "application/x-msi",
+    "application/x-ms-shortcut", "application/x-mswinurl", "application/x-bat",
+    "application/x-powershell", "application/java-archive", "application/x-java-archive",
+    "application/x-java-jnlp-file", "application/vnd.flatpak", "application/vnd.flatpak.ref",
+    "application/vnd.flatpak.repo", "application/vnd.debian.binary-package",
+    "application/x-deb", "application/x-rpm", "application/vnd.snap",
+};
+
+bool Backend::canOpenDownload(const QString &path) const {
+    // Judged from the saved file only (its name on disk, its first bytes, its mode), never from
+    // the type the page sent. xdg-open may go by either the name or the content, so both count.
+    const QFileInfo info(path);
+    if (path.isEmpty() || info.isSymLink() || !info.isFile())
+        return false;
+    if (info.permissions() & (QFile::ExeOwner | QFile::ExeUser | QFile::ExeGroup | QFile::ExeOther))
+        return false;
+    static const QMimeDatabase db;
+    const QMimeType types[] = {
+        db.mimeTypeForFile(info, QMimeDatabase::MatchExtension),
+        db.mimeTypeForFile(info, QMimeDatabase::MatchContent),
+        db.mimeTypeForFile(info, QMimeDatabase::MatchDefault),
+    };
+    for (const QMimeType &type : types) {
+        for (const char *runnable : kRunnableTypes) {
+            if (type.inherits(QString::fromLatin1(runnable)))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool Backend::openDownload(const QString &path) const {
+    if (!canOpenDownload(path))
+        return false;
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 void Backend::copyText(const QString &text) {

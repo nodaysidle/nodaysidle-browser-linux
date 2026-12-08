@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import QtWebEngine
+import "safetext.js" as SafeText
 
 ApplicationWindow {
     id: appWindow
@@ -3229,6 +3230,24 @@ ApplicationWindow {
                     readonly property bool running: dlState === WebEngineDownloadRequest.DownloadInProgress
                     readonly property bool done: dlState === WebEngineDownloadRequest.DownloadCompleted
                     readonly property bool failed: dlState === WebEngineDownloadRequest.DownloadInterrupted
+                    // The page chose the name: shown without invisible or bidi characters, left
+                    // to right, elided in the middle, so its real ending is always on screen.
+                    readonly property string displayName: SafeText.displayFileName(req.downloadFileName)
+                    readonly property string savedPath: (req.downloadDirectory || backend.downloadDir()) + "/" + req.downloadFileName
+                    // Open is offered only for a file that cannot run code or launch anything,
+                    // judged from the saved file (see Backend::canOpenDownload).
+                    readonly property bool openable: done && backend.canOpenDownload(savedPath)
+                    readonly property string detail: {
+                        if (pending)
+                            return "from " + SafeText.cleanLabel(modelData.origin) + "  ·  " + appWindow.formatBytes(req.totalBytes);
+                        if (running)
+                            return "downloading  ·  " + appWindow.formatBytes(req.receivedBytes) + " of " + appWindow.formatBytes(req.totalBytes);
+                        if (done)
+                            return openable ? "saved to Downloads" : "saved to Downloads  ·  it can run code, so open it from the folder";
+                        if (failed)
+                            return "download failed" + (req.interruptReasonString ? "  ·  " + req.interruptReasonString : "");
+                        return "cancelled";
+                    }
 
                     RowLayout {
                         anchors.fill: parent
@@ -3237,26 +3256,30 @@ ApplicationWindow {
                         spacing: 8
 
                         Text {
+                            id: dlName
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: implicitWidth
+                            Layout.minimumWidth: Math.min(implicitWidth, 140)
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            color: theme.textStrong
+                            textFormat: Text.PlainText
+                            // A left-to-right mark first: the name is laid out left to right
+                            // whatever script it starts with.
+                            text: "\u200e" + dlRow.displayName
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: dlRow.displayName + ", " + dlRow.detail
+                        }
+
+                        Text {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             font.pixelSize: 12
-                            color: theme.textStrong
+                            color: theme.mutedText
                             textFormat: Text.PlainText
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: text
-                            text: {
-                                const name = dlRow.req.downloadFileName;
-                                if (dlRow.pending)
-                                    return name + "  ·  from " + dlRow.modelData.origin + "  ·  " + appWindow.formatBytes(dlRow.req.totalBytes);
-                                if (dlRow.running)
-                                    return "Downloading " + name + "  ·  " + appWindow.formatBytes(dlRow.req.receivedBytes) + " of " + appWindow.formatBytes(dlRow.req.totalBytes);
-                                if (dlRow.done)
-                                    return "Saved " + name + " to Downloads";
-                                if (dlRow.failed)
-                                    return "Download failed: " + name
-                                        + (dlRow.req.interruptReasonString ? "  ·  " + dlRow.req.interruptReasonString : "");
-                                return name;
-                            }
+                            text: dlRow.detail
+                            Accessible.ignored: true
                         }
 
                         IconButton {
@@ -3276,11 +3299,14 @@ ApplicationWindow {
                         }
 
                         IconButton {
-                            visible: dlRow.done
+                            visible: dlRow.openable
                             label: "Open"
-                            accessibleName: "Open downloaded file " + dlRow.req.downloadFileName
+                            accessibleName: "Open downloaded file " + dlRow.displayName
                             cornerRadius: appWindow.cornerRadius
-                            onClicked: backend.openPath((dlRow.req.downloadDirectory || backend.downloadDir()) + "/" + dlRow.req.downloadFileName)
+                            onClicked: {
+                                if (!backend.openDownload(dlRow.savedPath))
+                                    backend.notice("Not opened: this file can run code. Open it from the Downloads folder.");
+                            }
                         }
 
                         IconButton {
@@ -3294,7 +3320,7 @@ ApplicationWindow {
                         IconButton {
                             visible: dlRow.failed && appWindow.canRetryDownload(dlRow.req)
                             label: "Retry"
-                            accessibleName: "Retry downloading " + dlRow.req.downloadFileName
+                            accessibleName: "Retry downloading " + dlRow.displayName
                             cornerRadius: appWindow.cornerRadius
                             onClicked: retryDownload(dlRow.modelData)
                         }

@@ -103,6 +103,11 @@ public:
     Q_INVOKABLE QString downloadDir() const;
     // Opens a folder or file with the desktop's handler (xdg-open).
     Q_INVOKABLE void openPath(const QString &path) const;
+    // A finished download may be opened only if the saved file cannot run code or launch
+    // anything (no exec bit; not a program, script, desktop entry, AppImage or installer by
+    // its name or its content). openDownload checks again and returns false when it refuses.
+    Q_INVOKABLE bool canOpenDownload(const QString &path) const;
+    Q_INVOKABLE bool openDownload(const QString &path) const;
 
     // TypeSafe Jev scam check and DeepSeek page assistant.
     Q_INVOKABLE void checkScam(const QString &title, const QString &url, const QString &text);
