@@ -155,6 +155,34 @@ competitor research is committed as `docs/research/competition-2026-12.md`.
   trails Chrome's security fixes (the research agent measured 27 days or more; not
   re-checked). Defensible: private by default, small attack surface in its own code.
 
+## In flight since 2026-12-08, after the release (read this first)
+
+- **The owner rejected the state of `v0.6.0`** the same day: "Never ever commit and push a
+  product that is not fixed and you know is not fixed as i said the /goal was that it must be
+  up to the premium standards. Do fix the 'not fixed' part. then think of update the apps site
+  and the other things, and if you spin off subagents take a look so they dont repeat the same
+  task for hours."
+- **Rule from that:** nothing is pushed, tagged or released while a known-defect list exists.
+  All work is on the local branch `v0.7-work` (off `master` `1ff3cd1`), one worktree per agent
+  under `.claude/worktrees/v07-<name>` on a branch `w/<name>`. The `v0.6.0` tag stays as it is.
+- **Scope, with the owner's answers of 2026-12-08:** the contracts `dev/contracts/F11.md` to
+  `F17.md` (all `todo` in `dev/FEATURES.json`).
+  - F11: service workers after a site clear, download partials, history Undo.
+  - F12: suggestions, history writes and list reloads off the GUI thread.
+  - F13: ad blocking with path and type rules, element hiding, opt-in list updates.
+    Scriptlets and YouTube in-player ads are out of the built-in blocker.
+  - F14: web notifications. **`QT += dbus` is allowed** by the owner (QtDBus, in qt6-base).
+  - F15: more than one window. F16: DevTools.
+  - F17: uBlock Origin Lite through Qt's extension manager. The owner chose "Also allow uBO
+    Lite", which reverses "no extensions" for extensions the user installs by hand.
+  - **Passkeys are left out** by the owner's choice ("Leave passkeys out"): a named gap.
+- **When all of it is fixed and verified:** release `v0.7.0`, install it on the owner's machine
+  (needs their `sudo`), then update the apps site with its numbers. The owner's words: release,
+  "and install on my pc on the same time".
+- **Supervision rule:** an agent with no new commit or evidence file for 15 minutes is stopped
+  and its diff read; two failed attempts at one thing means it stops and reports.
+- **Memory is tight** (14 GB, about 5 free): one test browser per agent at a time.
+
 ## Left to do, in order
 
 1. **Owner:** install `v0.6.0` (command above), and update the apps site

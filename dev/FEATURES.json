@@ -139,6 +139,69 @@
         "artifacts/eval-r1-13a4c03/mutant-mb-validate.log"
       ],
       "note": "Ctrl+Shift+N opens a window on an off-the-record profile that writes nothing to disk. Evaluated round 1 on d03a858 (C01–C08) and after repairs 3635dd5/13a4c03 on 13a4c03 (C09: on an empty HOME a private run writes only an empty fcitx folder and, after a TLS page, Chromium's shared empty ~/.pki/nssdb; no QML, Mesa or pipeline cache)."
+    },
+    {
+      "id": "F11",
+      "title": "Three defects left open by v0.6.0: service workers after a site clear, download partials, history Undo",
+      "status": "todo",
+      "contract": "contracts/F11.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F12",
+      "title": "No GUI-thread stall for suggestions, history writes or list reloads",
+      "status": "todo",
+      "contract": "contracts/F12.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F13",
+      "title": "Ad blocking past the host level: path and type rules, element hiding, opt-in list updates",
+      "status": "todo",
+      "contract": "contracts/F13.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F14",
+      "title": "Web notifications reach the desktop",
+      "status": "todo",
+      "contract": "contracts/F14.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F15",
+      "title": "More than one window",
+      "status": "todo",
+      "contract": "contracts/F15.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F16",
+      "title": "DevTools",
+      "status": "todo",
+      "contract": "contracts/F16.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+    },
+    {
+      "id": "F17",
+      "title": "uBlock Origin Lite as a loadable extension",
+      "status": "todo",
+      "contract": "contracts/F17.md",
+      "code_revision": null,
+      "evidence": [],
+      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
     }
   ]
 }
