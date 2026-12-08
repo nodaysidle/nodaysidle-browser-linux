@@ -1976,6 +1976,7 @@ ApplicationWindow {
             }
             Shortcut {
                 sequences: ["F12", "Ctrl+Shift+I"]
+                enabled: dtWin.active
                 onActivated: dtWin.close()
             }
             WebEngineView {
@@ -2189,7 +2190,12 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
     Shortcut { sequence: "Ctrl+N"; onActivated: windows.open() }
-    Shortcut { sequences: ["F12", "Ctrl+Shift+I"]; onActivated: toggleDevTools(activeView) }
+    Shortcut {
+        sequences: ["F12", "Ctrl+Shift+I"]
+        // Guard against ambiguity with dtWin's shortcut (Qt WindowShortcut walks transientParent).
+        enabled: !(activeView && activeView.devToolsWindow && activeView.devToolsWindow.active)
+        onActivated: toggleDevTools(activeView)
+    }
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: backend.openPrivateWindow() }
     Shortcut { sequence: "Ctrl+F"; onActivated: openFind() }
     Shortcut { sequence: "Ctrl+H"; onActivated: toggleHistory() }
