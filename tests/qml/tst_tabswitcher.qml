@@ -219,6 +219,25 @@ Item {
             compare(switcher.matches[switcher.selected].index, 0, "Down still walks the restored tabs in strip order");
         }
 
+        function test_words_in_the_title_outrank_words_found_only_in_the_address() {
+            switcher.close();
+            tryCompare(switcher, "visible", false);
+            tabs.clear();
+            tabs.append({ title: "Page 2", url: "http://127.0.0.1:8000/p2", icon: "", audible: false, muted: false });
+            tabs.append({ title: "Page 1", url: "http://127.0.0.1:8000/p1", icon: "", audible: false, muted: false });
+            tabs.append({ title: "Notes", url: "http://127.0.0.1:8000/page", icon: "", audible: false, muted: false });
+            switcher.currentIndex = 2;
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+
+            typeText("page 1");
+            compare(switcher.matches.length, 3, "every tab has both words in its title or address");
+            compare(switcher.matches[0].index, 1, "the tab titled Page 1 is first");
+            compare(switcher.matches[1].index, 0, "Page 2 matches 1 only through its address");
+            compare(switcher.matches[2].index, 2, "a tab matching only by address is last");
+            switcher.close();
+        }
+
         function test_subsequence_fuzzy_match() {
             switcher.close();
             tryCompare(switcher, "visible", false);

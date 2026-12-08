@@ -1218,8 +1218,10 @@ ApplicationWindow {
     }
 
     function dismissDownload(item) {
+        // A failed download is cancelled too: that is what removes its partial ".download" file.
         if (item && item.req && (item.req.state === WebEngineDownloadRequest.DownloadRequested ||
-                                 item.req.state === WebEngineDownloadRequest.DownloadInProgress)) {
+                                 item.req.state === WebEngineDownloadRequest.DownloadInProgress ||
+                                 item.req.state === WebEngineDownloadRequest.DownloadInterrupted)) {
             item.req.cancel();
         }
         // The Repeater hands its delegate a copy of the entry: compare the request, not the entry.
@@ -1234,6 +1236,15 @@ ApplicationWindow {
     // so a download that cannot be continued keeps its failure on the shelf with Dismiss only.
     function canRetryDownload(req) {
         return !!req && req.state === WebEngineDownloadRequest.DownloadInterrupted && !req.isFinished;
+    }
+
+    // Chromium gives up on a download the server keeps cutting with the reason "canceled by
+    // the user", which nobody did (a real cancel has its own state and never reaches this
+    // text). That reason is left out so the shelf does not blame the user.
+    function downloadFailureReason(req) {
+        if (!req || !req.interruptReasonString || req.interruptReason === WebEngineDownloadRequest.UserCanceled)
+            return "";
+        return "  ·  " + req.interruptReasonString;
     }
 
     function retryDownload(item) {
@@ -3295,7 +3306,7 @@ ApplicationWindow {
                         if (done)
                             return openable ? "saved to Downloads" : "saved to Downloads  ·  it can run code, so open it from the folder";
                         if (failed)
-                            return "download failed" + (req.interruptReasonString ? "  ·  " + req.interruptReasonString : "");
+                            return "download failed" + appWindow.downloadFailureReason(req);
                         return "cancelled";
                     }
 

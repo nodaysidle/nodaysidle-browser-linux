@@ -85,6 +85,11 @@ Popup {
             return;
         }
 
+        // Best first: every word is in the title; then rows that need the address for a word
+        // (so "page 1" picks "Page 1", not "Page 2" at 127.0.0.1). Within each, a title that
+        // starts with the first word goes first.
+        const titlePrefix = [];
+        const titleOnly = [];
         const prefix = [];
         const substring = [];
         const fuzzyTitle = [];
@@ -104,7 +109,9 @@ Popup {
                 audible: tab.audible === true,
                 muted: tab.muted === true
             };
-            if (words.every(w => title.includes(w) || url.includes(w))) {
+            if (words.every(w => title.includes(w))) {
+                (title.startsWith(token) ? titlePrefix : titleOnly).push(row);
+            } else if (words.every(w => title.includes(w) || url.includes(w))) {
                 (title.startsWith(token) ? prefix : substring).push(row);
             } else if (allowFuzzy) {
                 if (isSubsequence(token, title))
@@ -113,7 +120,7 @@ Popup {
                     fuzzyUrl.push(row);
             }
         }
-        matches = prefix.concat(substring, fuzzyTitle, fuzzyUrl);
+        matches = titlePrefix.concat(titleOnly, prefix, substring, fuzzyTitle, fuzzyUrl);
         selected = Math.min(selected, Math.max(0, matches.length - 1));
     }
 
