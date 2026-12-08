@@ -336,8 +336,10 @@ QVariantList Backend::suggest(const QString &query, int limit) {
 }
 
 void Backend::clearHistory() {
-    // Keep the list in memory so the toast's Undo can put it back.
-    m_historyBackup = m_history;
+    // Keep the list in memory so the toast's Undo can put it back. Clearing an empty history
+    // again leaves the backup alone, or that Undo would restore nothing.
+    if (!m_history.isEmpty())
+        m_historyBackup = m_history;
     m_history.clear();
     m_historyDirty = true;
     flushHistory();

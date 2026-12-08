@@ -251,6 +251,14 @@ void historyChecks(Backend &b) {
     check(restored.size() == 3, QString("undo restores and keeps the new visit, got %1").arg(restored.size()));
     checkEq(restored.value(0).toMap().value("url").toString(), "https://c.example/", "visit after clear is newest");
 
+    // A second clear of an already empty history (pressed again while the first toast is up)
+    // must not throw away what the first clear removed.
+    b.clearHistory();
+    b.clearHistory();
+    b.undoClearHistory();
+    check(b.searchHistory("", 10).size() == 3,
+          QString("clear, clear, undo restores the first clear's visits, got %1").arg(b.searchHistory("", 10).size()));
+
     for (int i = 0; i < 5100; ++i)
         b.recordVisit(QString("https://n%1.example/").arg(i), "n");
     check(b.searchHistory("", 6000).size() == 5000, "history is capped at 5000");
