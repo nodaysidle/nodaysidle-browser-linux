@@ -119,7 +119,7 @@ Released 2026-12-08: a Settings panel, keyboard link hints, a private window and
 **Fixed**
 - `--incognito` and `--private-window` open a private window and `--help` and `--version` answer and exit; before, Omarchy's private-browser key opened a normal window
 - Ad blocking: an exception limited with `~site` is honoured, a filter list that starts with a byte-order mark keeps its first entry, and a line that is only a public suffix no longer blocks every site under it
-- A second **Clear all** of history no longer destroys the Undo; the highlighted domain in the address bar is right for an address with a backslash; clearing a site finds the cookies of sites with non-ASCII names, and no longer waits 3 s when one of its tabs is unloaded
+- Clearing an already empty history no longer destroys the Undo of the clear before it; the highlighted domain in the address bar is right for an address with a backslash; clearing a site finds the cookies of sites with non-ASCII names, and no longer waits 3 s when one of its tabs is unloaded
 - The download shelf shows a file name's real ending and offers no Open for files that can run code; Retry never loads the file in a tab
 - Settings keeps the focused field in view in a short window; after a restart `Ctrl+K` no longer pre-selects an arbitrary tab; `Alt+Y` copies the address of a mail link or the number of a phone link
 - The link-hint overlay can no longer be pre-defined by a page, and hints paint faster on very large pages

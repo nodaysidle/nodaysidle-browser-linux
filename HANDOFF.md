@@ -171,7 +171,8 @@ competitor research is committed as `docs/research/competition-2026-12.md`.
 4. **Site clear:** remove the service workers of origins whose only tabs are unloaded or not
    yet restored (stated as a known limit in the notes).
 5. **Download shelf:** a failed download whose temp file Chromium renamed (a second download
-   of the same name while the first partial existed) keeps its partial after Dismiss.
+   of the same name while the first partial existed) keeps its partial after Dismiss:
+   `removePartialDownload` only knows the name `<file>.download`.
 6. **The features the six commits added still have no contract in `dev/`.** The release
    evaluation covered them as a smoke test, not as a harness evaluation.
 7. **History Undo** reverses the last "Clear all" only: clear, visit a page, clear, Undo
