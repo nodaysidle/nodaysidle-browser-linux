@@ -15,7 +15,7 @@ Popup {
     height: Math.min(580, (parent ? parent.height : 580) - 48)
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    closePolicy: Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     Overlay.modal: Rectangle {
         color: Qt.rgba(0, 0, 0, 0.35)
@@ -112,7 +112,13 @@ Popup {
         Accessible.name: "Keyboard shortcuts"
 
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Down) {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_F1
+                || ((event.modifiers & Qt.ControlModifier)
+                    && (event.key === Qt.Key_Question
+                        || (event.key === Qt.Key_Slash && (event.modifiers & Qt.ShiftModifier))))) {
+                root.close();
+                event.accepted = true;
+            } else if (event.key === Qt.Key_Down) {
                 flick.contentY = Math.min(Math.max(0, flick.contentHeight - flick.height), flick.contentY + 48);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Up) {

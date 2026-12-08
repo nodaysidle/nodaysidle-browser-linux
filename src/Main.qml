@@ -286,6 +286,7 @@ ApplicationWindow {
             next: 0,
             inFlight: 0,
             swDone: false,
+            swDispatched: false,
             finishing: false,
             views: views,
             waiting: views.slice(),
@@ -310,13 +311,24 @@ ApplicationWindow {
             + " })(); true";
     }
 
+    function scheduleDiscardSiteTabs(job) {
+        if (!job || job.swDone || job.swDispatched)
+            return;
+        job.swDispatched = true;
+        swUnregisterPoll.stop();
+        const expectedSeq = job.seq;
+        Qt.callLater(function() {
+            if (siteClear && siteClear.seq === expectedSeq && !siteClear.swDone)
+                discardSiteTabs();
+        });
+    }
+
     function pollSiteWorkers() {
         const job = siteClear;
-        if (!job || job.swDone)
+        if (!job || job.swDone || job.swDispatched)
             return;
         if (job.waiting.length === 0 || Date.now() - job.started > 3000) {
-            swUnregisterPoll.stop();
-            discardSiteTabs();
+            scheduleDiscardSiteTabs(job);
             return;
         }
         for (const view of job.waiting.slice()) {
@@ -327,15 +339,13 @@ ApplicationWindow {
                 continue;
             }
             view.runJavaScript("self.__ndWorkersGone === true", WebEngineScript.ApplicationWorld, function(done) {
-                if (!siteClear || siteClear !== job || job.swDone)
+                if (!siteClear || siteClear !== job || job.swDone || job.swDispatched)
                     return;
                 const at = job.waiting.indexOf(view);
                 if (done && at >= 0) {
                     job.waiting.splice(at, 1);
-                    if (job.waiting.length === 0) {
-                        swUnregisterPoll.stop();
-                        discardSiteTabs();
-                    }
+                    if (job.waiting.length === 0)
+                        scheduleDiscardSiteTabs(job);
                 }
             });
         }
@@ -346,6 +356,7 @@ ApplicationWindow {
         if (!job || job.swDone)
             return;
         job.swDone = true;
+        job.swDispatched = true;
         swUnregisterPoll.stop();
         for (const view of job.views) {
             if (!view || view.unregistering === undefined)
@@ -863,15 +874,15 @@ ApplicationWindow {
             return;
         }
         // F07 site clear: service worker unregistration finished on this tab.
+        // Defer discardSiteTabs() off AddMessageToConsole's stack: switching lifecycleState
+        // to Discarded synchronously destroys WebContents while its console callback is live.
         if (m && m.t === "sw-done") {
-            if (siteClear && !siteClear.swDone && m.seq === siteClear.seq) {
+            if (siteClear && !siteClear.swDone && !siteClear.swDispatched && m.seq === siteClear.seq) {
                 const at = siteClear.waiting.indexOf(view);
                 if (at >= 0)
                     siteClear.waiting.splice(at, 1);
-                if (siteClear.waiting.length === 0) {
-                    swUnregisterPoll.stop();
-                    discardSiteTabs();
-                }
+                if (siteClear.waiting.length === 0)
+                    scheduleDiscardSiteTabs(siteClear);
             }
             return;
         }
