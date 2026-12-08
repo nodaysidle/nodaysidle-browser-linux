@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QFuture>
+#include <QFutureWatcher>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -10,6 +12,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
+#include <functional>
 
 class QQuickItem;
 
@@ -32,7 +35,8 @@ public:
     bool privateSession() const { return m_privateSession; }
     // Starts a private window: a new process of this program with --private, writing nothing.
     Q_INVOKABLE bool openPrivateWindow(const QString &url = QString());
-    ~Backend() override = default;
+    // Waits for a history write in flight and writes the final state before the object goes.
+    ~Backend() override;
 
     QVariantList bookmarks() const { return m_bookmarks; }
     bool hasJevKey() const { return !m_jevKey.isEmpty(); }
@@ -91,7 +95,20 @@ public:
     // Puts the last cleared history or deleted bookmark back (F18).
     Q_INVOKABLE void undoClearHistory();
     Q_INVOKABLE void undoRemoveBookmark();
+    // Writes history.json off the GUI thread. One write runs at a time, each from a snapshot
+    // taken when it starts, so the file is never older than an earlier write; a request that
+    // arrives meanwhile starts one more write when the running one is done.
+    void saveHistoryAsync();
+    // The barrier for quitting and for tests: waits for a write in flight, then writes what
+    // has changed since and waits for that. Returns once the file holds the current history.
     void flushHistory();
+    // Called on the writer thread around every history write, so a test can hold one write
+    // in flight and record the order they land in. Never set outside the tests.
+    struct HistoryWriteHooks {
+        std::function<void(quint64 version)> before;
+        std::function<void(quint64 version, int entries, bool ok)> after;
+    };
+    static void setHistoryWriteHooks(const HistoryWriteHooks &hooks);
     // Removes a password this app put on the clipboard, if it is still there.
     void clearSecretClipboard();
     // Used by the importer; both skip what is already stored and return how many were added.
@@ -138,6 +155,8 @@ private:
     void reindexBookmarks();
     void saveBookmarks();
     void markHistoryChanged();
+    void waitForHistoryWrite();
+    void historyWriteFinished();
     // Search state kept beside m_history: every change to the list goes through one of these.
     void historyReplaced();
     void historyAppended();
@@ -170,7 +189,13 @@ private:
     bool m_privateSession = false;
     bool m_historyReadOnly = false;
     bool m_bookmarksReadOnly = false;
+    // History that no successful or running write holds yet.
     bool m_historyDirty = false;
+    bool m_historyInFlight = false;
+    bool m_historyWriteQueued = false;
+    quint64 m_historyWriteSeq = 0;
+    QFuture<bool> m_historyFuture;
+    QFutureWatcher<bool> m_historyWatcher;
     QByteArray m_lastSessionJson;
     QVariantMap m_bookmarkBackup;
     bool m_bookmarkBackupValid = false;

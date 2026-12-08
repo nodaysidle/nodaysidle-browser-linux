@@ -25,6 +25,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStringMatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
@@ -48,7 +49,8 @@ Backend::Backend(bool privateSession, QObject *parent) : QObject(parent), m_priv
     }
     m_historySave.setSingleShot(true);
     m_historySave.setInterval(2000);
-    connect(&m_historySave, &QTimer::timeout, this, &Backend::flushHistory);
+    connect(&m_historySave, &QTimer::timeout, this, &Backend::saveHistoryAsync);
+    connect(&m_historyWatcher, &QFutureWatcher<bool>::finished, this, &Backend::historyWriteFinished);
     m_secretClear.setSingleShot(true);
     m_secretClear.setInterval(secretClipboardMs);
     connect(&m_secretClear, &QTimer::timeout, this, &Backend::clearSecretClipboard);
@@ -174,28 +176,100 @@ void Backend::markHistoryChanged() {
     m_historySave.start();
 }
 
+namespace {
+
+Backend::HistoryWriteHooks &historyHooks() {
+    static Backend::HistoryWriteHooks hooks;
+    return hooks;
+}
+
+// Runs on a worker thread and touches nothing of the Backend: the list is the copy taken when
+// the write started.
+bool writeHistoryFile(const QVariantList &history, const QString &path, quint64 version,
+                      const Backend::HistoryWriteHooks &hooks) {
+    if (hooks.before)
+        hooks.before(version);
+    bool ok = false;
+    do {
+        ensurePrivateDir(QFileInfo(path).absolutePath());
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            break;
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        QJsonArray array;
+        for (const auto &entry : history)
+            array.append(QJsonObject::fromVariantMap(entry.toMap()));
+        const QByteArray payload = QJsonDocument(array).toJson(QJsonDocument::Compact);
+        if (file.write(payload) != payload.size()) {
+            file.cancelWriting();
+            break;
+        }
+        ok = file.commit();
+        if (ok)
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    } while (false);
+    if (!ok)
+        qWarning("nodaysidle: history could not be written to %s", qPrintable(path));
+    if (hooks.after)
+        hooks.after(version, int(history.size()), ok);
+    return ok;
+}
+
+}  // namespace
+
+void Backend::setHistoryWriteHooks(const HistoryWriteHooks &hooks) {
+    historyHooks() = hooks;
+}
+
+Backend::~Backend() {
+    flushHistory();
+}
+
+void Backend::saveHistoryAsync() {
+    m_historySave.stop();
+    if (m_historyReadOnly)
+        return;
+    if (m_historyInFlight) {
+        m_historyWriteQueued = true;
+        return;
+    }
+    if (!m_historyDirty)
+        return;
+    // Dirty again if this write fails, so the next one (or the quit) tries once more.
+    m_historyDirty = false;
+    m_historyInFlight = true;
+    m_historyFuture = QtConcurrent::run(writeHistoryFile, m_history, historyPath(), ++m_historyWriteSeq, historyHooks());
+    m_historyWatcher.setFuture(m_historyFuture);
+}
+
+void Backend::waitForHistoryWrite() {
+    if (!m_historyInFlight)
+        return;
+    m_historyFuture.waitForFinished();
+    if (!m_historyFuture.result())
+        m_historyDirty = true;
+    m_historyInFlight = false;
+}
+
+void Backend::historyWriteFinished() {
+    // A flush may have collected this write already, and a newer one may be running by now.
+    if (!m_historyInFlight || !m_historyFuture.isFinished())
+        return;
+    waitForHistoryWrite();
+    if (m_historyWriteQueued) {
+        m_historyWriteQueued = false;
+        saveHistoryAsync();
+    }
+}
+
 void Backend::flushHistory() {
     m_historySave.stop();
+    m_historyWriteQueued = false;
+    waitForHistoryWrite();
     if (!m_historyDirty || m_historyReadOnly)
         return;
-    const QString path = historyPath();
-    ensurePrivateDir(QFileInfo(path).absolutePath());
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return;
-    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    QJsonArray array;
-    for (const auto &entry : m_history)
-        array.append(QJsonObject::fromVariantMap(entry.toMap()));
-    const QByteArray payload = QJsonDocument(array).toJson(QJsonDocument::Compact);
-    if (file.write(payload) != payload.size()) {
-        file.cancelWriting();
-        return;
-    }
-    if (file.commit()) {
-        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
-        m_historyDirty = false;
-    }
+    saveHistoryAsync();
+    waitForHistoryWrite();
 }
 
 static QString originOf(const QString &url) {
@@ -270,7 +344,7 @@ int Backend::addImportedHistory(const QVariantList &items) {
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     historyReplaced();
     m_historyDirty = true;
-    flushHistory();
+    saveHistoryAsync();
     return added;
 }
 
@@ -443,7 +517,7 @@ void Backend::clearHistory() {
     m_history.clear();
     historyReplaced();
     m_historyDirty = true;
-    flushHistory();
+    saveHistoryAsync();
 }
 
 void Backend::undoClearHistory() {
@@ -456,7 +530,7 @@ void Backend::undoClearHistory() {
         m_history = m_history.mid(m_history.size() - maxHistoryEntries);
     historyReplaced();
     m_historyDirty = true;
-    flushHistory();
+    saveHistoryAsync();
 }
 
 QString Backend::homeUrl() const {

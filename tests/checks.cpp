@@ -28,7 +28,12 @@
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QElapsedTimer>
+#include <QMutex>
 #include <QRandomGenerator>
+#include <QSemaphore>
+#include <QThread>
+#include <QThreadPool>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -36,6 +41,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -1887,6 +1894,157 @@ void historySearchEquivalenceChecks(const QString &dataDir) {
         QFile::remove(dataDir + "/" + QString::fromLatin1(name));
 }
 
+// --- History writes off the GUI thread (F12) -------------------------------------------------
+
+// What the writer thread reports through Backend's test hooks.
+struct WriteLog {
+    QMutex mutex;
+    QList<quint64> versions;
+    QList<int> entries;
+    int starts = 0;
+    int failures = 0;
+    std::atomic<bool> slowFirst{false};
+    QSemaphore gate;
+    std::atomic<bool> holdFirst{false};
+
+    Backend::HistoryWriteHooks hooks() {
+        Backend::HistoryWriteHooks h;
+        h.before = [this](quint64) {
+            {
+                QMutexLocker lock(&mutex);
+                ++starts;
+            }
+            if (slowFirst.exchange(false))
+                QThread::msleep(120);
+            if (holdFirst.exchange(false))
+                gate.acquire();
+        };
+        h.after = [this](quint64 version, int count, bool ok) {
+            QMutexLocker lock(&mutex);
+            versions << version;
+            entries << count;
+            failures += ok ? 0 : 1;
+        };
+        return h;
+    }
+};
+
+void historyWriteChecks(const QString &dataDir) {
+    const auto reset = [&]() {
+        Backend::setHistoryWriteHooks({});
+        QThreadPool::globalInstance()->waitForDone();
+        QFile::remove(dataDir + "/history.json");
+    };
+    reset();
+
+    // C04: a burst of visits with a write started after each one, the first write slow. The
+    // slow write must finish before the next starts, or the 1-entry file would land last.
+    {
+        WriteLog log;
+        log.slowFirst = true;
+        Backend::setHistoryWriteHooks(log.hooks());
+        {
+            Backend b;
+            for (int i = 0; i < 50; ++i) {
+                b.recordVisit(QString("https://burst.example/%1").arg(i), QString("Burst %1").arg(i));
+                b.saveHistoryAsync();
+                if (i % 9 == 0)
+                    QThread::msleep(15);
+                QCoreApplication::processEvents();
+            }
+            b.flushHistory();
+            const QVariantList onDisk = historyFromFile(dataDir);
+            bool inOrder = onDisk.size() == 50;
+            for (int i = 0; inOrder && i < 50; ++i)
+                inOrder = onDisk[i].toMap()["url"].toString() == QString("https://burst.example/%1").arg(i);
+            check(inOrder, QString("50 visits in a burst: the file holds all 50, in order (%1 entries)").arg(onDisk.size()));
+        }
+        // A write that was not ordered would land after this and shorten the file.
+        QThread::msleep(250);
+        QThreadPool::globalInstance()->waitForDone();
+        QMutexLocker lock(&log.mutex);
+        bool growing = !log.entries.isEmpty();
+        for (int i = 1; i < log.entries.size(); ++i)
+            growing = growing && log.entries[i] >= log.entries[i - 1] && log.versions[i] > log.versions[i - 1];
+        check(growing, "every write of the burst held at least as many visits as the one before it, in start order");
+        check(log.entries.size() >= 2 && log.entries.size() < 50,
+              QString("the burst took %1 writes, fewer than one per visit").arg(log.entries.size()));
+        check(!log.entries.isEmpty() && log.entries.last() == 50, "the last write held all 50 visits");
+        check(log.failures == 0, "no write of the burst failed");
+        check(historyFromFile(dataDir).size() == 50, "the file still holds 50 visits after every write has landed");
+    }
+    reset();
+
+    // C05: a write is held in flight, more visits arrive, then the Backend is destroyed.
+    {
+        WriteLog log;
+        Backend *b = new Backend;
+        log.holdFirst = true;
+        Backend::setHistoryWriteHooks(log.hooks());
+        for (int i = 0; i < 3; ++i)
+            b->recordVisit(QString("https://held.example/%1").arg(i), "Held");
+        b->saveHistoryAsync();
+        QThread::msleep(40);
+        for (int i = 3; i < 5; ++i)
+            b->recordVisit(QString("https://held.example/%1").arg(i), "Held");
+        std::thread release([&log]() {
+            QThread::msleep(200);
+            log.gate.release();
+        });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        delete b;
+        const qint64 waited = elapsed.elapsed();
+        release.join();
+        QThreadPool::globalInstance()->waitForDone();
+        check(waited >= 150, QString("the destructor waited for the write in flight (%1 ms)").arg(waited));
+        QMutexLocker lock(&log.mutex);
+        check(log.entries.size() == 2 && log.entries.last() == 5,
+              QString("the held write finished and a final write of 5 visits followed (%1 writes)").arg(log.entries.size()));
+        check(historyFromFile(dataDir).size() == 5, "the file holds the final state after the destructor returned");
+    }
+    reset();
+
+    // A write that fails keeps the history dirty: the next flush writes it.
+    {
+        WriteLog log;
+        Backend::setHistoryWriteHooks(log.hooks());
+        Backend b;
+        b.recordVisit("https://retry.example/", "Retry");
+        // A folder where the file belongs: the temporary file is written, the rename fails.
+        QDir().mkpath(dataDir + "/history.json");
+        QFile keep(dataDir + "/history.json/keep");
+        check(keep.open(QIODevice::WriteOnly), "the folder in the file's place is made");
+        keep.close();
+        b.saveHistoryAsync();
+        b.flushHistory();
+        check(log.failures >= 1, "a write that cannot replace the history file reports the failure");
+        QDir(dataDir + "/history.json").removeRecursively();
+        b.flushHistory();
+        check(historyFromFile(dataDir).size() == 1, "a failed write is written by the next flush");
+    }
+    reset();
+
+    // C08: a private window starts no write at all.
+    {
+        WriteLog log;
+        Backend::setHistoryWriteHooks(log.hooks());
+        {
+            Backend b(true);
+            b.recordVisit("https://private-write.example/", "Private");
+            b.saveHistoryAsync();
+            b.clearHistory();
+            b.undoClearHistory();
+            b.addImportedHistory({QVariantMap{{"url", "https://i.example/"}, {"title", "I"}, {"time", 1}}});
+            b.flushHistory();
+        }
+        QThreadPool::globalInstance()->waitForDone();
+        check(log.starts == 0, QString("a private window starts no history write, started %1").arg(log.starts));
+        check(!QFileInfo::exists(dataDir + "/history.json"), "a private window leaves no history file");
+    }
+    reset();
+}
+
 // --- Importer (CSV parsing + active SQLite WAL read) ---------------------------------
 
 void importerChecks(const QString &dataDir) {
@@ -2080,6 +2238,7 @@ int main(int argc, char **argv) {
     vaultStoreChecks(dataDir);
     importedHistoryChecks(dataDir);
     historySearchEquivalenceChecks(dataDir);
+    historyWriteChecks(dataDir);
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)
