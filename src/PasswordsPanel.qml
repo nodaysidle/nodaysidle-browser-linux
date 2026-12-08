@@ -16,14 +16,68 @@ Rectangle {
     property bool importFailed: false
     // Deleting a login needs a second click on the same row (F18).
     property int confirmDelete: -1
+    property bool addOpen: false
+    property string addError: ""
+    property bool addPassVisible: false
 
     signal closeRequested()
 
     color: theme.surface
     border.color: theme.line
 
-    // Shown passwords are not kept in memory once the panel is closed.
-    onVisibleChanged: if (!visible) { confirmDelete = -1; revealed = ({}); }
+    // Shown and typed passwords are not kept in memory once the panel is closed.
+    onVisibleChanged: if (!visible) { confirmDelete = -1; revealed = ({}); clearAddForm(); addOpen = false; }
+
+    function clearAddForm() {
+        addSiteField.text = "";
+        addUserField.text = "";
+        addPassField.text = "";
+        addError = "";
+        addPassVisible = false;
+    }
+
+    function toggleAddForm() {
+        if (backend.privateSession || !vault.available)
+            return;
+        if (addOpen) {
+            clearAddForm();
+            addOpen = false;
+            search.forceActiveFocus();
+        } else {
+            clearAddForm();
+            addOpen = true;
+            addSiteField.forceActiveFocus();
+        }
+    }
+
+    function saveAddedLogin() {
+        if (backend.privateSession || !vault.available)
+            return;
+        var site = addSiteField.text.trim();
+        var user = addUserField.text.trim();
+        var pass = addPassField.text;
+        if (site.length === 0) {
+            addError = "Enter a site address (for example https://example.com).";
+            addSiteField.forceActiveFocus();
+            return;
+        }
+        if (!/^https?:\/\//i.test(site))
+            site = "https://" + site;
+        if (pass.length === 0) {
+            addError = "Enter or generate a password.";
+            addPassField.forceActiveFocus();
+            return;
+        }
+        if (vault.upsertLogin(site, user, pass)) {
+            clearAddForm();
+            addOpen = false;
+            backend.notice("Password saved");
+            refresh();
+            search.forceActiveFocus();
+        } else {
+            addError = vault.problem.length > 0 ? vault.problem : "Use a valid http or https site address.";
+        }
+    }
 
     Timer {
         id: confirmResetTimer
@@ -41,6 +95,8 @@ Rectangle {
         revealed = ({});
         importResult = "";
         confirmDelete = -1;
+        clearAddForm();
+        addOpen = false;
         sources = importer.sources();
         refresh();
         search.forceActiveFocus();
@@ -93,7 +149,11 @@ Rectangle {
     // Escape, sent on by the window's one Escape handler: a delete waiting for its second
     // press is cancelled first, and only the next Escape closes the panel.
     function handleEscape() {
-        if (confirmDelete !== -1) {
+        if (addOpen) {
+            clearAddForm();
+            addOpen = false;
+            search.forceActiveFocus();
+        } else if (confirmDelete !== -1) {
             confirmDelete = -1;
             confirmResetTimer.stop();
         } else {
@@ -143,6 +203,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            spacing: 6
 
             Text {
                 text: "Passwords"
@@ -153,11 +214,142 @@ Rectangle {
             }
 
             IconButton {
+                visible: vault.available && !backend.privateSession
+                label: root.addOpen ? "Cancel" : "Add login"
+                buttonSize: 24
+                active: root.addOpen
+                accessibleName: root.addOpen ? "Cancel adding a login" : "Add a saved login"
+                cornerRadius: root.cornerRadius
+                onClicked: root.toggleAddForm()
+            }
+
+            IconButton {
                 icon: "close"
                 buttonSize: 24
                 accessibleName: "Close passwords"
                 cornerRadius: root.cornerRadius
                 onClicked: root.closeRequested()
+            }
+        }
+
+        // Inline manual add-login form (disabled/hidden in private mode).
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: addFormCol.implicitHeight + 16
+            visible: root.addOpen && vault.available && !backend.privateSession
+            radius: root.cornerRadius
+            color: theme.chrome
+            border.color: theme.line
+
+            ColumnLayout {
+                id: addFormCol
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+                spacing: 6
+
+                TextField {
+                    id: addSiteField
+                    Layout.fillWidth: true
+                    Accessible.name: "Site URL"
+                    placeholderText: "https://example.com"
+                    placeholderTextColor: theme.mutedText
+                    color: theme.textStrong
+                    font.pixelSize: 12
+                    selectByMouse: true
+                    background: Rectangle {
+                        radius: root.cornerRadius
+                        color: theme.surface
+                        border.color: addSiteField.activeFocus ? theme.focusRing : theme.inputBorder
+                    }
+                    onTextEdited: root.addError = ""
+                    onAccepted: addUserField.forceActiveFocus()
+                }
+
+                TextField {
+                    id: addUserField
+                    Layout.fillWidth: true
+                    Accessible.name: "Username"
+                    placeholderText: "Username or email"
+                    placeholderTextColor: theme.mutedText
+                    color: theme.textStrong
+                    font.pixelSize: 12
+                    selectByMouse: true
+                    background: Rectangle {
+                        radius: root.cornerRadius
+                        color: theme.surface
+                        border.color: addUserField.activeFocus ? theme.focusRing : theme.inputBorder
+                    }
+                    onTextEdited: root.addError = ""
+                    onAccepted: addPassField.forceActiveFocus()
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    TextField {
+                        id: addPassField
+                        Layout.fillWidth: true
+                        Accessible.name: "Password"
+                        placeholderText: "Password"
+                        placeholderTextColor: theme.mutedText
+                        color: theme.textStrong
+                        font.pixelSize: 12
+                        selectByMouse: true
+                        echoMode: root.addPassVisible ? TextInput.Normal : TextInput.Password
+                        background: Rectangle {
+                            radius: root.cornerRadius
+                            color: theme.surface
+                            border.color: addPassField.activeFocus ? theme.focusRing : theme.inputBorder
+                        }
+                        onTextEdited: root.addError = ""
+                        onAccepted: root.saveAddedLogin()
+                    }
+
+                    IconButton {
+                        label: root.addPassVisible ? "Hide" : "Show"
+                        buttonSize: 26
+                        accessibleName: root.addPassVisible ? "Hide password" : "Show password"
+                        cornerRadius: root.cornerRadius
+                        onClicked: root.addPassVisible = !root.addPassVisible
+                    }
+
+                    IconButton {
+                        label: "Generate"
+                        buttonSize: 26
+                        accessibleName: "Generate a strong password"
+                        cornerRadius: root.cornerRadius
+                        onClicked: {
+                            addPassField.text = vault.generatePassword(20);
+                            root.addPassVisible = true;
+                            root.addError = "";
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: root.addError.length > 0
+                    text: root.addError
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                    color: theme.red
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    IconButton {
+                        label: "Save"
+                        buttonSize: 26
+                        active: true
+                        accessibleName: "Save login"
+                        cornerRadius: root.cornerRadius
+                        onClicked: root.saveAddedLogin()
+                    }
+                }
             }
         }
 

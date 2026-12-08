@@ -43,7 +43,16 @@ ApplicationWindow {
         sourceCode: "var __ndNonce = '" + vault.nonce + "';\nvar __ndPrivate = " + backend.privateSession + ";\n"
             + backend.readResource(":/login.js")
     }]
-    readonly property var pageScripts: chromeAppScripts.concat(loginScripts)
+    // Pre-injected once per document in ApplicationWorld (zero DOM work until start() is called)
+    // so Alt+F / Alt+Shift+F / Alt+Y never serialize and IPC-send 35 KB on every press.
+    readonly property var hintsScripts: [{
+        name: "hints",
+        injectionPoint: WebEngineScript.DocumentReady,
+        worldId: WebEngineScript.ApplicationWorld,
+        runsOnSubFrames: false,
+        sourceCode: backend.readResource(":/hints.js")
+    }]
+    readonly property var pageScripts: chromeAppScripts.concat(loginScripts, hintsScripts)
     readonly property string hintsSource: backend.readResource(":/hints.js")
     // Injected before the start page's own scripts so it never flashes the default dark theme.
     readonly property var homeThemeScript: [{
@@ -66,9 +75,10 @@ ApplicationWindow {
     property var activeView: null
     onActiveViewChanged: {
         var nextUrl = activeView ? activeView.url.toString() : "";
+        hoveredLinkUrl = "";
         if (askUrl.length > 0 && nextUrl !== askUrl)
             resetAskConversation();
-        if (accountChoices && accountChoices.view !== activeView)
+        if (accountChoices && !accountChoices.isPopup && accountChoices.view !== activeView)
             accountChoices = null;
         if (hintsActive && hintsView !== activeView)
             closeHints(false);
@@ -76,12 +86,14 @@ ApplicationWindow {
         if (scamBusy)
             cancelScamCheck();
         scamScores = null;
+        scamOutput.text = "";
         if (findVisible) {
             const shown = activeView;
             // Searching again would move to the next match: show the tab's own last answer.
             if (findInput.text.length === 0)
                 findStatus = "";
-            else if (shown && shown.findResult && shown.findResult.text === findInput.text)
+            else if (shown && shown.findResult && shown.findResult.text === findInput.text
+                     && shown.findResult.caseSensitive === findCaseSensitive)
                 findStatus = shown.findResult.status;
             else
                 runFind(false);
@@ -107,6 +119,8 @@ ApplicationWindow {
     onCurrentTabIndexChanged: {
         if (shiftingTabIndex)
             return;
+        if (currentTabIndex >= 0 && currentTabIndex < tabsModel.count)
+            tabsModel.setProperty(currentTabIndex, "lastActiveAt", nextMruStamp());
         if (pageFullScreen)
             exitPageFullScreen();
         // The address field showed the tab that was left. Let go of it, so it shows this tab's
@@ -148,9 +162,23 @@ ApplicationWindow {
     // A context menu that is open: Escape closes it before anything behind it.
     property var activeMenu: null
     property bool findVisible: false
+    property bool findCaseSensitive: false
+    property string hoveredLinkUrl: ""
+    property double mruClock: 0
+    readonly property string activeSearchEngineName: {
+        const id = prefs.searchEngine;
+        if (id === "custom")
+            return "Custom search";
+        const engines = prefs.searchEngines;
+        for (let i = 0; i < engines.length; ++i) {
+            if (engines[i].id === id)
+                return engines[i].name;
+        }
+        return "DuckDuckGo";
+    }
     property bool hintsActive: false
     property bool hintsReady: false
-    property bool hintsNewTab: false
+    property string hintsMode: "open"
     property int hintsCount: 0
     property string hintsPrefix: ""
     property var hintsView: null
@@ -219,28 +247,46 @@ ApplicationWindow {
     // origin's page storage is cleared from an empty page made at that origin (no request is
     // sent and none of the site's scripts run), then the cookies go and the tabs reload.
     property var siteClear: null
-    // Open popup windows' views: they hold sessionStorage too.
+    property int siteClearSeq: 0
+    property int siteClearPoolCount: 0
     property int siteDataTick: 0
 
-    // Repeater items and the Loader item are typed QQuickItem/QObject to the linter.
+    // Repeater items are typed QQuickItem to the linter.
     // qmllint disable missing-property
     function clearSiteData(site) {
         if (siteClear || !site)
             return;
+        const seq = ++siteClearSeq;
         const open = [];
         const views = [];
+        const swScript = makeSwUnregisterScript(seq);
         for (let i = 0; i < tabsModel.count; ++i) {
             const view = webViewRepeater.itemAt(i);
-            if (view && siteData.inSite(view.url.toString(), site)) {
-                open.push(view.url.toString());
+            const tabUrl = tabsModel.get(i).url || "";
+            const viewUrl = view ? view.url.toString() : "";
+            const effectiveUrl = viewUrl.length > 0 ? viewUrl : tabUrl;
+            if (!siteData.inSite(effectiveUrl, site))
+                continue;
+            open.push(effectiveUrl);
+            if (view && !view.deferredLoad) {
                 views.push(view);
                 // A frozen page runs no script: wake it for the service worker step.
                 view.unregistering = true;
-                view.runJavaScript(swUnregisterScript, WebEngineScript.ApplicationWorld);
+                view.runJavaScript(swScript, WebEngineScript.ApplicationWorld);
             }
         }
-        siteClear = { site: site, origins: siteData.storageOrigins(site, open.concat(backend.visitedOrigins())), next: 0, views: views,
-                      waiting: views.slice(), started: Date.now() };
+        siteClear = {
+            seq: seq,
+            site: site,
+            origins: siteData.storageOrigins(site, open.concat(backend.visitedOrigins())),
+            next: 0,
+            inFlight: 0,
+            swDone: false,
+            finishing: false,
+            views: views,
+            waiting: views.slice(),
+            started: Date.now()
+        };
         if (views.length > 0)
             swUnregisterPoll.start();
         else
@@ -249,17 +295,20 @@ ApplicationWindow {
 
     // Only a page loaded from the network can reach its origin's service workers (the empty
     // clearing page cannot), so the site's open pages unregister them, out of the page's reach.
-    // The registration is gone once the discard leaves it no page. Emptying the tab's
-    // sessionStorage here is only a courtesy: the page can write to it again as it unloads, and
-    // other tabs keep their own copy, so nothing promises that session storage is cleared.
-    readonly property string swUnregisterScript: "(async () => { try { sessionStorage.clear(); } catch (e) {}"
-        + " try {"
-        + " for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();"
-        + " } catch (e) {} self.__ndWorkersGone = true; })(); true"
+    // Completion signals back immediately on the nonce console channel; swUnregisterPoll stays as
+    // a fallback if a tab crashes or navigates before reporting.
+    function makeSwUnregisterScript(seq) {
+        return "(async () => { try { sessionStorage.clear(); } catch (e) {}"
+            + " try {"
+            + " for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();"
+            + " } catch (e) {} self.__ndWorkersGone = true;"
+            + " console.log(" + JSON.stringify(vault.nonce) + " + JSON.stringify({ t: 'sw-done', seq: " + seq + " }));"
+            + " })(); true";
+    }
 
     function pollSiteWorkers() {
         const job = siteClear;
-        if (!job)
+        if (!job || job.swDone)
             return;
         if (job.waiting.length === 0 || Date.now() - job.started > 3000) {
             swUnregisterPoll.stop();
@@ -268,47 +317,80 @@ ApplicationWindow {
         }
         for (const view of job.waiting.slice()) {
             if (!view || view.unregistering === undefined) {
-                job.waiting.splice(job.waiting.indexOf(view), 1);
+                const idx = job.waiting.indexOf(view);
+                if (idx >= 0)
+                    job.waiting.splice(idx, 1);
                 continue;
             }
             view.runJavaScript("self.__ndWorkersGone === true", WebEngineScript.ApplicationWorld, function(done) {
+                if (!siteClear || siteClear !== job || job.swDone)
+                    return;
                 const at = job.waiting.indexOf(view);
-                if (done && at >= 0)
+                if (done && at >= 0) {
                     job.waiting.splice(at, 1);
+                    if (job.waiting.length === 0) {
+                        swUnregisterPoll.stop();
+                        discardSiteTabs();
+                    }
+                }
             });
         }
     }
 
     function discardSiteTabs() {
         const job = siteClear;
+        if (!job || job.swDone)
+            return;
+        job.swDone = true;
+        swUnregisterPoll.stop();
         for (const view of job.views) {
             if (!view || view.unregistering === undefined)
                 continue;
             view.clearing = true;
             view.unregistering = false;
         }
-        siteClearer.active = true;
-    }
-
-    function nextSiteClearOrigin() {
-        const job = siteClear;
-        const clearer = siteClearer.item;
-        if (!job || !clearer)
-            return;
-        if (job.next >= job.origins.length) {
+        if (job.origins.length === 0) {
             finishSiteClear();
             return;
         }
-        const token = "nd-cleared-" + job.next;
-        clearer.loadHtml(siteClearScript.replace("TOKEN", token), job.origins[job.next] + "/");
-        job.next++;
-        clearer.waitingFor = token;
-        siteClearWatchdog.restart();
+        siteClearPoolCount = Math.min(6, Math.max(1, Math.ceil(job.origins.length / 4)));
+    }
+
+    function assignNextSiteClearOrigin(worker) {
+        const job = siteClear;
+        if (!job || !job.swDone || job.finishing || !worker)
+            return;
+        if (job.next >= job.origins.length) {
+            if (job.inFlight === 0)
+                finishSiteClear();
+            return;
+        }
+        const idx = job.next++;
+        job.inFlight++;
+        const token = "nd-cleared-" + job.seq + "-" + idx;
+        worker.startOrigin(job.seq, token, siteClearScript.replace("TOKEN", token), job.origins[idx] + "/");
+    }
+
+    function onSiteClearWorkerDone(worker) {
+        const job = siteClear;
+        if (!job || !worker || worker.jobSeq !== job.seq)
+            return;
+        worker.stopWatchdog();
+        if (job.inFlight > 0)
+            job.inFlight--;
+        assignNextSiteClearOrigin(worker);
     }
 
     function finishSiteClear() {
         const job = siteClear;
-        siteClearWatchdog.stop();
+        if (!job || job.finishing)
+            return;
+        job.finishing = true;
+        for (let k = 0; k < siteClearPool.count; ++k) {
+            const w = siteClearPool.itemAt(k);
+            if (w && w.stopWatchdog)
+                w.stopWatchdog();
+        }
         const cookies = siteData.clearSite(job.site);
         const allowed = adBlocker.httpAllowedHosts();
         for (let i = 0; i < allowed.length; ++i)
@@ -323,7 +405,11 @@ ApplicationWindow {
             view.clearing = false;
         }
         siteClear = null;
-        siteClearer.active = false;
+        // Defer tearing down the Repeater pool until after the triggering onTitleChanged unwinds.
+        Qt.callLater(function() {
+            if (!siteClear)
+                siteClearPoolCount = 0;
+        });
         showUndo("Cleared " + job.site + ": " + cookies + (cookies === 1 ? " cookie" : " cookies")
                  + " and the storage of " + job.origins.length + (job.origins.length === 1 ? " origin." : " origins."), null);
     }
@@ -332,11 +418,13 @@ ApplicationWindow {
     // The empty icon stops the page asking the site for /favicon.ico (with its cookies).
     readonly property string siteClearScript: "<!doctype html><title></title><link rel=icon href='data:,'><script>(async () => {"
         + "try { localStorage.clear(); } catch (e) {}"
-        + "try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}"
-        + "try { for (const d of await indexedDB.databases()) await new Promise(done => {"
-        + " const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = done; }); } catch (e) {}"
-        + "try { const root = await navigator.storage.getDirectory();"
-        + " for await (const name of root.keys()) await root.removeEntry(name, { recursive: true }); } catch (e) {}"
+        + "await Promise.allSettled(["
+        + "(async () => { for (const k of await caches.keys()) await caches.delete(k); })(),"
+        + "(async () => { const dbs = await indexedDB.databases(); await Promise.allSettled(dbs.map(d => new Promise(done => {"
+        + " const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = done; }))); })(),"
+        + "(async () => { const root = await navigator.storage.getDirectory();"
+        + " for await (const name of root.keys()) await root.removeEntry(name, { recursive: true }); })()"
+        + "]);"
         + "document.title = 'TOKEN'; })();</script>"
 
     function showUndo(message, action) {
@@ -368,20 +456,76 @@ ApplicationWindow {
         showUndo("History cleared", function () { backend.undoClearHistory(); refreshHistory(); });
     }
 
+    function nextMruStamp() {
+        const now = Date.now();
+        mruClock = now > mruClock ? now : mruClock + 1;
+        return mruClock;
+    }
+
+    function restoredTabTitle(url) {
+        if (!url || url === backend.homeUrl)
+            return "nodaysidle";
+        const parts = backend.splitUrl(url);
+        return (parts && parts.host && parts.host.length > 0) ? parts.host : url;
+    }
+
     Component.onCompleted: {
         // The last session comes back even when the browser was started by a link from
-        // another app; the link opens after it, in front. Opening only the link would save
-        // over the session half a second later.
-        if (backend.sessionTabs.length > 0) {
-            let saved = backend.sessionTabs;
-            for (let j = 0; j < saved.length; ++j)
-                newTab(saved[j]);
-            currentTabIndex = Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
+        // another app; the link opens after it, in front. Non-active restored tabs stay
+        // deferred/discarded until first shown so startup avoids loading N pages at once.
+        const saved = backend.sessionTabs;
+        const initial = backend.initialUrls;
+        let targetIndex = 0;
+        if (saved.length > 0) {
+            targetIndex = initial.length > 0
+                ? saved.length + initial.length - 1
+                : Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
+            shiftingTabIndex = true;
+            currentTabIndex = targetIndex;
+            for (let j = 0; j < saved.length; ++j) {
+                const u = saved[j] || backend.homeUrl;
+                const defer = j !== targetIndex;
+                tabsModel.append({
+                    title: defer ? restoredTabTitle(u) : "New Tab",
+                    url: u,
+                    loading: false,
+                    icon: "",
+                    audible: false,
+                    muted: false,
+                    unloaded: defer,
+                    lastActiveAt: defer ? nextMruStamp() : 0
+                });
+            }
+            for (let i = 0; i < initial.length; ++i) {
+                const u = initial[i] || backend.homeUrl;
+                tabsModel.append({
+                    title: "New Tab",
+                    url: u,
+                    loading: false,
+                    icon: "",
+                    audible: false,
+                    muted: false,
+                    unloaded: false,
+                    lastActiveAt: nextMruStamp()
+                });
+            }
+            if (targetIndex >= 0 && targetIndex < tabsModel.count)
+                tabsModel.setProperty(targetIndex, "lastActiveAt", nextMruStamp());
+            shiftingTabIndex = false;
+            refreshActiveView();
+            tabsList.positionViewAtIndex(currentTabIndex, ListView.Contain);
+            if (tabsModel.get(currentTabIndex).url === backend.homeUrl) {
+                urlInput.selectAll();
+                urlInput.forceActiveFocus();
+            } else {
+                Qt.callLater(focusPage);
+            }
+        } else {
+            for (let i = 0; i < initial.length; ++i)
+                newTab(initial[i]);
+            if (tabsModel.count === 0)
+                newTab(backend.homeUrl);
         }
-        for (let i = 0; i < backend.initialUrls.length; ++i)
-            newTab(backend.initialUrls[i]);
-        if (tabsModel.count === 0)
-            newTab(backend.homeUrl);
         restoringSession = false;
     }
 
@@ -419,7 +563,9 @@ ApplicationWindow {
             loading: false,
             icon: "",
             audible: false,
-            muted: false
+            muted: false,
+            unloaded: false,
+            lastActiveAt: nextMruStamp()
         });
         currentTabIndex = tabsModel.count - 1;
         // Ctrl+T and the + button land on the start page; the keyboard should be able to
@@ -428,6 +574,35 @@ ApplicationWindow {
             urlInput.selectAll();
             urlInput.forceActiveFocus();
         }
+    }
+
+    function newTabBackground(url) {
+        if (!url || url.length === 0)
+            url = backend.homeUrl;
+        tabsModel.append({
+            title: "New Tab",
+            url: url,
+            loading: false,
+            icon: "",
+            audible: false,
+            muted: false,
+            unloaded: false,
+            lastActiveAt: 0
+        });
+        sessionSaveTimer.restart();
+    }
+
+    function unloadTab(index) {
+        if (index < 0 || index >= tabsModel.count || index === currentTabIndex)
+            return;
+        var view = webViewRepeater.itemAt(index);
+        if (!view)
+            return;
+        // qmllint disable missing-property
+        view.discarded = true;
+        // qmllint enable missing-property
+        tabsModel.setProperty(index, "unloaded", true);
+        tabsModel.setProperty(index, "audible", false);
     }
 
     function duplicateTab(index) {
@@ -477,7 +652,9 @@ ApplicationWindow {
             loading: false,
             icon: "",
             audible: false,
-            muted: false
+            muted: false,
+            unloaded: false,
+            lastActiveAt: inBackground ? 0 : nextMruStamp()
         });
         var view = webViewRepeater.itemAt(newIndex);
         if (!view) {
@@ -512,6 +689,10 @@ ApplicationWindow {
             hintsView = null;
             closeHints(false);
         }
+        if (pageContextMenu.targetView === closing) {
+            pageContextMenu.close();
+            pageContextMenu.targetView = null;
+        }
         const closedUrl = tabsModel.get(index).url;
         if (closedUrl !== backend.homeUrl)
             closedTabs = closedTabs.concat([closedUrl]).slice(-20);
@@ -538,6 +719,8 @@ ApplicationWindow {
             currentTabIndex = currentTabIndex - 1;
             shiftingTabIndex = false;
         } else {
+            if (closingActive && currentTabIndex >= 0 && currentTabIndex < tabsModel.count)
+                tabsModel.setProperty(currentTabIndex, "lastActiveAt", nextMruStamp());
             Qt.callLater(refreshActiveView);
         }
         sessionSaveTimer.restart();
@@ -564,7 +747,7 @@ ApplicationWindow {
                 break;
             }
         }
-        if (quitPromptVisible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit || inSettings)))
+        if (quitPromptVisible || shortcutsOverlay.visible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit || inSettings)))
             return;
         var v = currentView();
         if (!v)
@@ -587,6 +770,8 @@ ApplicationWindow {
             return;
         var v = activeView;
         var u = v ? v.url.toString() : "";
+        if (u.length === 0 && currentTabIndex >= 0 && currentTabIndex < tabsModel.count)
+            u = tabsModel.get(currentTabIndex).url || "";
         urlInput.text = (u === backend.homeUrl || u === "about:blank") ? "" : u;
     }
 
@@ -652,7 +837,7 @@ ApplicationWindow {
         showOnlyPanel(scamVisible ? "" : "scam");
     }
 
-    function loginMessage(view, message) {
+    function loginMessage(view, message, isPopup) {
         if (!message.startsWith(vault.nonce))
             return;
         var m;
@@ -666,12 +851,25 @@ ApplicationWindow {
             }
             return;
         }
+        // F07 site clear: service worker unregistration finished on this tab.
+        if (m && m.t === "sw-done") {
+            if (siteClear && !siteClear.swDone && m.seq === siteClear.seq) {
+                const at = siteClear.waiting.indexOf(view);
+                if (at >= 0)
+                    siteClear.waiting.splice(at, 1);
+                if (siteClear.waiting.length === 0) {
+                    swUnregisterPoll.stop();
+                    discardSiteTabs();
+                }
+            }
+            return;
+        }
         var pageUrl = view.url.toString();
-        var mine =pendingLogin !== null && pendingLogin.view === view;
+        var mine = pendingLogin !== null && pendingLogin.view === view;
         // While a tab loads another site, view.url already names the destination but the old
         // page still runs. Its fill and save requests are dropped unless the document that
         // sent them (m.o, its own location.origin) is the site the tab shows.
-        if ((m.t === "need" || m.t === "save") && (typeof m.o !== "string" || !vault.sameOrigin(m.o, pageUrl)))
+        if ((m.t === "need" || m.t === "save-ready") && (typeof m.o !== "string" || !vault.sameOrigin(m.o, pageUrl)))
             return;
         if (m.t === "need") {
             let js = vault.fillScript(m.o, m.user, !m.pw);
@@ -680,18 +878,40 @@ ApplicationWindow {
                 view.runJavaScript(js, WebEngineScript.ApplicationWorld);
             } else {
                 let accounts = vault.accountsFor(pageUrl);
-                if (accounts.length > 1 && view === activeView)
-                    accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts };
+                if (accounts.length > 1 && (view === activeView || isPopup === true))
+                    accountChoices = { view: view, origin: m.o, pw: !!m.pw, accounts: accounts, isPopup: isPopup === true };
             }
-        } else if (m.t === "save") {
+        } else if (m.t === "save-ready") {
             // A private window never offers to save a login.
             if (backend.privateSession)
                 return;
-            let state = vault.offerState(pageUrl, m.user, m.pass);
-            if (state === "new" || state === "update")
-                pendingLogin = { view: view, url: pageUrl, user: m.user, pass: m.pass, state: state, ready: false, navigated: false };
-            else if (mine)
-                pendingLogin = null;
+            const expectedOrigin = m.o;
+            const expectedUrl = pageUrl;
+            // Pull credentials once from the isolated ApplicationWorld closure so passwords
+            // never appear in console.log / DevTools history.
+            view.runJavaScript("window.__ndTakePendingSave ? window.__ndTakePendingSave() : null",
+                               WebEngineScript.ApplicationWorld, function(p) {
+                if (!view || view.url === undefined || !p || typeof p.pass !== "string" || p.pass.length === 0)
+                    return;
+                if (typeof p.origin !== "string" || !vault.sameOrigin(p.origin, expectedOrigin))
+                    return;
+                const user = typeof p.user === "string" ? p.user : "";
+                const curMine = pendingLogin !== null && pendingLogin.view === view;
+                let state = vault.offerState(expectedUrl, user, p.pass);
+                if (state === "new" || state === "update") {
+                    pendingLogin = {
+                        view: view,
+                        url: expectedUrl,
+                        user: user,
+                        pass: p.pass,
+                        state: state,
+                        ready: false,
+                        navigated: view.url.toString() !== expectedUrl
+                    };
+                } else if (curMine) {
+                    pendingLogin = null;
+                }
+            });
         } else if (mine && m.t === "gone") {
             pendingLogin = Object.assign({}, pendingLogin, { ready: true });
         } else if (mine && m.t === "stuck") {
@@ -940,6 +1160,45 @@ ApplicationWindow {
             Qt.callLater(focusPage);
     }
 
+    function retryDownload(item) {
+        if (!item || !item.req)
+            return;
+        var url = item.origin || (item.req.url ? item.req.url.toString() : "");
+        var reqView = item.req.view || activeView;
+        if (!item.req.isFinished) {
+            item.req.resume();
+            return;
+        }
+        dismissDownload(item);
+        if (/^https?:\/\//i.test(url) && reqView)
+            reqView.url = url;
+    }
+
+    function copyCurrentCleanUrl() {
+        var v = activeView;
+        if (!v)
+            return;
+        var u = v.url.toString();
+        if (!u || u === "about:blank" || u === backend.homeUrl)
+            return;
+        backend.copyText(backend.cleanUrl(u));
+        backend.notice("Clean link copied");
+    }
+
+    function canViewSource(url) {
+        return /^https?:\/\//i.test(url) || /^file:\/\//i.test(url);
+    }
+
+    function viewPageSource(view) {
+        var v = view || activeView;
+        if (!v)
+            return;
+        var u = v.url.toString();
+        if (!canViewSource(u))
+            return;
+        newTab("view-source:" + u);
+    }
+
     function printPage() {
         var v = activeView;
         if (v) v.printToPdf(backend.pdfPath(v.title));
@@ -989,7 +1248,9 @@ ApplicationWindow {
             findStatus = "";
             return;
         }
-        v.findText(findInput.text, backwards ? WebEngineView.FindBackward : 0);
+        var flags = (backwards ? WebEngineView.FindBackward : 0)
+            | (findCaseSensitive ? WebEngineView.FindCaseSensitively : 0);
+        v.findText(findInput.text, flags);
     }
 
     function openFind() {
@@ -1027,28 +1288,31 @@ ApplicationWindow {
         return false;
     }
 
-    function startHints(inNewTab) {
-        if (quitPromptVisible || tabSwitcher.visible || activeMenu !== null)
+    function startHints(modeOrNewTab) {
+        if (quitPromptVisible || tabSwitcher.visible || shortcutsOverlay.visible || activeMenu !== null)
             return;
         var v = activeView;
         if (!v || v.crashed)
             return;
+        var mode = typeof modeOrNewTab === "string"
+            ? modeOrNewTab
+            : (modeOrNewTab ? "newTab" : "open");
         if (siteInfoPopup.visible)
             siteInfoPopup.close();
-        if (hintsActive && hintsView === v && hintsNewTab === inNewTab) {
-            // The F of this Alt+F is still down: its release must not reach the page.
-            closeHints(true, Qt.Key_F);
+        if (hintsActive && hintsView === v && hintsMode === mode) {
+            // The F or Y of this Alt+F / Alt+Shift+F / Alt+Y is still down: its release must not reach the page.
+            closeHints(true, mode === "yank" ? Qt.Key_Y : Qt.Key_F);
             return;
         }
-        // Switching mode (Alt+F, then Alt+Shift+F) or starting again while the last hints wait
-        // for a key's release: the keyboard stays with the catcher, the page is never focused
+        // Switching mode (Alt+F, then Alt+Shift+F or Alt+Y) or starting again while the last hints
+        // wait for a key's release: the keyboard stays with the catcher, the page is never focused
         // in between (a queued focusPage would take it and cancel the new hints).
         if (hintsActive)
             resetHints(true);
         endHintDrain(false);
         var seq = ++hintsSeq;
         hintsView = v;
-        hintsNewTab = inNewTab;
+        hintsMode = mode;
         hintsReady = false;
         hintsCount = 0;
         hintsPrefix = "";
@@ -1060,32 +1324,46 @@ ApplicationWindow {
         }
         hintsActive = true;
         // The nonce and seq come back on the console channel if the page takes the overlay away.
-        var opts = JSON.stringify({ newTab: inNewTab, nonce: vault.nonce, seq: seq });
-        var script = "if (!window.__ndHints) {\n" + hintsSource + "\n}\nwindow.__ndHints.start(" + opts + ");";
-        v.runJavaScript(script, WebEngineScript.ApplicationWorld, function(res) {
+        // hints.js is pre-injected via pageScripts; fall back to inline injection if needed.
+        var opts = JSON.stringify({ mode: mode, newTab: mode === "newTab", nonce: vault.nonce, seq: seq });
+        var fastScript = "typeof window.__ndHints !== 'undefined' ? window.__ndHints.start(" + opts + ") : { needInject: true };";
+        v.runJavaScript(fastScript, WebEngineScript.ApplicationWorld, function(res) {
             if (seq !== hintsSeq || !hintsActive || hintsView !== v)
                 return;
-            if (!res || !res.count) {
-                closeHints(true);
-                backend.notice("No clickable elements in view");
+            if (res && res.needInject) {
+                const fallbackScript = "if (!window.__ndHints) {\n" + hintsSource + "\n}\nwindow.__ndHints.start(" + opts + ");";
+                v.runJavaScript(fallbackScript, WebEngineScript.ApplicationWorld, function(res2) {
+                    onHintsStarted(seq, v, res2);
+                });
                 return;
             }
-            hintsReady = true;
-            hintsCount = res.count;
-            var queued = hintsPendingKeys;
-            hintsPendingKeys = [];
-            for (let i = 0; i < queued.length; ++i) {
-                if (!hintsActive || seq !== hintsSeq)
-                    break;
-                const item = queued[i];
-                if (item === "BACKSPACE")
-                    hintBackspace();
-                else if (item === "ENTER")
-                    hintConfirm();
-                else
-                    hintKey(item);
-            }
+            onHintsStarted(seq, v, res);
         });
+    }
+
+    function onHintsStarted(seq, v, res) {
+        if (seq !== hintsSeq || !hintsActive || hintsView !== v)
+            return;
+        if (!res || !res.count) {
+            closeHints(true);
+            backend.notice("No clickable elements in view");
+            return;
+        }
+        hintsReady = true;
+        hintsCount = res.count;
+        var queued = hintsPendingKeys;
+        hintsPendingKeys = [];
+        for (let i = 0; i < queued.length; ++i) {
+            if (!hintsActive || seq !== hintsSeq)
+                break;
+            const item = queued[i];
+            if (item === "BACKSPACE")
+                hintBackspace();
+            else if (item === "ENTER")
+                hintConfirm();
+            else
+                hintKey(item);
+        }
     }
 
     function hintKey(ch) {
@@ -1194,6 +1472,17 @@ ApplicationWindow {
             newTab(targetUrl);
             return;
         }
+        if (status === "yankUrl" && canOpenHintUrl(targetUrl, pageUrl)) {
+            backend.copyText(backend.cleanUrl(targetUrl));
+            backend.notice("Clean link copied");
+            drainThenFocusPage();
+            return;
+        }
+        if (status === "noUrl") {
+            backend.notice("That element has no link");
+            drainThenFocusPage();
+            return;
+        }
         if (status === "refused") {
             backend.notice(hintRefusal(res.reason));
             drainThenFocusPage();
@@ -1205,12 +1494,17 @@ ApplicationWindow {
             drainThenFocusPage();
             return;
         }
-        endHintDrain(false);
-        view.forceActiveFocus();
-        if (res.kind !== "point")
+        if (res.kind !== "point") {
+            if (Object.keys(hintsHeld).length === 0) {
+                endHintDrain(false);
+                view.forceActiveFocus();
+            } else {
+                drainThenFocusPage();
+            }
             return;
-        // Zoom scales CSS pixels to the view's own. Only a missing input item falls back to a
-        // script click; a point clickAt refuses (outside the view) is not clicked at all.
+        }
+        // Zoom scales CSS pixels to the view's own. Deliver the trusted click directly to the
+        // page's input item without handing keyboard focus back until drainThenFocusPage() finishes.
         var sent = backend.clickAt(view, res.x * view.zoomFactor, res.y * view.zoomFactor);
         if (sent === "noinput") {
             view.runJavaScript("window.__ndHints && window.__ndHints.clickPending()", WebEngineScript.ApplicationWorld);
@@ -1218,6 +1512,7 @@ ApplicationWindow {
             view.runJavaScript("if (window.__ndHints) window.__ndHints.clear();", WebEngineScript.ApplicationWorld);
             backend.notice(hintRefusal("offscreen"));
         }
+        drainThenFocusPage();
     }
 
     // Ends the hints session without touching the keyboard focus.
@@ -1328,42 +1623,167 @@ ApplicationWindow {
 
             property alias webView: popupView
 
-            // Read-only address line, so a popup cannot hide which site it shows.
-            Rectangle {
-                id: popupBar
-                anchors { top: parent.top; left: parent.left; right: parent.right }
-                height: 28
-                color: theme.chrome
-                Text {
-                    anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                    verticalAlignment: Text.AlignVCenter
-                    text: popupView.url.toString()
-                    textFormat: Text.PlainText
-                    color: theme.text
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
-                }
+            Shortcut {
+                sequence: "Escape"
+                enabled: accountChoices !== null && accountChoices.view === popupView
+                onActivated: accountChoices = null
             }
 
-            WebEngineView {
-                id: popupView
-                anchors { top: popupBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
-                profile: appProfile
-                userScripts.collection: pageScripts
-                // Popup blocker: windows open only from a click or key press.
-                settings.javascriptCanOpenWindows: false
-                settings.localContentCanAccessFileUrls: false
-                settings.playbackRequiresUserGesture: prefs.blockAutoplay
-                settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
-                settings.webGLEnabled: true
-                settings.accelerated2dCanvasEnabled: true
+            // Read-only address line, so a popup cannot hide which site it shows.
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
 
-                onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(popupView, message); }
-                onNewWindowRequested: function(req) {
-                    req.openIn(popupView);
+                Rectangle {
+                    id: popupBar
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    color: theme.chrome
+                    Text {
+                        anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
+                        verticalAlignment: Text.AlignVCenter
+                        text: popupView.url.toString()
+                        textFormat: Text.PlainText
+                        color: theme.text
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
                 }
-                // close() runs onClosing, which destroys the window.
-                onWindowCloseRequested: popupWin.close()
+
+                // Multi-account login picker for sign-in popups
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 36
+                    visible: accountChoices !== null && accountChoices.view === popupView
+                    color: theme.surface
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: "Choose a saved account to fill"
+
+                    Rectangle {
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                        width: 3
+                        color: theme.accent
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 8
+                        spacing: 8
+
+                        Text {
+                            color: theme.textStrong
+                            font.pixelSize: 12
+                            text: "Fill saved login:"
+                        }
+
+                        Repeater {
+                            model: accountChoices && accountChoices.view === popupView ? accountChoices.accounts.slice(0, 5) : []
+
+                            IconButton {
+                                required property var modelData
+                                buttonSize: 24
+                                label: modelData.username.length > 0 ? modelData.username : "Saved login"
+                                active: true
+                                cornerRadius: appWindow.cornerRadius
+                                accessibleName: "Fill login for " + (modelData.username.length > 0 ? modelData.username : "this site")
+                                onClicked: pickAccount(modelData.id)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        IconButton {
+                            icon: "close"
+                            buttonSize: 24
+                            accessibleName: "Dismiss account choices"
+                            cornerRadius: appWindow.cornerRadius
+                            onClicked: accountChoices = null
+                        }
+                    }
+                }
+
+                // Save/update password prompt for sign-in popups
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 36
+                    visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === popupView
+                    color: theme.surface
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: pendingLogin && pendingLogin.ready ? (pendingLogin.state === "update" ? "Update the saved password?" : "Save this password?") : ""
+
+                    Rectangle {
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                        width: 3
+                        color: theme.accent
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            color: theme.textStrong
+                            font.pixelSize: 12
+                            textFormat: Text.PlainText
+                            text: pendingLogin
+                                ? (pendingLogin.state === "update" ? "Update the saved password for " : "Save the password for ")
+                                  + (pendingLogin.user.length > 0 ? pendingLogin.user + " on " : "") + pendingLogin.url.replace(/^https?:\/\//, "").split("/")[0] + "?"
+                                : ""
+                        }
+
+                        Repeater {
+                            model: [
+                                { label: pendingLogin && pendingLogin.state === "update" ? "Update" : "Save", action: "save", primary: true },
+                                { label: "Never", action: "never", primary: false },
+                                { label: "Not now", action: "dismiss", primary: false }
+                            ]
+
+                            IconButton {
+                                required property var modelData
+                                buttonSize: 24
+                                label: modelData.label
+                                active: modelData.primary
+                                accessibleName: modelData.label + " this login"
+                                onClicked: answerLogin(modelData.action)
+                            }
+                        }
+                    }
+                }
+
+                WebEngineView {
+                    id: popupView
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    profile: appProfile
+                    userScripts.collection: pageScripts
+                    // Popup blocker: windows open only from a click or key press.
+                    settings.javascriptCanOpenWindows: false
+                    settings.localContentCanAccessFileUrls: false
+                    settings.playbackRequiresUserGesture: prefs.blockAutoplay
+                    settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
+                    settings.webGLEnabled: true
+                    settings.accelerated2dCanvasEnabled: true
+
+                    onLoadingChanged: function(loadRequest) {
+                        if (loadRequest.status === WebEngineView.LoadStartedStatus) {
+                            if (pendingLogin && pendingLogin.view === popupView)
+                                pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
+                            if (accountChoices && accountChoices.view === popupView)
+                                accountChoices = null;
+                        }
+                    }
+                    onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(popupView, message, true); }
+                    onNewWindowRequested: function(req) {
+                        req.openIn(popupView);
+                    }
+                    // close() runs onClosing, which destroys the window.
+                    onWindowCloseRequested: popupWin.close()
+                }
             }
         }
     }
@@ -1390,8 +1810,12 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; enabled: !pageFullScreen; onActivated: appWindow.visibility = appWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
     Shortcut { sequence: "Alt+D"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
-    Shortcut { sequence: "Alt+F"; onActivated: startHints(false) }
-    Shortcut { sequence: "Alt+Shift+F"; onActivated: startHints(true) }
+    Shortcut { sequence: "Alt+F"; autoRepeat: false; onActivated: startHints("open") }
+    Shortcut { sequence: "Alt+Shift+F"; autoRepeat: false; onActivated: startHints("newTab") }
+    Shortcut { sequence: "Alt+Y"; autoRepeat: false; onActivated: startHints("yank") }
+    Shortcut { sequence: "Ctrl+Shift+C"; onActivated: copyCurrentCleanUrl() }
+    Shortcut { sequence: "Ctrl+U"; onActivated: viewPageSource(null) }
+    Shortcut { sequences: ["F1", "Ctrl+?", "Ctrl+Shift+/"]; onActivated: shortcutsOverlay.visible ? shortcutsOverlay.close() : shortcutsOverlay.openOverlay() }
     Shortcut { sequence: "Ctrl+D"; onActivated: toggleCurrentBookmark() }
     Shortcut { sequence: "Ctrl+B"; onActivated: bookmarksBarVisible = !bookmarksBarVisible }
     Shortcut { sequence: "Ctrl+Shift+A"; onActivated: toggleScam() }
@@ -1416,6 +1840,7 @@ ApplicationWindow {
     readonly property string escapeTarget: pageFullScreen ? "fullscreen"
         : quitPromptVisible ? "quit"
         : activeMenu !== null ? "menu"
+        : shortcutsOverlay.visible ? "shortcuts"
         : tabSwitcher.visible ? "tabSwitcher"
         : siteInfoPopup.visible ? "siteInfo"
         : hintsActive ? "hints"
@@ -1438,6 +1863,7 @@ ApplicationWindow {
             break;
         case "menu": if (activeMenu) activeMenu.close(); break;
         case "quit": quitPromptVisible = false; break;
+        case "shortcuts": shortcutsOverlay.close(); break;
         case "tabSwitcher": tabSwitcher.close(); break;
         case "siteInfo": siteInfoPopup.close(); break;
         case "hints": closeHints(true, Qt.Key_Escape); break;
@@ -1479,6 +1905,235 @@ ApplicationWindow {
         onClosed: Qt.callLater(appWindow.focusPage)
     }
 
+    ShortcutsOverlay {
+        id: shortcutsOverlay
+        parent: Overlay.overlay
+        cornerRadius: appWindow.cornerRadius
+        onClosed: Qt.callLater(appWindow.focusPage)
+    }
+
+    // Shared window-level context menus (hoisted out of per-tab/per-bookmark/per-view delegates).
+    ThemedMenu {
+        id: tabContextMenu
+        property int tabIndex: -1
+        readonly property bool tabValid: tabIndex >= 0 && tabIndex < tabsModel.count
+        readonly property bool tabMuted: tabValid ? tabsModel.get(tabIndex).muted === true : false
+        readonly property bool tabUnloaded: tabValid ? tabsModel.get(tabIndex).unloaded === true : false
+
+        ThemedMenuItem {
+            text: "Duplicate Tab"
+            enabled: tabContextMenu.tabValid
+            onTriggered: duplicateTab(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: tabContextMenu.tabMuted ? "Unmute Tab" : "Mute Tab"
+            enabled: tabContextMenu.tabValid
+            onTriggered: toggleTabMute(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Unload Tab"
+            enabled: tabContextMenu.tabValid && tabContextMenu.tabIndex !== currentTabIndex && !tabContextMenu.tabUnloaded
+            onTriggered: unloadTab(tabContextMenu.tabIndex)
+        }
+        MenuSeparator {
+            contentItem: Rectangle { implicitHeight: 1; color: theme.line }
+        }
+        ThemedMenuItem {
+            text: "Close Tab"
+            enabled: tabContextMenu.tabValid
+            onTriggered: closeTab(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Close Other Tabs"
+            enabled: tabContextMenu.tabValid && tabsModel.count > 1
+            onTriggered: closeOtherTabs(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Close Tabs to Right"
+            enabled: tabContextMenu.tabValid && tabContextMenu.tabIndex < tabsModel.count - 1
+            onTriggered: closeTabsToRight(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Reopen Closed Tab"
+            enabled: closedTabs.length > 0
+            onTriggered: reopenTab()
+        }
+    }
+
+    ThemedMenu {
+        id: bookmarkContextMenu
+        property string bookmarkUrl: ""
+
+        ThemedMenuItem {
+            text: "Open in New Tab"
+            onTriggered: newTab(bookmarkContextMenu.bookmarkUrl)
+        }
+        ThemedMenuItem {
+            text: "Delete Bookmark"
+            onTriggered: appWindow.removeBookmarkWithUndo(bookmarkContextMenu.bookmarkUrl)
+        }
+    }
+
+    ThemedMenu {
+        id: bookmarkFolderMenu
+        property var folderItems: []
+
+        Repeater {
+            model: bookmarkFolderMenu.folderItems
+
+            ThemedMenuItem {
+                id: folderEntry
+                required property var modelData
+                property bool openedInNewTab: false
+                text: modelData.title
+                onTriggered: {
+                    if (openedInNewTab) {
+                        openedInNewTab = false;
+                        return;
+                    }
+                    var v = currentView();
+                    if (v) v.url = modelData.url;
+                }
+                TapHandler {
+                    acceptedButtons: Qt.MiddleButton
+                    onTapped: {
+                        bookmarkFolderMenu.close();
+                        newTab(folderEntry.modelData.url);
+                    }
+                }
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    acceptedModifiers: Qt.ControlModifier
+                    onTapped: {
+                        folderEntry.openedInNewTab = true;
+                        bookmarkFolderMenu.close();
+                        newTab(folderEntry.modelData.url);
+                    }
+                }
+            }
+        }
+    }
+
+    ThemedMenu {
+        id: pageContextMenu
+        property var targetView: null
+        property string linkUrl: ""
+        property string mediaUrl: ""
+        property int mediaType: ContextMenuRequest.MediaTypeNone
+        property string selectedText: ""
+        property bool hasSelection: false
+        property bool canCut: false
+        property bool canPaste: false
+
+        readonly property string pageUrl: targetView ? targetView.url.toString() : ""
+        // A browser-opened tab skips the renderer's check that stops a web page linking to
+        // file: or internal pages, so only web links (or file links from a local page) are offered.
+        readonly property bool canOpenLink: /^https?:\/\//i.test(linkUrl)
+            || (/^file:\/\//i.test(linkUrl) && pageUrl.startsWith("file://"))
+        readonly property bool hasImage: mediaType === ContextMenuRequest.MediaTypeImage && mediaUrl.length > 0
+        readonly property bool canOpenImage: hasImage && (/^https?:\/\//i.test(mediaUrl)
+            || (/^file:\/\//i.test(mediaUrl) && pageUrl.startsWith("file://")))
+        readonly property string trimmedSelection: selectedText.trim().replace(/\s+/g, " ")
+        readonly property string selectionLabel: trimmedSelection.length > 28
+            ? trimmedSelection.slice(0, 28) + "…" : trimmedSelection
+        readonly property string searchEngineLabel: prefs.searchEngine === "custom" ? "web" : appWindow.activeSearchEngineName
+        readonly property bool hasTopSection: canCut || hasSelection || canPaste || linkUrl.length > 0 || hasImage
+
+        ThemedMenuItem {
+            text: "Cut"
+            visible: pageContextMenu.canCut
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.triggerWebAction(WebEngineView.Cut)
+        }
+        ThemedMenuItem {
+            text: "Copy"
+            visible: pageContextMenu.hasSelection
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.triggerWebAction(WebEngineView.Copy)
+        }
+        ThemedMenuItem {
+            text: "Paste"
+            visible: pageContextMenu.canPaste
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.triggerWebAction(WebEngineView.Paste)
+        }
+        ThemedMenuItem {
+            text: "Search " + pageContextMenu.searchEngineLabel + " for \"" + pageContextMenu.selectionLabel + "\""
+            visible: pageContextMenu.hasSelection && pageContextMenu.trimmedSelection.length > 0
+            onTriggered: {
+                const q = pageContextMenu.trimmedSelection;
+                if (q.length > 0)
+                    newTab(prefs.searchTemplate.replace("%s", encodeURIComponent(q)));
+            }
+        }
+        ThemedMenuItem {
+            text: "Open Link in New Tab"
+            visible: pageContextMenu.canOpenLink
+            onTriggered: if (pageContextMenu.canOpenLink) newTab(pageContextMenu.linkUrl)
+        }
+        ThemedMenuItem {
+            text: "Open Link in Background Tab"
+            visible: pageContextMenu.canOpenLink
+            onTriggered: if (pageContextMenu.canOpenLink) newTabBackground(pageContextMenu.linkUrl)
+        }
+        ThemedMenuItem {
+            text: "Open Link in Private Window"
+            readonly property bool canOpen: /^https?:\/\//i.test(pageContextMenu.linkUrl)
+            visible: canOpen
+            onTriggered: if (canOpen) backend.openPrivateWindow(pageContextMenu.linkUrl)
+        }
+        ThemedMenuItem {
+            text: "Copy Link Address"
+            visible: pageContextMenu.linkUrl.length > 0
+            onTriggered: backend.copyText(pageContextMenu.linkUrl)
+        }
+        ThemedMenuItem {
+            text: "Copy Clean Link"
+            visible: pageContextMenu.linkUrl.length > 0
+            onTriggered: {
+                backend.copyText(backend.cleanUrl(pageContextMenu.linkUrl));
+                backend.notice("Clean link copied");
+            }
+        }
+        ThemedMenuItem {
+            text: "Open Image in New Tab"
+            visible: pageContextMenu.canOpenImage
+            onTriggered: if (pageContextMenu.canOpenImage) newTab(pageContextMenu.mediaUrl)
+        }
+        ThemedMenuItem {
+            text: "Copy Image Address"
+            visible: pageContextMenu.hasImage
+            onTriggered: backend.copyText(pageContextMenu.mediaUrl)
+        }
+        ThemedMenuItem {
+            text: "Save Image As..."
+            visible: pageContextMenu.hasImage
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.triggerWebAction(WebEngineView.DownloadImageToDisk)
+        }
+        MenuSeparator {
+            visible: pageContextMenu.hasTopSection
+            height: visible ? implicitHeight : 0
+            contentItem: Rectangle { implicitHeight: 1; color: theme.line }
+        }
+        ThemedMenuItem {
+            text: "Back"
+            enabled: pageContextMenu.targetView !== null && pageContextMenu.targetView.canGoBack
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.goBack()
+        }
+        ThemedMenuItem {
+            text: "Forward"
+            enabled: pageContextMenu.targetView !== null && pageContextMenu.targetView.canGoForward
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.goForward()
+        }
+        ThemedMenuItem {
+            text: "Reload"
+            enabled: pageContextMenu.targetView !== null
+            onTriggered: if (pageContextMenu.targetView) pageContextMenu.targetView.reload()
+        }
+        ThemedMenuItem {
+            text: "View Page Source"
+            visible: canViewSource(pageContextMenu.pageUrl)
+            onTriggered: viewPageSource(pageContextMenu.targetView)
+        }
+    }
+
     // Holds keyboard focus while link hints are shown so typed letters never reach the page.
     Item {
         id: hintKeyCatcher
@@ -1488,7 +2143,7 @@ ApplicationWindow {
         Accessible.role: Accessible.AlertMessage
         Accessible.name: hintsActive && hintsReady
             ? (hintsCount + (hintsCount === 1 ? " link hint" : " link hints")
-               + (hintsNewTab ? ", new tab" : "")
+               + (hintsMode === "newTab" ? ", new tab" : (hintsMode === "yank" ? ", copy link" : ""))
                + (hintsPrefix.length > 0 ? ", typed " + hintsPrefix : ""))
             : ""
         onActiveFocusChanged: {
@@ -1500,14 +2155,29 @@ ApplicationWindow {
                 endHintDrain(false);
         }
         Keys.onPressed: function(event) {
-            if (!event.isAutoRepeat)
-                hintsHeld[event.key] = true;
-            if (hintsDraining && !hintsActive) {
+            // Auto-repeat for a key already in hintsHeld proves the key is still physically down
+            // (not a lost key-up): restart the fallback timer so repeats never leak to the page.
+            if (event.isAutoRepeat && hintsHeld[event.key]) {
+                hintReleaseTimer.restart();
                 event.accepted = true;
                 return;
             }
-            if (!hintsActive)
+            const isModifier = event.key === Qt.Key_Shift || event.key === Qt.Key_Control
+                || event.key === Qt.Key_Alt || event.key === Qt.Key_Meta;
+            // Gate hintsHeld tracking on active pre-commit hints so a second key pressed while
+            // draining or after commit is not swallowed into hintsHeld and never prolongs the drain.
+            if (!event.isAutoRepeat && !isModifier && hintsActive && !hintsChosen)
+                hintsHeld[event.key] = true;
+            if (hintsDraining && !hintsActive) {
+                if (hintsHeld[event.key])
+                    event.accepted = true;
                 return;
+            }
+            if (!hintsActive || hintsChosen) {
+                if (hintsHeld[event.key])
+                    event.accepted = true;
+                return;
+            }
             // Browser shortcuts using Ctrl, Alt or Meta stay active.
             if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
                 return;
@@ -1530,13 +2200,17 @@ ApplicationWindow {
                     hintKey(ch);
                 return;
             }
-            if (event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control
-                    && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta)
+            if (!isModifier)
                 event.accepted = true;
         }
         Keys.onReleased: function(event) {
             if (!hintsActive && !hintsDraining)
                 return;
+            if (!hintsHeld[event.key]) {
+                if (hintsActive && !hintsChosen)
+                    event.accepted = true;
+                return;
+            }
             event.accepted = true;
             if (event.isAutoRepeat)
                 return;
@@ -1616,7 +2290,8 @@ ApplicationWindow {
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
                                 // A menu opened from the keyboard hangs under its pill, not at the mouse.
-                                tabMenu.popup(tabPill, 0, tabPill.height);
+                                tabContextMenu.tabIndex = index;
+                                tabContextMenu.popup(tabPill, 0, tabPill.height);
                                 event.accepted = true;
                             }
                         }
@@ -1642,44 +2317,11 @@ ApplicationWindow {
                                 if (mouse.button === Qt.MiddleButton) {
                                     closeTab(index);
                                 } else if (mouse.button === Qt.RightButton) {
-                                    tabMenu.popup();
+                                    tabContextMenu.tabIndex = index;
+                                    tabContextMenu.popup();
                                 } else {
                                     currentTabIndex = index;
                                 }
-                            }
-                        }
-
-                        ThemedMenu {
-                            id: tabMenu
-                            ThemedMenuItem {
-                                text: "Duplicate Tab"
-                                onTriggered: duplicateTab(index)
-                            }
-                            ThemedMenuItem {
-                                text: model.muted ? "Unmute Tab" : "Mute Tab"
-                                onTriggered: toggleTabMute(index)
-                            }
-                            MenuSeparator {
-                                contentItem: Rectangle { implicitHeight: 1; color: theme.line }
-                            }
-                            ThemedMenuItem {
-                                text: "Close Tab"
-                                onTriggered: closeTab(index)
-                            }
-                            ThemedMenuItem {
-                                text: "Close Other Tabs"
-                                enabled: tabsModel.count > 1
-                                onTriggered: closeOtherTabs(index)
-                            }
-                            ThemedMenuItem {
-                                text: "Close Tabs to Right"
-                                enabled: index < tabsModel.count - 1
-                                onTriggered: closeTabsToRight(index)
-                            }
-                            ThemedMenuItem {
-                                text: "Reopen Closed Tab"
-                                enabled: closedTabs.length > 0
-                                onTriggered: reopenTab()
                             }
                         }
 
@@ -1711,7 +2353,9 @@ ApplicationWindow {
                                 visible: !tabPill.compact
                                 text: model.title && model.title.length > 0 ? model.title : "Loading..."
                                 textFormat: Text.PlainText
-                                color: index === currentTabIndex ? theme.textStrong : theme.text
+                                color: index === currentTabIndex ? theme.textStrong
+                                       : (model.unloaded ? theme.mutedText : theme.text)
+                                opacity: model.unloaded && index !== currentTabIndex ? 0.72 : 1.0
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
@@ -1910,7 +2554,9 @@ ApplicationWindow {
                                 id: urlInput
                                 anchors.fill: parent
                                 Accessible.name: "Address and search bar"
-                                placeholderText: "Search with DuckDuckGo or enter address..."
+                                placeholderText: prefs.searchEngine === "custom"
+                                                 ? "Search or enter address..."
+                                                 : ("Search with " + appWindow.activeSearchEngineName + " or enter address...")
                                 placeholderTextColor: theme.mutedText
                                 color: (!activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0) ? "transparent" : theme.textStrong
                                 selectionColor: theme.accent
@@ -1923,6 +2569,18 @@ ApplicationWindow {
                                 onActiveFocusChanged: if (!activeFocus) { suggestions = []; suggestIndex = -1; syncUrlField(); }
                                 Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
                                 Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
+                                Keys.onPressed: function(event) {
+                                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                            && (event.modifiers & Qt.AltModifier)) {
+                                        event.accepted = true;
+                                        const target = suggestIndex >= 0 && suggestIndex < suggestions.length
+                                            ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
+                                        suggestions = [];
+                                        suggestIndex = -1;
+                                        focus = false;
+                                        newTab(target);
+                                    }
+                                }
                                 onTextEdited: {
                                     suggestions = backend.suggest(text, 6);
                                     suggestIndex = -1;
@@ -2413,14 +3071,17 @@ ApplicationWindow {
                     }
                     // A folder's list hangs under its chip, also when opened from the keyboard.
                     function openFolder() {
-                        folderMenu.popup(bmItem, 0, bmItem.height);
+                        bookmarkFolderMenu.folderItems = modelData.children || [];
+                        bookmarkFolderMenu.popup(bmItem, 0, bmItem.height);
                     }
                     Keys.onPressed: function(event) {
                         if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
-                            if (isFolder)
+                            if (isFolder) {
                                 openFolder();
-                            else
-                                bmMenu.popup(bmItem, 0, bmItem.height);
+                            } else {
+                                bookmarkContextMenu.bookmarkUrl = modelData.url;
+                                bookmarkContextMenu.popup(bmItem, 0, bmItem.height);
+                            }
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Delete && !isFolder) {
                             event.accepted = true;
@@ -2463,31 +3124,8 @@ ApplicationWindow {
                                 let v = currentView();
                                 if (v) v.url = bmItem.modelData.url;
                             } else if (mouse.button === Qt.RightButton) {
-                                bmMenu.popup();
-                            }
-                        }
-
-                        ThemedMenu {
-                            id: folderMenu
-                            Repeater {
-                                model: bmItem.isFolder ? bmItem.modelData.children : []
-                                ThemedMenuItem {
-                                    required property var modelData
-                                    text: modelData.title
-                                    onTriggered: { var v = currentView(); if (v) v.url = modelData.url; }
-                                }
-                            }
-                        }
-
-                        ThemedMenu {
-                            id: bmMenu
-                            ThemedMenuItem {
-                                text: "Open in New Tab"
-                                onTriggered: newTab(bmItem.modelData.url)
-                            }
-                            ThemedMenuItem {
-                                text: "Delete Bookmark"
-                                onTriggered: appWindow.removeBookmarkWithUndo(bmItem.modelData.url)
+                                bookmarkContextMenu.bookmarkUrl = bmItem.modelData.url;
+                                bookmarkContextMenu.popup();
                             }
                         }
                     }
@@ -2565,10 +3203,26 @@ ApplicationWindow {
 
                         IconButton {
                             visible: dlRow.done
+                            label: "Open"
+                            accessibleName: "Open downloaded file " + dlRow.req.downloadFileName
+                            cornerRadius: appWindow.cornerRadius
+                            onClicked: backend.openPath((dlRow.req.downloadDirectory || backend.downloadDir()) + "/" + dlRow.req.downloadFileName)
+                        }
+
+                        IconButton {
+                            visible: dlRow.done
                             label: "Show in folder"
                             accessibleName: "Show the file in the Downloads folder"
                             cornerRadius: appWindow.cornerRadius
                             onClicked: backend.openPath(backend.downloadDir())
+                        }
+
+                        IconButton {
+                            visible: dlRow.failed && (/^https?:\/\//i.test(dlRow.modelData.origin) || !dlRow.req.isFinished)
+                            label: "Retry"
+                            accessibleName: "Retry downloading " + dlRow.req.downloadFileName
+                            cornerRadius: appWindow.cornerRadius
+                            onClicked: retryDownload(dlRow.modelData)
                         }
 
                         IconButton {
@@ -2578,6 +3232,19 @@ ApplicationWindow {
                             cornerRadius: appWindow.cornerRadius
                             onClicked: dismissDownload(dlRow.modelData)
                         }
+                    }
+
+                    // Thin bottom progress hairline while a download is running
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        height: 2
+                        visible: dlRow.running && dlRow.req.totalBytes > 0
+                        width: dlRow.req.totalBytes > 0
+                               ? parent.width * Math.max(0, Math.min(1, dlRow.req.receivedBytes / dlRow.req.totalBytes))
+                               : 0
+                        color: theme.accent
+                        Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
                     }
                 }
             }
@@ -2879,6 +3546,20 @@ ApplicationWindow {
                 }
 
                 IconButton {
+                    label: "Aa"
+                    buttonSize: 24
+                    active: findCaseSensitive
+                    accessibleName: findCaseSensitive ? "Match case, on" : "Match case, off"
+                    accessibleDescription: "Toggle case-sensitive search in page"
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: {
+                        findCaseSensitive = !findCaseSensitive;
+                        if (findInput.text.length > 0)
+                            runFind(false);
+                    }
+                }
+
+                IconButton {
                     icon: "up"
                     buttonSize: 24
                     accessibleName: "Previous match"
@@ -2945,10 +3626,22 @@ ApplicationWindow {
                             property bool clearing: false
                             // Kept running (even hidden) while its service workers are removed.
                             property bool unregistering: false
-                            // Discarded by a clear while in the background: it reloads when shown.
+                            // Non-active restored tabs defer loading until first shown (plain flags, not bindings).
+                            property bool deferredLoad: false
+                            // Discarded by a clear, manual unload, or deferred startup: reloads when shown.
                             property bool discarded: false
-                            onVisibleChanged: if (visible) discarded = false
-                            // This tab's last find answer, shown again when the tab is shown: { text, status }.
+                            onVisibleChanged: {
+                                if (visible) {
+                                    if (deferredLoad) {
+                                        deferredLoad = false;
+                                        url = model.url;
+                                    }
+                                    discarded = false;
+                                    if (index < tabsModel.count && model.unloaded)
+                                        tabsModel.setProperty(index, "unloaded", false);
+                                }
+                            }
+                            // This tab's last find answer, shown again when the tab is shown: { text, status, caseSensitive }.
                             property var findResult: null
                             // This tab's own permission request, if the page is asking.
                             property var permissionRequest: null
@@ -2973,7 +3666,14 @@ ApplicationWindow {
                                             : visible || recentlyAudible || unregistering ? WebEngineView.LifecycleState.Active
                                             : WebEngineView.LifecycleState.Frozen
                             // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
-                            Component.onCompleted: url = model.url
+                            Component.onCompleted: {
+                                if (model.unloaded === true && index !== currentTabIndex) {
+                                    deferredLoad = true;
+                                    discarded = true;
+                                } else {
+                                    url = model.url;
+                                }
+                            }
                             profile: appProfile
                             userScripts.collection: pageScripts.concat(homeThemeScript)
 
@@ -2989,15 +3689,21 @@ ApplicationWindow {
                             settings.dnsPrefetchEnabled: true
 
                             onUrlChanged: {
-                                if (index < tabsModel.count)
-                                    tabsModel.setProperty(index, "url", url.toString());
+                                const u = url.toString();
+                                if (u.length > 0 && index < tabsModel.count)
+                                    tabsModel.setProperty(index, "url", u);
                                 if (index === currentTabIndex)
                                     syncUrlField();
                                 applySiteZoom(webView);
                                 sessionSaveTimer.restart();
                             }
 
-                            onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(webView, message); }
+                            onLinkHovered: function(hoveredUrl) {
+                                if (index === currentTabIndex)
+                                    appWindow.hoveredLinkUrl = hoveredUrl ? hoveredUrl.toString() : "";
+                            }
+
+                            onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(webView, message, false); }
 
                             onIconChanged: {
                                 if (index < tabsModel.count)
@@ -3013,6 +3719,8 @@ ApplicationWindow {
 
                             onLoadingChanged: function(loadRequest) {
                                 if (loadRequest.status === WebEngineView.LoadStartedStatus) {
+                                    if (index === currentTabIndex)
+                                        appWindow.hoveredLinkUrl = "";
                                     // A reload by any route brings a crashed tab back: drop its overlay.
                                     webView.crashed = false;
                                     // The last find answer was about the page that is going away.
@@ -3069,7 +3777,8 @@ ApplicationWindow {
                                         const qMatch = targetStr.match(/[?&]q=([^&]*)/);
                                         if (qMatch) {
                                             request.reject();
-                                            const raw = decodeURIComponent(qMatch[1].replace(/\+/g, " "));
+                                            let raw = qMatch[1].replace(/\+/g, " ");
+                                            try { raw = decodeURIComponent(raw); } catch (e) {}
                                             const normalized = backend.normalizeUrl(raw);
                                             Qt.callLater(function() { webView.url = normalized; });
                                         }
@@ -3097,7 +3806,7 @@ ApplicationWindow {
                                     findStatus = result.numberOfMatches > 0
                                         ? result.activeMatch + " of " + result.numberOfMatches
                                         : "No matches";
-                                    findResult = { text: findInput.text, status: findStatus };
+                                    findResult = { text: findInput.text, status: findStatus, caseSensitive: findCaseSensitive };
                                 }
                             }
 
@@ -3177,77 +3886,16 @@ ApplicationWindow {
                             // Custom Right-Click Context Menu for Native Wayland Link Handling
                             onContextMenuRequested: function(request) {
                                 request.accepted = true;
-                                contextMenu.linkUrl = request.linkUrl.toString();
-                                contextMenu.hasSelection = request.selectedText.length > 0;
-                                contextMenu.canCut = (request.editFlags & ContextMenuRequest.CanCut) !== 0;
-                                contextMenu.canPaste = (request.editFlags & ContextMenuRequest.CanPaste) !== 0;
+                                pageContextMenu.targetView = webView;
+                                pageContextMenu.linkUrl = request.linkUrl.toString();
+                                pageContextMenu.mediaUrl = request.mediaUrl.toString();
+                                pageContextMenu.mediaType = request.mediaType;
+                                pageContextMenu.selectedText = request.selectedText || "";
+                                pageContextMenu.hasSelection = request.selectedText.length > 0;
+                                pageContextMenu.canCut = (request.editFlags & ContextMenuRequest.CanCut) !== 0;
+                                pageContextMenu.canPaste = (request.editFlags & ContextMenuRequest.CanPaste) !== 0;
                                 // The page's own position: right for the Menu key as well as the mouse.
-                                contextMenu.popup(webView, request.position.x, request.position.y);
-                            }
-
-                            ThemedMenu {
-                                id: contextMenu
-                                property string linkUrl: ""
-                                property bool hasSelection: false
-                                property bool canCut: false
-                                property bool canPaste: false
-
-                                ThemedMenuItem {
-                                    text: "Cut"
-                                    visible: contextMenu.canCut
-                                    onTriggered: webView.triggerWebAction(WebEngineView.Cut)
-                                }
-                                ThemedMenuItem {
-                                    text: "Copy"
-                                    visible: contextMenu.hasSelection
-                                    onTriggered: webView.triggerWebAction(WebEngineView.Copy)
-                                }
-                                ThemedMenuItem {
-                                    text: "Paste"
-                                    visible: contextMenu.canPaste
-                                    onTriggered: webView.triggerWebAction(WebEngineView.Paste)
-                                }
-
-                                ThemedMenuItem {
-                                    text: "Open Link in New Tab"
-                                    // A browser-opened tab skips the renderer's check that stops a web
-                                    // page linking to file: or internal pages, so only web links (or
-                                    // file links from a local page) are offered.
-                                    readonly property bool canOpen: /^https?:\/\//i.test(contextMenu.linkUrl)
-                                        || (/^file:\/\//i.test(contextMenu.linkUrl) && webView.url.toString().startsWith("file://"))
-                                    visible: canOpen
-                                    onTriggered: if (canOpen) newTab(contextMenu.linkUrl)
-                                }
-                                ThemedMenuItem {
-                                    text: "Open Link in Private Window"
-                                    readonly property bool canOpen: /^https?:\/\//i.test(contextMenu.linkUrl)
-                                    visible: canOpen
-                                    onTriggered: if (canOpen) backend.openPrivateWindow(contextMenu.linkUrl)
-                                }
-                                ThemedMenuItem {
-                                    text: "Copy Link Address"
-                                    visible: contextMenu.linkUrl.length > 0
-                                    onTriggered: backend.copyText(contextMenu.linkUrl)
-                                }
-                                MenuSeparator {
-                                    visible: contextMenu.linkUrl.length > 0
-                                    height: visible ? implicitHeight : 0
-                                    contentItem: Rectangle { implicitHeight: 1; color: theme.line }
-                                }
-                                ThemedMenuItem {
-                                    text: "Back"
-                                    enabled: webView.canGoBack
-                                    onTriggered: webView.goBack()
-                                }
-                                ThemedMenuItem {
-                                    text: "Forward"
-                                    enabled: webView.canGoForward
-                                    onTriggered: webView.goForward()
-                                }
-                                ThemedMenuItem {
-                                    text: "Reload"
-                                    onTriggered: webView.reload()
-                                }
+                                pageContextMenu.popup(webView, request.position.x, request.position.y);
                             }
                         }
                     }
@@ -3295,6 +3943,36 @@ ApplicationWindow {
                                 cornerRadius: appWindow.cornerRadius
                                 onClicked: appWindow.reloadCrashedTab()
                             }
+                        }
+                    }
+
+                    // Quiet bottom-left hovered link URL preview (zero layout shift, below popups/panels).
+                    Rectangle {
+                        id: linkHoverPill
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 8
+                        anchors.bottomMargin: 8
+                        z: 5
+                        visible: appWindow.hoveredLinkUrl.length > 0 && !pageFullScreen && !(activeView && activeView.crashed)
+                        width: Math.min(parent.width * 0.65, linkHoverText.implicitWidth + 16)
+                        height: 24
+                        radius: Math.min(appWindow.cornerRadius, 6)
+                        color: theme.surface
+                        border.color: theme.line
+                        border.width: 1
+
+                        Text {
+                            id: linkHoverText
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            verticalAlignment: Text.AlignVCenter
+                            text: appWindow.hoveredLinkUrl
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                            color: theme.text
+                            font.pixelSize: 11
                         }
                     }
                 }
@@ -3676,6 +4354,7 @@ ApplicationWindow {
                                     Accessible.name: "Scam check result"
                                     readOnly: true
                                     wrapMode: TextArea.Wrap
+                                    textFormat: TextEdit.PlainText
                                     color: theme.textStrong
                                     font.pixelSize: 12
                                     text: ""
@@ -4119,31 +4798,54 @@ ApplicationWindow {
         onTriggered: appWindow.pollSiteWorkers()
     }
 
-    Loader {
-        id: siteClearer
-        active: false
-        sourceComponent: WebEngineView {
+    // Dynamic parallel worker pool active only during F07 site clear (1 view for <=4 origins, up to 6).
+    Repeater {
+        id: siteClearPool
+        model: appWindow.siteClearPoolCount
+
+        WebEngineView {
+            id: clearerView
             property string waitingFor: ""
+            property int jobSeq: -1
             visible: false
             width: 1
             height: 1
             profile: appProfile
             settings.javascriptCanOpenWindows: false
+
+            function startOrigin(seq, token, html, baseUrl) {
+                jobSeq = seq;
+                waitingFor = token;
+                workerWatchdog.restart();
+                loadHtml(html, baseUrl);
+            }
+
+            function stopWatchdog() {
+                waitingFor = "";
+                workerWatchdog.stop();
+            }
+
+            Component.onCompleted: Qt.callLater(function() { appWindow.assignNextSiteClearOrigin(clearerView); })
+
             onTitleChanged: {
                 if (waitingFor.length > 0 && title === waitingFor) {
                     waitingFor = "";
-                    appWindow.nextSiteClearOrigin();
+                    appWindow.onSiteClearWorkerDone(clearerView);
+                }
+            }
+
+            // An origin whose page never answers does not hold the rest up.
+            Timer {
+                id: workerWatchdog
+                interval: 5000
+                onTriggered: {
+                    if (clearerView.waitingFor.length > 0) {
+                        clearerView.waitingFor = "";
+                        appWindow.onSiteClearWorkerDone(clearerView);
+                    }
                 }
             }
         }
-        onLoaded: appWindow.nextSiteClearOrigin()
-    }
-
-    // An origin whose page never answers does not hold the rest up.
-    Timer {
-        id: siteClearWatchdog
-        interval: 5000
-        onTriggered: appWindow.nextSiteClearOrigin()
     }
 
     Connections {

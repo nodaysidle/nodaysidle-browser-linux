@@ -70,7 +70,7 @@ Rectangle {
         signal toggled(bool on)
 
         Layout.fillWidth: true
-        implicitHeight: toggleText.implicitHeight + 12
+        implicitHeight: toggleText.implicitHeight + 10
         Layout.minimumHeight: implicitHeight
         radius: root.cornerRadius
         color: toggleArea.containsMouse ? Qt.alpha(theme.text, 0.06) : "transparent"
@@ -152,7 +152,7 @@ Rectangle {
 
     component SectionTitle: Text {
         Layout.fillWidth: true
-        Layout.topMargin: 6
+        Layout.topMargin: 4
         color: theme.mutedText
         font.pixelSize: 11
         font.bold: true
@@ -174,7 +174,7 @@ Rectangle {
         parent: scroller.contentItem
         width: scroller.width
         height: scroller.contentHeight
-        spacing: 4
+        spacing: 3
 
         RowLayout {
             Layout.fillWidth: true
@@ -349,6 +349,20 @@ Rectangle {
             detail: "Video and sound, muted video too, wait until you click or press a key on the page. Applies at once, to open pages as well."
             checked: prefs.blockAutoplay
             onToggled: function(on) { prefs.blockAutoplay = on; }
+        }
+
+        ToggleRow {
+            title: "Strip tracking parameters"
+            detail: "Remove utm, fbclid, gclid and similar tags from links"
+            checked: prefs.stripTrackingParams
+            onToggled: function(on) { prefs.stripTrackingParams = on; }
+        }
+
+        ToggleRow {
+            title: "Global Privacy Control"
+            detail: "Send the Sec-GPC header to ask sites not to sell your data"
+            checked: prefs.sendGpc
+            onToggled: function(on) { prefs.sendGpc = on; }
         }
 
         SectionTitle { text: "Ad and tracker blocking" }
