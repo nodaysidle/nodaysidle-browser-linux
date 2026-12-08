@@ -114,8 +114,12 @@
       "status": "in_progress",
       "contract": "contracts/F09.md",
       "code_revision": null,
-      "evidence": [],
-      "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab."
+      "evidence": [
+        "artifacts/20261208_002211_c047546/",
+        "artifacts/eval-f09-aba7e14/REPORT.md",
+        "artifacts/eval-f09-aba7e14/aba7e14_results.json"
+      ],
+      "note": "Alt+F labels every clickable element; typing its letters follows it, Alt+Shift+F in a new tab, Alt+Y copies the link. Repair 1 (013a0a3) fixed the six round-1 findings; a second round of changes (b670b68, 473b870, be41141) fixed the three rough edges, moved the overlay to the CSS top layer and added the yank mode. Independent evaluation on aba7e14: C01-C08 and C10-C21 pass; C09 (badges within 0.70 s on 5000 links) is not met as written: 686, 701, 705, 706 and 735 ms on the headless software-rendered seat (median 705 ms; pre-repair build 727 ms; a 10-link page 277 ms). Past the repair cap: accepting C09 as measured, another performance round, or holding F09 is the owner's decision. Not marked done until then."
     },
     {
       "id": "F10",
