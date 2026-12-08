@@ -48,9 +48,9 @@ gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1
 sleep 1
 echo $$ > "$d/browser.pid"
 touch "$d/ready"
-# A core limit of exactly 1 makes the kernel skip the core-dump pipe, so a test crash does not
-# raise a "Process crashed" notification on the owner's desktop. The signal still shows in the
-# exit status and in app.log.
+# A core limit of exactly 1 makes the kernel skip the core-dump pipe, so a test crash raises no
+# "Process crashed" notification on the desktop of the owner. The signal still shows in the
+# exit status and in app.log. (No apostrophe in this block: it sits inside single quotes.)
 exec prlimit --core=1:1 -- "$bin" "$@"
 '
 env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$dir/home" \
