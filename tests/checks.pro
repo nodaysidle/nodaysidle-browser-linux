@@ -11,6 +11,6 @@ ROOT = $$PWD/..
 INCLUDEPATH += $$ROOT/src
 DEFINES += NDS_TESTS_DIR=\\\"$$PWD\\\"
 
-HEADERS += $$ROOT/src/backend.h $$ROOT/src/theme.h $$ROOT/src/adblock.h $$ROOT/src/prefs.h $$ROOT/src/sitedata.h $$ROOT/src/vault.h $$ROOT/src/importer.h
-SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp $$ROOT/src/adblock.cpp $$ROOT/src/prefs.cpp $$ROOT/src/sitedata.cpp $$ROOT/src/vault.cpp $$ROOT/src/importer.cpp
+HEADERS += $$ROOT/src/backend.h $$ROOT/src/theme.h $$ROOT/src/adblock.h $$ROOT/src/prefs.h $$ROOT/src/sitedata.h $$ROOT/src/vault.h $$ROOT/src/importer.h $$ROOT/src/launch.h
+SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp $$ROOT/src/adblock.cpp $$ROOT/src/prefs.cpp $$ROOT/src/sitedata.cpp $$ROOT/src/vault.cpp $$ROOT/src/importer.cpp $$ROOT/src/launch.cpp
 RESOURCES += $$ROOT/src/resources.qrc

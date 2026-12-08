@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QWindow>
 #include <csignal>
+#include <cstdio>
 #include <memory>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -25,6 +26,7 @@
 #include "adblock.h"
 #include "backend.h"
 #include "importer.h"
+#include "launch.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -87,9 +89,9 @@ int main(int argc, char *argv[]) {
     }
 
     // One instance owns the profile; later launches hand their URLs to it and exit. The socket
-    // lives in XDG_RUNTIME_DIR (0700, this user only). When XDG_RUNTIME_DIR is unset, fall back
-    // to dataPath/instance.sock (also 0700) rather than /tmp, using a uid-scoped name only if
-    // the full path would exceed the 104-byte Unix domain sun_path budget.
+    // lives in XDG_RUNTIME_DIR (0700, this user only), or else in the 0700 data folder. When
+    // neither path fits in sun_path there is no socket at all, never one in /tmp: the window
+    // runs without taking over later launches (see Launch::instanceSocketPath).
     // A lock file decides who owns the profile, so two launches in the same instant cannot
     // both start (and the second cannot unlink the first one's live socket).
     const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -102,20 +104,19 @@ int main(int argc, char *argv[]) {
     const QString runtimeDir = qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")
         ? QString()
         : QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    QString serverName;
-    if (!runtimeDir.isEmpty()) {
-        serverName = runtimeDir + "/nodaysidle-browser.sock";
-    } else {
-        const QString dataSock = dataPath + "/instance.sock";
-        serverName = dataSock.toUtf8().size() <= 104
-            ? dataSock
-            : QString("nodaysidle-browser-%1").arg(getuid());
-    }
+    const QString serverName = Launch::instanceSocketPath(runtimeDir, dataPath);
     QLockFile instanceLock(dataPath + "/instance.lock");
     // Held for the whole run, so it never goes stale by age (the default is 30 s). A crashed
     // owner's lock is still taken over: QLockFile sees that its PID is gone.
     instanceLock.setStaleLockTime(0);
     if (!privateSession && !instanceLock.tryLock(0)) {
+        if (serverName.isEmpty()) {
+            std::fprintf(stderr, "nodaysidle: another instance holds %s, and with no private place for its socket "
+                                 "(XDG_RUNTIME_DIR is unset and the data folder's path is too long) "
+                                 "this launch cannot hand it the address\n",
+                         qPrintable(instanceLock.fileName()));
+            return 1;
+        }
         // The owner may still be starting up and not listening yet: give it a few seconds.
         for (int attempt = 0; attempt < 30; ++attempt) {
             QLocalSocket client;
@@ -152,11 +153,15 @@ int main(int argc, char *argv[]) {
 
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    if (!privateSession)
+    if (!privateSession && serverName.isEmpty()) {
+        std::fprintf(stderr, "nodaysidle: XDG_RUNTIME_DIR is unset and the data folder's path is too long for a socket, "
+                             "so links from other apps cannot reach this window while it runs\n");
+    } else if (!privateSession) {
         QLocalServer::removeServer(serverName);
-    if (!privateSession && !server.listen(serverName))
-        qWarning("nodaysidle: could not listen on %s (%s); links from other apps will start a new window",
-                 qPrintable(serverName), qPrintable(server.errorString()));
+        if (!server.listen(serverName))
+            qWarning("nodaysidle: could not listen on %s (%s); links from other apps will start a new window",
+                     qPrintable(serverName), qPrintable(server.errorString()));
+    }
     QObject::connect(&server, &QLocalServer::newConnection, &backend, [&server, &backend] {
       // Connections that arrive together come with one signal: take them all.
       while (auto *socket = server.nextPendingConnection()) {

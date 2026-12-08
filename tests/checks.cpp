@@ -5,6 +5,7 @@
 #include "adblock.h"
 #include "backend.h"
 #include "importer.h"
+#include "launch.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -145,6 +146,32 @@ void urlChecks(Backend &b) {
     check(longFile.endsWith(".pdf") && longFile.toUtf8().size() <= 124,
           QString("pdfPath caps long title filename (got %1 bytes)").arg(longFile.toUtf8().size()));
     checkEq(QFileInfo(b.pdfPath("   ...   ")).fileName(), "page.pdf", "pdfPath falls back to page.pdf for dot/space titles");
+}
+
+// --- Launch: the single-instance socket -----------------------------------------------
+
+void launchChecks() {
+    // The socket must never sit in a folder other accounts can write to (/tmp): whoever
+    // creates it there first receives every address later launches hand over.
+    checkEq(Launch::instanceSocketPath("/run/user/1000", "/home/u/.local/share/nodaysidle-browser"),
+            "/run/user/1000/nodaysidle-browser.sock", "socket in XDG_RUNTIME_DIR");
+    checkEq(Launch::instanceSocketPath("", "/home/u/.local/share/nodaysidle-browser"),
+            "/home/u/.local/share/nodaysidle-browser/instance.sock", "no runtime dir: socket in the 0700 data folder");
+    const QString deep = "/home/u/" + QString(192, 'd');
+    check(deep.size() == 200, "fixture: a 200-character data path");
+    checkEq(Launch::instanceSocketPath("", deep), "",
+            "no runtime dir and a data path too long for sun_path: no socket, never a name in /tmp");
+    // The budget counts UTF-8 bytes, as sun_path does: 104 fits, 105 does not.
+    const QString fits = "/" + QString(104 - 1 - int(QByteArray("/instance.sock").size()), 'f');
+    checkEq(Launch::instanceSocketPath("", fits), fits + "/instance.sock", "a 104-byte socket path fits");
+    const QString over = "/" + QString(104 - 1 - int(QByteArray("/instance.sock").size()) - 1, 'f') + QString::fromUtf8("\xC3\xA9");
+    check(over.size() + 14 == 104 && Launch::instanceSocketPath("", over).isEmpty(),
+          "104 characters but 105 UTF-8 bytes do not fit");
+    const QString longRuntime = "/" + QString(120, 'r');
+    checkEq(Launch::instanceSocketPath(longRuntime, "/home/u/.local/share/nodaysidle-browser"),
+            "/home/u/.local/share/nodaysidle-browser/instance.sock",
+            "a runtime dir too long for sun_path falls back to the data folder");
+    checkEq(Launch::instanceSocketPath("", ""), "", "no runtime dir and no data folder: no socket");
 }
 
 // --- History -------------------------------------------------------------------------
@@ -1122,6 +1149,7 @@ int main(int argc, char **argv) {
         historyChecks(b);
         clipboardChecks(b);
     }
+    launchChecks();
     corruptFileCheck(dataDir);
     privateSessionChecks(dataDir);
     unreadableFileCheck(dataDir);
