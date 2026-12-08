@@ -724,6 +724,7 @@ ApplicationWindow {
                 view.permissionRequest.reset();
                 view.permissionRequest = null;
             }
+            closeDevToolsForView(view);
         }
         // qmllint enable missing-property
         pendingLogin = null;
@@ -872,6 +873,7 @@ ApplicationWindow {
             closing.permissionRequest.reset();
             closing.permissionRequest = null;
         }
+        closeDevToolsForView(closing);
         // qmllint enable missing-property
         if (accountChoices && accountChoices.view === closing)
             accountChoices = null;
@@ -1908,6 +1910,83 @@ ApplicationWindow {
             currentTabIndex = (currentTabIndex + step + tabsModel.count) % tabsModel.count;
     }
 
+    function openDevTools(view, inspectElement) {
+        if (!view)
+            return;
+        // qmllint disable missing-property
+        if (!view.devToolsWindow) {
+            const win = devToolsComponent.createObject(appWindow, { inspectedView: view });
+            if (!win)
+                return;
+            view.devToolsWindow = win;
+            view.devToolsView = win.dtView;
+        } else {
+            view.devToolsWindow.raise();
+            view.devToolsWindow.requestActivate();
+        }
+        if (inspectElement)
+            view.triggerWebAction(WebEngineView.InspectElement);
+        // qmllint enable missing-property
+    }
+
+    function toggleDevTools(view) {
+        if (!view)
+            return;
+        // qmllint disable missing-property
+        if (view.devToolsWindow)
+            view.devToolsWindow.close();
+        else
+            openDevTools(view, false);
+        // qmllint enable missing-property
+    }
+
+    function closeDevToolsForView(view) {
+        // qmllint disable missing-property
+        if (view && view.devToolsWindow)
+            view.devToolsWindow.close();
+        // qmllint enable missing-property
+    }
+
+    Component {
+        id: devToolsComponent
+        Window {
+            id: dtWin
+            property var inspectedView: null
+            property alias dtView: dtWebView
+            transientParent: appWindow
+            width: 960
+            height: 640
+            visible: true
+            color: theme.background
+            title: {
+                const u = inspectedView ? inspectedView.url.toString() : "";
+                const m = u.match(/^https?:\/\/([^/:]+)/i);
+                return m && m[1] ? "DevTools — " + m[1] : "DevTools";
+            }
+            onClosing: function(close) {
+                close.accepted = true;
+                // qmllint disable missing-property
+                if (inspectedView) {
+                    inspectedView.devToolsView = null;
+                    inspectedView.devToolsWindow = null;
+                    inspectedView = null;
+                }
+                // qmllint enable missing-property
+                dtWin.destroy();
+            }
+            Shortcut {
+                sequences: ["F12", "Ctrl+Shift+I"]
+                onActivated: dtWin.close()
+            }
+            WebEngineView {
+                id: dtWebView
+                anchors.fill: parent
+                profile: appProfile
+                onWindowCloseRequested: dtWin.close()
+            }
+        }
+    }
+
     Component {
         id: popupComponent
         Window {
@@ -2110,6 +2189,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
     Shortcut { sequence: "Ctrl+N"; onActivated: windows.open() }
+    Shortcut { sequences: ["F12", "Ctrl+Shift+I"]; onActivated: toggleDevTools(activeView) }
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: backend.openPrivateWindow() }
     Shortcut { sequence: "Ctrl+F"; onActivated: openFind() }
     Shortcut { sequence: "Ctrl+H"; onActivated: toggleHistory() }
@@ -2467,6 +2547,11 @@ ApplicationWindow {
             text: "View Page Source"
             visible: canViewSource(pageContextMenu.pageUrl)
             onTriggered: viewPageSource(pageContextMenu.targetView)
+        }
+        ThemedMenuItem {
+            text: "Inspect"
+            enabled: pageContextMenu.targetView !== null
+            onTriggered: openDevTools(pageContextMenu.targetView, true)
         }
     }
 
@@ -4031,12 +4116,13 @@ ApplicationWindow {
                             property bool loadFailed: false
                             property int crashStatus: 0
                             property int crashExitCode: 0
+                            property var devToolsWindow: null
                             // Hidden tabs freeze so memory and CPU do not grow with tab count,
-                            // but a tab that has been making sound keeps running.
+                            // but a tab that has been making sound or has DevTools open stays Active.
                             // QtWebEngine refuses to discard a page that is still shown, so the
                             // discard waits on `visible` itself, not on the flag that hides it.
                             lifecycleState: (clearing || discarded) && !visible ? WebEngineView.LifecycleState.Discarded
-                                            : visible || recentlyAudible || unregistering ? WebEngineView.LifecycleState.Active
+                                            : visible || recentlyAudible || unregistering || devToolsWindow !== null ? WebEngineView.LifecycleState.Active
                                             : WebEngineView.LifecycleState.Frozen
                             // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
                             Component.onCompleted: {

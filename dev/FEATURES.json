@@ -193,11 +193,16 @@
     {
       "id": "F15",
       "title": "More than one window",
-      "status": "todo",
+      "status": "done",
       "contract": "contracts/F15.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "code_revision": "e43815d",
+      "evidence": [
+        "artifacts/v07-windows/spike.md",
+        "artifacts/v07-windows/inventory.md",
+        "artifacts/eval-f15-b6f48f9/REPORT.md",
+        "artifacts/eval-f15-e43815d/REPORT.md"
+      ],
+      "note": "Independent evaluation at b6f48f9 passed 13/14 checks (S1, S2, C01, C02, C04-C12 including both mutants) and caught a socket handshake race in C03. Fixed in repair rounds 1-2 (e43815d: client reads protocol-2 greeting, server drains before writing without sync flush); independent re-verification at e43815d passed C01 (6307 checks, 52 QML tests) and C03 (no-URL new window, plain-URL tab in last-used window, --new-window new window, all in 1 PID)."
     },
     {
       "id": "F16",
