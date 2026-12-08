@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -594,6 +595,188 @@ void clipboardChecks(Backend &b) {
     b.clearSecretClipboard();
     checkEq(cb->text(), "something the user copied", "a later copy survives the clear");
     cb->clear();
+}
+
+// --- Downloads: what the shelf may offer to open -----------------------------------------
+//
+// Backend::canOpenDownload judges the saved file itself. These checks call only that function,
+// never openDownload: if the guard were ever broken, openDownload would hand the file to
+// xdg-open on the desktop of whoever runs the checks.
+//
+// Cases marked "MIME database" depend on shared-mime-info on the machine running them: they
+// assert the refusal only when QMimeDatabase maps the file the way the comment says.
+
+void downloadOpenChecks(Backend &b) {
+    QTemporaryDir dir;
+    if (!dir.isValid()) {
+        check(false, "download checks: scratch directory");
+        return;
+    }
+    const QFile::Permissions plainMode = QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther;
+    const auto make = [&dir, plainMode](const QString &name, const QByteArray &bytes,
+                                        QFile::Permissions mode = QFile::Permissions()) {
+        const QString path = dir.filePath(name);
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size()) {
+            check(false, "download checks: could not write " + name);
+            return path;
+        }
+        f.close();
+        QFile::setPermissions(path, mode ? mode : plainMode);
+        return path;
+    };
+    const auto refused = [&b](const QString &path, const QString &what) {
+        check(!b.canOpenDownload(path), "download refused: " + what);
+    };
+    const auto accepted = [&b](const QString &path, const QString &what) {
+        check(b.canOpenDownload(path), "download accepted: " + what);
+    };
+
+    // Contents. A desktop entry that would run a program if it were ever launched.
+    const QByteArray desktopEntry = "[Desktop Entry]\nType=Application\nName=Invoice\nExec=/bin/true\n";
+    const QByteArray shebang = "#!/bin/sh\necho hello\n";
+    QByteArray elfHeader("\x7f" "ELF\x02\x01\x01", 7);
+    elfHeader += QByteArray(9, '\0');
+    QByteArray elfExec = elfHeader + QByteArray("\x02\x00\x3e\x00", 4) + QByteArray(100, '\0');   // ET_EXEC, x86-64
+    QByteArray elfDyn = elfHeader + QByteArray("\x03\x00\x3e\x00", 4) + QByteArray(100, '\0');    // ET_DYN, a PIE or .so
+    const QByteArray pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    QByteArray png("\x89PNG\r\n\x1a\n", 8);
+    png += QByteArray("\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89", 21);
+
+    // --- accepted: ordinary documents and images
+    accepted(make("notes.txt", "just some words\n"), "plain text file");
+    accepted(make("report.pdf", pdf), "PDF with a real header");
+    accepted(make("photo.png", png), "PNG with a real signature");
+    accepted(make("README", "plain text, no extension\n"), "no extension, plain text content");
+    accepted(make("empty.txt", ""), "empty .txt");
+
+    // --- refused: not a regular, plain, non-executable file
+    check(!b.canOpenDownload(QString()), "download refused: empty path");
+    refused(dir.filePath("never-saved.txt"), "path that does not exist");
+    const QString folder = dir.filePath("folder.txt");
+    check(QDir().mkpath(folder), "download checks: create a directory");
+    // Without its execute bit a directory is refused only because it is not a regular file.
+    QFile::setPermissions(folder, plainMode);
+    check(!(QFileInfo(folder).permissions() & QFile::ExeOwner), "download checks: the directory has no execute bit");
+    refused(folder, "a directory, even one named like a text file");
+
+    const QString target = make("target.txt", "harmless\n");
+    accepted(target, "the symlink target on its own");
+    const QString link = dir.filePath("link.txt");
+    check(QFile::link(target, link) && QFileInfo(link).isSymLink(), "download checks: create a symlink");
+    refused(link, "symlink to an acceptable file");
+    const QString dangling = dir.filePath("dangling.txt");
+    check(QFile::link(dir.filePath("gone.txt"), dangling), "download checks: create a dangling symlink");
+    refused(dangling, "dangling symlink");
+    const QString folderLink = dir.filePath("folderlink.txt");
+    check(QFile::link(folder, folderLink), "download checks: create a symlink to a directory");
+    refused(folderLink, "symlink to a directory");
+
+    struct ExecBit {
+        QFile::Permissions bit;
+        const char *name;
+    };
+    const ExecBit bits[] = {{QFile::ExeOwner, "owner"}, {QFile::ExeGroup, "group"}, {QFile::ExeOther, "other"}};
+    for (const ExecBit &eb : bits) {
+        const QString path = make(QString("exec-%1.txt").arg(eb.name), "harmless\n", plainMode | eb.bit);
+        check(QFileInfo(path).permissions() & eb.bit, QString("download checks: %1 execute bit was set").arg(eb.name));
+        refused(path, QString("acceptable file with only the %1 execute bit").arg(eb.name));
+        QFile::setPermissions(path, plainMode);
+        accepted(path, QString("same file once the %1 execute bit is cleared").arg(eb.name));
+    }
+    refused(make("exec-all.pdf", pdf, plainMode | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther),
+            "PDF with every execute bit");
+
+    // --- refused by name: the extension alone maps to a runnable type (harmless content)
+    const char *const byName[] = {"run.sh", "app.desktop", "tool.py", "lib.jar", "Editor.AppImage",
+                                  "RUN.SH", "App.DESKTOP", "app.appimage"};
+    for (const char *name : byName)
+        refused(make(name, "hello\n"), QString("by name: %1").arg(name));
+    refused(make("empty.sh", ""), "by name: an empty .sh file");
+    // The rest map to an entry of kRunnableTypes (directly or by inheritance) in shared-mime-info.
+    // MIME database: each is asserted only if QMimeDatabase gives the expected type for the name.
+    struct NamedType {
+        const char *ext;
+        const char *mime;
+    };
+    const NamedType byType[] = {
+        {"exe", "application/x-msdownload"},
+        {"dll", "application/x-msdownload"},
+        {"msi", "application/x-msi"},
+        {"lnk", "application/x-ms-shortcut"},
+        {"url", "application/x-mswinurl"},
+        {"bat", "application/x-bat"},
+        {"cmd", "application/x-bat"},
+        {"ps1", "application/x-powershell"},
+        {"jnlp", "application/x-java-jnlp-file"},
+        {"flatpak", "application/vnd.flatpak"},
+        {"flatpakref", "application/vnd.flatpak.ref"},
+        {"flatpakrepo", "application/vnd.flatpak.repo"},
+        {"deb", "application/vnd.debian.binary-package"},
+        {"rpm", "application/x-rpm"},
+        {"snap", "application/vnd.snap"},
+        {"so", "application/x-sharedlib"},
+        {"pl", "application/x-perl"},
+        {"rb", "application/x-ruby"},
+        {"fish", "application/x-fishscript"},
+    };
+    QMimeDatabase db;
+    int byTypeExercised = 0;
+    for (const NamedType &nt : byType) {
+        const QString name = QString("file.%1").arg(nt.ext);
+        if (db.mimeTypeForFile(name, QMimeDatabase::MatchExtension).name() != nt.mime)
+            continue;
+        ++byTypeExercised;
+        refused(make(name, "hello\n"), QString("by name (%1): %2").arg(nt.mime, name));
+    }
+    check(byTypeExercised >= 10, QString("download checks: the MIME database knows the runnable extensions (%1 of %2)")
+                                     .arg(byTypeExercised).arg(int(sizeof(byType) / sizeof(byType[0]))));
+
+    // --- refused by content, whatever the file is called
+    const struct {
+        const char *what;
+        QByteArray bytes;
+    } runnableBytes[] = {
+        {"shell script", shebang},
+        {"python script", "#!/usr/bin/env python3\nprint('hi')\n"},
+        {"ELF executable", elfExec},
+        {"ELF PIE or shared object", elfDyn},
+        {"desktop entry", desktopEntry},
+    };
+    for (const auto &rb : runnableBytes) {
+        for (const char *name : {"notes.txt", "report.pdf", "photo.png", "no-extension"})
+            refused(make(name, rb.bytes), QString("%1 content named %2").arg(rb.what, name));
+    }
+
+    // --- the name trick: a long run of spaces pushes the real extension out of sight
+    const QString spaces(60, ' ');
+    refused(make("invoice.pdf" + spaces + ".desktop", desktopEntry), "invoice.pdf + 60 spaces + .desktop (desktop entry)");
+    refused(make("invoice2.pdf" + spaces + ".desktop", "hello\n"), "invoice.pdf + 60 spaces + .desktop (plain bytes)");
+    refused(make("invoice3.pdf" + spaces + ".sh", "hello\n"), "invoice.pdf + 60 spaces + .sh");
+    refused(make("invoice4.pdf" + spaces + ".AppImage", "hello\n"), "invoice.pdf + 60 spaces + .AppImage");
+    accepted(make("invoice5.pdf" + spaces + ".txt", "hello\n"), "invoice.pdf + 60 spaces + .txt is only text");
+
+    // --- the three ways the type is read are not interchangeable
+    // MIME database: ".pm" is ambiguous (Perl or PageMaker). By extension alone it is PageMaker,
+    // by content it is plain text, and only the default (extension, then content) says Perl.
+    {
+        const QString name = "module.pm";
+        const QString path = make(name, "hello\n");
+        if (db.mimeTypeForFile(path, QMimeDatabase::MatchDefault).name() == "application/x-perl"
+            && db.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name() != "application/x-perl"
+            && db.mimeTypeForFile(path, QMimeDatabase::MatchContent).name() == "text/plain")
+            refused(path, "type only the default match finds (module.pm)");
+    }
+    // MIME database: ".t" is Perl by extension, but troff text sniffs as troff both by content and by
+    // default, so only the extension match sees the runnable type.
+    {
+        const QString path = make("page.t", ".\\\" a comment\n.TH PAGE 1\n.SH NAME\npage\n");
+        if (db.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name() == "application/x-perl"
+            && db.mimeTypeForFile(path, QMimeDatabase::MatchContent).name() == "text/troff"
+            && db.mimeTypeForFile(path, QMimeDatabase::MatchDefault).name() == "text/troff")
+            refused(path, "type only the extension match finds (page.t)");
+    }
+    QFile::setPermissions(folder, plainMode | QFile::ExeOwner);
 }
 
 // --- Ad blocker ----------------------------------------------------------------------
@@ -1645,6 +1828,7 @@ int main(int argc, char **argv) {
         urlChecks(b);
         historyChecks(b);
         clipboardChecks(b);
+        downloadOpenChecks(b);
     }
     launchChecks();
     argumentChecks();
