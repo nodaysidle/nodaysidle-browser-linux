@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Ctrl+K: find an open tab by its title or address and go to it. When tabs carry lastActiveAt
 // timestamps and the query is empty, rows are ordered most-recently-used first with the previous
-// tab pre-selected; otherwise strip order is kept. Non-empty queries rank title prefix matches,
+// tab pre-selected when it carries a stamp (restored tabs never shown carry none); otherwise
+// strip order is kept. Non-empty queries rank title prefix matches,
 // then multi-word substring matches, then single-token subsequence fuzzy matches. Enter goes,
 // Ctrl+W or Shift+Delete closes the highlighted tab and keeps the list open, Escape closes it.
 Popup {
@@ -28,15 +29,6 @@ Popup {
     y: 56
     closePolicy: Popup.CloseOnPressOutside
 
-    function hasMruData() {
-        for (let i = 0; i < tabs.count; ++i) {
-            const ts = tabs.get(i).lastActiveAt;
-            if (typeof ts === "number" && ts > 0)
-                return true;
-        }
-        return false;
-    }
-
     function isSubsequence(needle, haystack) {
         let ni = 0;
         const nlen = needle.length;
@@ -50,8 +42,9 @@ Popup {
     function openSwitcher() {
         query.text = "";
         refresh();
-        if (hasMruData() && matches.length > 1 && matches[0].index === currentIndex) {
-            // Ping-pong: Ctrl+K, Enter jumps straight to the previously active tab.
+        if (matches.length > 1 && matches[0].index === currentIndex && matches[1].lastActiveAt > 0) {
+            // Ping-pong: Ctrl+K, Enter jumps straight to the previously active tab, but only to
+            // one that was really used (restored tabs that were never shown carry no stamp).
             selected = 1;
         } else {
             // Without MRU timestamps, highlight the active tab so Down picks its neighbour.

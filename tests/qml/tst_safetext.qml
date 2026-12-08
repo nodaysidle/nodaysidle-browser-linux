@@ -41,6 +41,29 @@ TestCase {
         compare(SafeText.displayFileName("\u202e   "), "\ufffd");
     }
 
+    function test_mailAndPhoneLinksGiveTheirAddress() {
+        compare(SafeText.contactFromLink("mailto:alice@example.com"), { kind: "email", text: "alice@example.com" });
+        compare(SafeText.contactFromLink("MAILTO:alice@example.com?subject=Hi&body=x"), { kind: "email", text: "alice@example.com" });
+        compare(SafeText.contactFromLink("mailto:a%40b.example,%20c@d.example"), { kind: "email", text: "a@b.example, c@d.example" });
+        compare(SafeText.contactFromLink("tel:+1-555-0100"), { kind: "phone", text: "+1-555-0100" });
+        compare(SafeText.contactFromLink("tel:%2B44%2020%207946%200000"), { kind: "phone", text: "+44 20 7946 0000" });
+    }
+
+    function test_noControlCharacterReachesTheClipboard() {
+        // Decoding would put a line break (or a bidi override) on the clipboard: keep the escapes.
+        compare(SafeText.contactFromLink("mailto:a@b.example%0Arm%20-rf%20~").text, "a@b.example%0Arm%20-rf%20~");
+        compare(SafeText.contactFromLink("tel:123%E2%80%AE456").text, "123%E2%80%AE456");
+        compare(SafeText.contactFromLink("mailto:%E0%A4%A").text, "%E0%A4%A", "a broken escape is copied as it is");
+    }
+
+    function test_otherLinksHaveNoContact() {
+        compare(SafeText.contactFromLink("https://example.com/"), null);
+        compare(SafeText.contactFromLink("javascript:alert(1)"), null);
+        compare(SafeText.contactFromLink("data:text/plain,mailto:x@y"), null);
+        compare(SafeText.contactFromLink("mailto:?subject=empty"), null);
+        compare(SafeText.contactFromLink(""), null);
+    }
+
     function test_cleanLabelKeepsText() {
         compare(SafeText.cleanLabel("https://example.com/a?b=c"), "https://example.com/a?b=c");
         compare(SafeText.cleanLabel(null), "");

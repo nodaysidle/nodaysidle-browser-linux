@@ -14,23 +14,33 @@ Flickable {
     interactive: contentHeight > height
     boundsBehavior: Flickable.StopAtBounds
 
-    // Tab can move to a control that is scrolled out of sight: bring it into view.
-    readonly property Item focusItem: Window.activeFocusItem
-    onFocusItemChanged: {
-        if (!interactive || !focusItem)
+    // Brings `item` fully into view if it is inside this scroller, moving as little as possible.
+    // Before the first layout pass gives the scroller a height there is nothing to measure, so it
+    // waits: the height change below brings the focused control in then.
+    function reveal(item) {
+        if (!item || height <= 0)
             return;
-        var ancestor = focusItem.parent;
+        const total = content ? content.implicitHeight : 0;
+        if (total <= height)
+            return;
+        var ancestor = item.parent;
         while (ancestor && ancestor !== contentItem)
             ancestor = ancestor.parent;
         if (!ancestor)
             return;
-        const top = focusItem.mapToItem(contentItem, 0, 0).y;
-        const bottom = top + focusItem.height;
+        const top = item.mapToItem(contentItem, 0, 0).y;
+        const bottom = top + item.height;
         if (top < contentY)
             contentY = Math.max(0, top - 8);
         else if (bottom > contentY + height)
-            contentY = Math.min(contentHeight - height, bottom - height + 8);
+            contentY = Math.min(total - height, bottom - height + 8);
     }
+
+    // Tab can move to a control that is scrolled out of sight, and a short window (or the first
+    // layout pass) can leave the focused control below the edge: bring it into view.
+    readonly property Item focusItem: Window.activeFocusItem
+    onFocusItemChanged: reveal(focusItem)
+    onHeightChanged: reveal(focusItem)
 
     // Shows that there is more, and where the view is in it.
     Rectangle {

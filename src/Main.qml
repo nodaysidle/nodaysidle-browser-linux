@@ -503,9 +503,10 @@ ApplicationWindow {
         const initial = backend.initialUrls;
         let targetIndex = 0;
         if (saved.length > 0) {
-            targetIndex = initial.length > 0
-                ? saved.length + initial.length - 1
-                : Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
+            // The tab that was shown when the browser closed: the only restored tab known to be
+            // used last. The others get no MRU stamp, so Ctrl+K never pre-selects one of them.
+            const lastShown = Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
+            targetIndex = initial.length > 0 ? saved.length + initial.length - 1 : lastShown;
             shiftingTabIndex = true;
             currentTabIndex = targetIndex;
             for (let j = 0; j < saved.length; ++j) {
@@ -519,7 +520,7 @@ ApplicationWindow {
                     audible: false,
                     muted: false,
                     unloaded: defer,
-                    lastActiveAt: defer ? nextMruStamp() : 0
+                    lastActiveAt: j === lastShown ? nextMruStamp() : 0
                 });
             }
             for (let i = 0; i < initial.length; ++i) {
@@ -1538,14 +1539,22 @@ ApplicationWindow {
             newTab(targetUrl);
             return;
         }
-        if (status === "yankUrl" && canOpenHintUrl(targetUrl, pageUrl)) {
-            backend.copyText(backend.cleanUrl(targetUrl));
-            backend.notice("Clean link copied");
+        if (status === "yankUrl") {
+            const contact = SafeText.contactFromLink(targetUrl);
+            if (canOpenHintUrl(targetUrl, pageUrl)) {
+                backend.copyText(backend.cleanUrl(targetUrl));
+                backend.notice("Clean link copied");
+            } else if (contact) {
+                backend.copyText(contact.text);
+                backend.notice(contact.kind === "email" ? "Email address copied" : "Phone number copied");
+            } else {
+                backend.notice("That link has no web address to copy");
+            }
             drainThenFocusPage();
             return;
         }
         if (status === "noUrl") {
-            backend.notice("That element has no link");
+            backend.notice(res.reason === "scheme" ? "That link has no web address to copy" : "That element has no link");
             drainThenFocusPage();
             return;
         }

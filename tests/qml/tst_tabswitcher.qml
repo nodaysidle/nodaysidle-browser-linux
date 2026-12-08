@@ -199,6 +199,26 @@ Item {
             compare(host.activated, [3], "Enter immediately switches to the previously active tab");
         }
 
+        function test_restored_tabs_are_never_preselected() {
+            switcher.close();
+            tryCompare(switcher, "visible", false);
+            tabs.clear();
+            // After a restart only the tab that was shown carries a stamp; the restored ones
+            // were never used in this run.
+            tabs.append({ title: "Restored A", url: "https://a.example/", icon: "", audible: false, muted: false, lastActiveAt: 0 });
+            tabs.append({ title: "Shown Tab", url: "https://shown.example/", icon: "", audible: false, muted: false, lastActiveAt: 700 });
+            tabs.append({ title: "Restored B", url: "https://b.example/", icon: "", audible: false, muted: false, lastActiveAt: 0 });
+            tabs.append({ title: "Restored C", url: "https://c.example/", icon: "", audible: false, muted: false, lastActiveAt: 0 });
+            switcher.currentIndex = 1;
+            switcher.openSwitcher();
+            tryCompare(switcher, "opened", true);
+
+            compare(switcher.matches[0].index, 1, "the shown tab leads");
+            compare(switcher.matches[switcher.selected].index, 1, "no restored tab is pre-selected");
+            keyClick(Qt.Key_Down);
+            compare(switcher.matches[switcher.selected].index, 0, "Down still walks the restored tabs in strip order");
+        }
+
         function test_subsequence_fuzzy_match() {
             switcher.close();
             tryCompare(switcher, "visible", false);

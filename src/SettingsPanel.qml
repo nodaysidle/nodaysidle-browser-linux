@@ -32,19 +32,12 @@ Rectangle {
                 break;
             }
         }
-        target.forceActiveFocus();
-        // Focusing before the panel's first layout pass can make PanelScroller scroll down while
-        // its height is still 0; pin the scroll offset to the top so the heading is never clipped.
+        // From the top, so the heading shows, then only as far down as the focused control
+        // needs (the custom search field sits at the bottom of a short window). Before the
+        // panel's first layout the scroller waits for its height (PanelScroller.reveal).
         scroller.contentY = 0;
-        Qt.callLater(function() {
-            if (root.visible)
-                scroller.contentY = 0;
-        });
-    }
-
-    onVisibleChanged: {
-        if (visible)
-            scroller.contentY = 0;
+        target.forceActiveFocus();
+        scroller.reveal(target);
     }
 
     function handleEscape() {

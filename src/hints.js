@@ -937,9 +937,10 @@
             if (!anchor)
                 return { status: 'noUrl' };
             const url = resolveHref(anchor);
-            if (isAllowedHintUrl(url))
+            // Mail and phone links are copied too: the browser copies their address or number.
+            if (isAllowedHintUrl(url) || /^(mailto|tel):/i.test(url))
                 return { status: 'yankUrl', url: url };
-            return { status: 'noUrl' };
+            return { status: 'noUrl', reason: 'scheme' };
         }
         const win = el.ownerDocument && el.ownerDocument.defaultView;
         if (isTextInput(el)) {

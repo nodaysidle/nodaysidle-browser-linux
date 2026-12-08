@@ -17,6 +17,26 @@ function cleanLabel(text) {
         .trim();
 }
 
+// The address in a mailto: link or the number in a tel: link, which is what a person copying
+// such a link wants: { kind: "email" | "phone", text }, or null for any other link or an empty
+// one. Percent-escapes are decoded unless that would put a control or invisible character
+// (a line break pasted into a terminal, say) on the clipboard.
+function contactFromLink(url) {
+    const m = /^(mailto|tel):([^?#]*)/i.exec(String(url === undefined || url === null ? "" : url));
+    if (!m)
+        return null;
+    let text = m[2];
+    try {
+        const decoded = decodeURIComponent(text);
+        if (!new RegExp(INVISIBLE.source).test(decoded))
+            text = decoded;
+    } catch (e) {}
+    text = text.trim();
+    if (text.length === 0)
+        return null;
+    return { kind: m[1].toLowerCase() === "mailto" ? "email" : "phone", text: text };
+}
+
 // A downloaded file's name for the shelf. The caller shows it left to right and elided in the
 // middle, so the real ending stays on screen.
 function displayFileName(name) {
