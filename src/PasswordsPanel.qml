@@ -172,17 +172,27 @@ Rectangle {
         function onChanged() { root.refresh(); }
     }
 
+    property bool importStartedHere: false
+
     // The import runs on a worker thread and reports back here, on the GUI thread.
     Connections {
         target: importer
-        function onImportFinished(result) { root.showResult(result); }
+        function onImportFinished(result) {
+            if (!root.importStartedHere)
+                return;
+            root.importStartedHere = false;
+            root.showResult(result);
+        }
     }
 
     FileDialog {
         id: csvDialog
         title: "Import passwords from CSV"
         nameFilters: ["Passwords export (*.csv)", "All files (*)"]
-        onAccepted: importer.importPasswordsCsv(selectedFile.toString())
+        onAccepted: {
+            root.importStartedHere = true;
+            importer.importPasswordsCsv(selectedFile.toString());
+        }
     }
 
     // In a short window the content scrolls as a whole, so the login list keeps a usable
@@ -674,9 +684,10 @@ Rectangle {
                         activeFocusOnTab: !importer.importing
                         Accessible.role: Accessible.Button
                         Accessible.name: "Import passwords from " + source.modelData.label
-                        Accessible.onPressAction: if (!importer.importing) importer.importSource(source.modelData.id)
+                        Accessible.onPressAction: if (!importer.importing) { root.importStartedHere = true; importer.importSource(source.modelData.id); }
                         Keys.onPressed: function(event) {
                             if (!importer.importing && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                root.importStartedHere = true;
                                 importer.importSource(source.modelData.id);
                                 event.accepted = true;
                             }
@@ -712,8 +723,10 @@ Rectangle {
                             hoverEnabled: true
                             cursorShape: importer.importing ? Qt.ArrowCursor : Qt.PointingHandCursor
                             onClicked: {
-                                if (!importer.importing)
+                                if (!importer.importing) {
+                                    root.importStartedHere = true;
                                     importer.importSource(source.modelData.id);
+                                }
                             }
                         }
                     }

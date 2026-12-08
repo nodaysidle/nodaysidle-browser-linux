@@ -19,8 +19,6 @@ ApplicationWindow {
         return t.length > 0 && t !== "nodaysidle" ? t + " | " + app : app;
     }
     color: theme.background
-    // The window close button must save the tabs too, not only Ctrl+Q.
-    onClosing: persistSession()
 
     // Tabs Model
     ListModel {
@@ -29,6 +27,9 @@ ApplicationWindow {
 
     readonly property int cornerRadius: Math.min(theme.radius, 10)
     property int currentTabIndex: 0
+    property var initialTabs: []
+    property int initialIndex: 0
+    property var launchUrls: []
     readonly property var chromeAppScripts: [{
         name: "chrome-app",
         injectionPoint: WebEngineScript.DocumentCreation,
@@ -263,6 +264,7 @@ ApplicationWindow {
     // While the saved tabs are being rebuilt, do not write the half-built list back.
     property bool restoringSession: true
     property bool quitPromptVisible: false
+    property int quitTabCount: 0
     // Set by showUndo(); the toast then carries an Undo button.
     property var undoAction: null
 
@@ -277,33 +279,60 @@ ApplicationWindow {
 
     // Repeater items are typed QQuickItem to the linter.
     // qmllint disable missing-property
-    function clearSiteData(site) {
-        if (siteClear || !site)
-            return;
-        const seq = ++siteClearSeq;
-        const open = [];
-        const views = [];
-        const waiting = [];
-        const swScript = makeSwUnregisterScript(seq);
+    function siteTabs(site) {
+        const list = [];
         for (let i = 0; i < tabsModel.count; ++i) {
             const view = webViewRepeater.itemAt(i);
             const tabUrl = tabsModel.get(i).url || "";
             const viewUrl = view ? view.url.toString() : "";
             const effectiveUrl = viewUrl.length > 0 ? viewUrl : tabUrl;
-            if (!siteData.inSite(effectiveUrl, site))
+            if (siteData.inSite(effectiveUrl, site))
+                list.push({ url: effectiveUrl, view: view });
+        }
+        return list;
+    }
+
+    function siteWorkersDone(view, seq) {
+        if (siteClear && !siteClear.swDone && !siteClear.swDispatched && seq === siteClear.seq) {
+            const at = siteClear.waiting.indexOf(view);
+            if (at >= 0)
+                siteClear.waiting.splice(at, 1);
+            if (siteClear.waiting.length === 0)
+                scheduleDiscardSiteTabs(siteClear);
+        }
+    }
+
+    function clearSiteData(site) {
+        if (siteClear || !site)
+            return;
+        if (windows.siteClearOwner && windows.siteClearOwner !== appWindow) {
+            backend.notice("Site clear already in progress in another window");
+            return;
+        }
+        windows.siteClearOwner = appWindow;
+        const seq = ++siteClearSeq;
+        const open = [];
+        const views = [];
+        const waiting = [];
+        const swScript = makeSwUnregisterScript(seq);
+        const allRoots = windows.roots;
+        for (let r = 0; r < allRoots.length; ++r) {
+            const root = allRoots[r];
+            if (!root || !root.siteTabs)
                 continue;
-            open.push(effectiveUrl);
-            if (view && !view.deferredLoad) {
-                views.push(view);
-                // A discarded tab (Unload Tab, or an earlier clear) has no page to run the
-                // script and stays discarded while hidden: waking it would load the site. It is
-                // still hidden and kept discarded for the clear, but nobody waits on it.
-                if (view.discarded)
-                    continue;
-                // A frozen page runs no script: wake it for the service worker step.
-                view.unregistering = true;
-                view.runJavaScript(swScript, WebEngineScript.ApplicationWorld);
-                waiting.push(view);
+            const matches = root.siteTabs(site);
+            for (let i = 0; i < matches.length; ++i) {
+                const entry = matches[i];
+                open.push(entry.url);
+                const view = entry.view;
+                if (view && !view.deferredLoad) {
+                    views.push(view);
+                    if (view.discarded)
+                        continue;
+                    view.unregistering = true;
+                    view.runJavaScript(swScript, WebEngineScript.ApplicationWorld);
+                    waiting.push(view);
+                }
             }
         }
         siteClear = {
@@ -490,6 +519,8 @@ ApplicationWindow {
             view.clearing = false;
         }
         siteClear = null;
+        if (windows.siteClearOwner === appWindow)
+            windows.siteClearOwner = null;
         // Defer tearing down the Repeater pool until after the triggering onTitleChanged unwinds.
         Qt.callLater(function() {
             if (!siteClear) {
@@ -575,13 +606,13 @@ ApplicationWindow {
         // The last session comes back even when the browser was started by a link from
         // another app; the link opens after it, in front. Non-active restored tabs stay
         // deferred/discarded until first shown so startup avoids loading N pages at once.
-        const saved = backend.sessionTabs;
-        const initial = backend.initialUrls;
+        const saved = initialTabs;
+        const initial = launchUrls;
         let targetIndex = 0;
         if (saved.length > 0) {
             // The tab that was shown when the browser closed: the only restored tab known to be
             // used last. The others get no MRU stamp, so Ctrl+K never pre-selects one of them.
-            const lastShown = Math.max(0, Math.min(saved.length - 1, backend.sessionIndex));
+            const lastShown = Math.max(0, Math.min(saved.length - 1, initialIndex));
             targetIndex = initial.length > 0 ? saved.length + initial.length - 1 : lastShown;
             shiftingTabIndex = true;
             currentTabIndex = targetIndex;
@@ -633,22 +664,80 @@ ApplicationWindow {
     }
 
     function persistSession() {
+        if (!restoringSession)
+            windows.save();
+    }
+
+    function sessionState() {
         if (restoringSession)
-            return;
+            return {};
         var urls = [];
         for (let i = 0; i < tabsModel.count; ++i)
             urls.push(tabsModel.get(i).url);
-        backend.saveSession(urls, currentTabIndex);
+        return { urls: urls, index: currentTabIndex, width: appWindow.width, height: appWindow.height };
+    }
+
+    function tabCount() {
+        return tabsModel.count;
+    }
+
+    function selectTabByOrigin(origin) {
+        const targetOrigin = String(origin || "");
+        if (targetOrigin.length === 0)
+            return false;
+        for (let i = 0; i < tabsModel.count; ++i) {
+            const u = tabsModel.get(i).url || "";
+            if (u.indexOf(targetOrigin) === 0
+                    && (u.length === targetOrigin.length || u.charAt(targetOrigin.length) === "/"
+                        || u.charAt(targetOrigin.length) === "?" || u.charAt(targetOrigin.length) === "#")) {
+                currentTabIndex = i;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function takeActiveDownloads() {
+        const moving = downloads.filter(function (d) {
+            return d && d.req && (d.req.state === WebEngineDownloadRequest.DownloadRequested
+                                  || d.req.state === WebEngineDownloadRequest.DownloadInProgress);
+        });
+        downloads = [];
+        return moving;
+    }
+
+    function adoptDownloads(rows) {
+        if (rows && rows.length > 0)
+            downloads = downloads.concat(rows);
+    }
+
+    function releaseWindow() {
+        if (pageFullScreen)
+            exitPageFullScreen();
+        if (hintsActive)
+            closeHints(false);
+        // qmllint disable missing-property
+        for (let i = 0; i < webViewRepeater.count; ++i) {
+            const view = webViewRepeater.itemAt(i);
+            if (view && view.permissionRequest) {
+                view.permissionRequest.deny();
+                view.permissionRequest.reset();
+                view.permissionRequest = null;
+            }
+        }
+        // qmllint enable missing-property
+        pendingLogin = null;
+        accountChoices = null;
     }
 
     function requestQuit() {
-        if (tabsModel.count > 3) {
+        quitTabCount = windows.tabCount();
+        if (quitTabCount > 3) {
             quitPromptVisible = true;
             quitCancel.forceActiveFocus();
             return;
         }
-        persistSession();
-        Qt.quit();
+        windows.quit();
     }
 
     Connections {
@@ -962,13 +1051,9 @@ ApplicationWindow {
         // Defer discardSiteTabs() off AddMessageToConsole's stack: switching lifecycleState
         // to Discarded synchronously destroys WebContents while its console callback is live.
         if (m && m.t === "sw-done") {
-            if (siteClear && !siteClear.swDone && !siteClear.swDispatched && m.seq === siteClear.seq) {
-                const at = siteClear.waiting.indexOf(view);
-                if (at >= 0)
-                    siteClear.waiting.splice(at, 1);
-                if (siteClear.waiting.length === 0)
-                    scheduleDiscardSiteTabs(siteClear);
-            }
+            const owner = windows.siteClearOwner || appWindow;
+            if (owner && owner.siteWorkersDone)
+                owner.siteWorkersDone(view, m.seq);
             return;
         }
         var pageUrl = view.url.toString();
@@ -1284,6 +1369,9 @@ ApplicationWindow {
 
     // Nothing is written to disk until Save: a page cannot drop files on its own.
     function requestDownload(download) {
+        const owner = download.view ? windows.windowOf(download.view) : windows.lastUsed;
+        if (owner && owner !== appWindow)
+            return;
         downloads = downloads.concat([{ req: download, origin: download.url.toString() }]);
     }
 
@@ -1399,6 +1487,22 @@ ApplicationWindow {
             const other = webViewRepeater.itemAt(i);
             if (other && other !== v && prefs.zoomHost(other.url.toString()) === host)
                 other.zoomFactor = kept;
+        }
+        // qmllint enable missing-property
+        const allRoots = windows.roots;
+        for (let r = 0; r < allRoots.length; ++r) {
+            const w = allRoots[r];
+            if (w && w !== appWindow && w.applyZoomToHost)
+                w.applyZoomToHost(host, kept);
+        }
+    }
+
+    function applyZoomToHost(host, factor) {
+        // qmllint disable missing-property
+        for (let i = 0; i < webViewRepeater.count; ++i) {
+            const v = webViewRepeater.itemAt(i);
+            if (v && prefs.zoomHost(v.url.toString()) === host)
+                v.zoomFactor = factor;
         }
         // qmllint enable missing-property
     }
@@ -2005,6 +2109,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: { var v = currentView(); if (v) v.reload(); } }
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
+    Shortcut { sequence: "Ctrl+N"; onActivated: windows.open() }
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: backend.openPrivateWindow() }
     Shortcut { sequence: "Ctrl+F"; onActivated: openFind() }
     Shortcut { sequence: "Ctrl+H"; onActivated: toggleHistory() }
@@ -2136,6 +2241,18 @@ ApplicationWindow {
             text: "Duplicate Tab"
             enabled: tabContextMenu.tabValid
             onTriggered: duplicateTab(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Move to New Window"
+            enabled: tabContextMenu.tabValid
+            onTriggered: {
+                const idx = tabContextMenu.tabIndex;
+                if (idx >= 0 && idx < tabsModel.count) {
+                    const url = tabsModel.get(idx).url || backend.homeUrl;
+                    windows.open([url]);
+                    closeTab(idx);
+                }
+            }
         }
         ThemedMenuItem {
             text: tabContextMenu.tabMuted ? "Unmute Tab" : "Mute Tab"
@@ -2281,6 +2398,11 @@ ApplicationWindow {
             text: "Open Link in New Tab"
             visible: pageContextMenu.canOpenLink
             onTriggered: if (pageContextMenu.canOpenLink) newTab(pageContextMenu.linkUrl)
+        }
+        ThemedMenuItem {
+            text: "Open Link in New Window"
+            visible: pageContextMenu.canOpenLink
+            onTriggered: if (pageContextMenu.canOpenLink) windows.open([pageContextMenu.linkUrl])
         }
         ThemedMenuItem {
             text: "Open Link in Background Tab"
@@ -4993,9 +5115,9 @@ ApplicationWindow {
                     }
                     IconButton {
                         label: "Quit"
-                        accessibleName: "Close the window"
+                        accessibleName: windows.count > 1 ? "Close every window" : "Close the window"
                         cornerRadius: appWindow.cornerRadius
-                        onClicked: { persistSession(); Qt.quit(); }
+                        onClicked: windows.quit()
                     }
                 }
             }
@@ -5207,42 +5329,15 @@ ApplicationWindow {
         function onChanged() { appWindow.siteDataTick++; }
     }
 
-    Connections {
-        target: notifier
-        function onActivated(origin) {
-            let targetOrigin = String(origin || "");
-            if (targetOrigin.length === 0)
-                return;
-            for (let i = 0; i < tabsModel.count; ++i) {
-                let u = tabsModel.get(i).url || "";
-                if (u.indexOf(targetOrigin) === 0
-                        && (u.length === targetOrigin.length || u.charAt(targetOrigin.length) === "/"
-                            || u.charAt(targetOrigin.length) === "?" || u.charAt(targetOrigin.length) === "#")) {
-                    currentTabIndex = i;
-                    appWindow.raise();
-                    appWindow.requestActivate();
-                    return;
-                }
-            }
-            newTab(targetOrigin);
-            appWindow.raise();
-            appWindow.requestActivate();
-        }
-    }
-
     // Connect Backend Signals to UI
     Connections {
         target: backend
 
         function onBookmarksChanged() { bookmarksTick++; }
 
-        function onOpenRequested(url) {
-            newTab(url);
-            appWindow.raise();
-            appWindow.requestActivate();
-        }
-
         function onNotice(text) {
+            if (windows.lastUsed !== appWindow)
+                return;
             appWindow.undoAction = null;
             toastText.text = text;
             toast.visible = true;

@@ -17,7 +17,9 @@ HEADERS += \
     src/vault.h \
     src/importer.h \
     src/launch.h \
-    src/notifier.h
+    src/notifier.h \
+    src/session.h \
+    src/windows.h
 
 SOURCES += \
     src/main.cpp \
@@ -31,6 +33,8 @@ SOURCES += \
     src/vault.cpp \
     src/importer.cpp \
     src/launch.cpp \
-    src/notifier.cpp
+    src/notifier.cpp \
+    src/session.cpp \
+    src/windows.cpp
 
 RESOURCES += src/resources.qrc

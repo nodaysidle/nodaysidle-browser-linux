@@ -181,11 +181,14 @@
     {
       "id": "F14",
       "title": "Web notifications reach the desktop",
-      "status": "todo",
+      "status": "done",
       "contract": "contracts/F14.md",
-      "code_revision": null,
-      "evidence": [],
-      "note": "Planned 2026-12-08 after the owner's order to fix v0.6.0's 'not fixed' list before anything else is pushed."
+      "code_revision": "1c389fb",
+      "evidence": [
+        "artifacts/eval-f14-f914ec1/REPORT.md",
+        "artifacts/eval-f14-1c389fb/REPORT.md"
+      ],
+      "note": "Independent evaluation at f914ec1 passed 8/9 checks (C01-C05, C07, C08, C09 3/3 mutants caught) and caught a 1-line selectTab(i) typo in C06. Fixed to currentTabIndex = i in 1c389fb; independent re-verification at 1c389fb passed C01 (6297 checks, 52 QML tests) and C06 (ActionInvoked switches to fixture tab, visibilityState visible, onclick fires, zero ReferenceError)."
     },
     {
       "id": "F15",

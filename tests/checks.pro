@@ -11,6 +11,6 @@ ROOT = $$PWD/..
 INCLUDEPATH += $$ROOT/src
 DEFINES += NDS_TESTS_DIR=\\\"$$PWD\\\"
 
-HEADERS += $$ROOT/src/backend.h $$ROOT/src/theme.h $$ROOT/src/adblock.h $$ROOT/src/adfilter.h $$ROOT/src/listupdater.h $$ROOT/src/prefs.h $$ROOT/src/sitedata.h $$ROOT/src/vault.h $$ROOT/src/importer.h $$ROOT/src/launch.h $$ROOT/src/notifier.h
-SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp $$ROOT/src/adblock.cpp $$ROOT/src/adfilter.cpp $$ROOT/src/listupdater.cpp $$ROOT/src/prefs.cpp $$ROOT/src/sitedata.cpp $$ROOT/src/vault.cpp $$ROOT/src/importer.cpp $$ROOT/src/launch.cpp $$ROOT/src/notifier.cpp
+HEADERS += $$ROOT/src/backend.h $$ROOT/src/theme.h $$ROOT/src/adblock.h $$ROOT/src/adfilter.h $$ROOT/src/listupdater.h $$ROOT/src/prefs.h $$ROOT/src/sitedata.h $$ROOT/src/vault.h $$ROOT/src/importer.h $$ROOT/src/launch.h $$ROOT/src/notifier.h $$ROOT/src/session.h
+SOURCES += checks.cpp $$ROOT/src/backend.cpp $$ROOT/src/theme.cpp $$ROOT/src/adblock.cpp $$ROOT/src/adfilter.cpp $$ROOT/src/listupdater.cpp $$ROOT/src/prefs.cpp $$ROOT/src/sitedata.cpp $$ROOT/src/vault.cpp $$ROOT/src/importer.cpp $$ROOT/src/launch.cpp $$ROOT/src/notifier.cpp $$ROOT/src/session.cpp
 RESOURCES += $$ROOT/src/resources.qrc

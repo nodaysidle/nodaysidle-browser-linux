@@ -43,6 +43,8 @@ Options parseArguments(const QStringList &arguments) {
             optionsEnded = true;
         } else if (privateFlags.contains(argument)) {
             options.privateWindow = true;
+        } else if (argument == "--new-window") {
+            options.newWindow = true;
         } else if (argument == "--help" || argument == "-h") {
             options.help = true;
         } else if (argument == "--version" || argument == "-v") {
@@ -64,6 +66,7 @@ QString usage() {
         "An address is a URL, a local file or words to search for.\n"
         "\n"
         "Options:\n"
+        "  --new-window    Open a new browser window (with any addresses as its tabs)\n"
         "  --private, --incognito, --private-window\n"
         "                  Open a private window: its own process on an off-the-record\n"
         "                  profile that keeps no history, cookies or cache after it closes\n"

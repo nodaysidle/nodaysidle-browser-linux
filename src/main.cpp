@@ -45,6 +45,7 @@
 #include "sitedata.h"
 #include "theme.h"
 #include "vault.h"
+#include "windows.h"
 
 int main(int argc, char *argv[]) {
     // --help and --version answer before anything else runs: no window, no engine, no
@@ -162,7 +163,13 @@ int main(int argc, char *argv[]) {
             QLocalSocket client;
             client.connectToServer(serverName);
             if (client.waitForConnected(200)) {
-                client.write(urls.join('\n').toUtf8() + "\n");
+                QByteArray payload;
+                if (early.newWindow) {
+                    if (client.waitForReadyRead(150) && client.readLine().trimmed() == "nodaysidle 2")
+                        payload += "nodaysidle:new-window\n";
+                }
+                payload += urls.join('\n').toUtf8() + "\n";
+                client.write(payload);
                 client.waitForBytesWritten(1000);
                 client.disconnectFromServer();
                 return 0;
@@ -202,53 +209,6 @@ int main(int argc, char *argv[]) {
             qWarning("nodaysidle: could not listen on %s (%s); links from other apps will start a new window",
                      qPrintable(serverName), qPrintable(server.errorString()));
     }
-    QObject::connect(&server, &QLocalServer::newConnection, &backend, [&server, &backend] {
-      // Connections that arrive together come with one signal: take them all.
-      while (auto *socket = server.nextPendingConnection()) {
-        // A URL can arrive split across reads, so only complete lines are handed over.
-        auto buffer = std::make_shared<QByteArray>();
-        auto opened = std::make_shared<int>(0);
-        // Each line goes through the same normalising as a typed address, and only web pages,
-        // local files and the start page are opened: never javascript:, data: or internal pages.
-        // A flood of lines or one endless line is cut off.
-        constexpr int maxUrls = 50;
-        constexpr qsizetype maxBuffer = 64 * 1024;
-        const auto open = [&backend, opened](const QByteArray &line) {
-            if (*opened >= maxUrls)
-                return;
-            // Relative paths were resolved in the launcher's working directory, never here.
-            const QString url = Backend::normalizeAddress(QString::fromUtf8(line), backend.searchTemplate(), false);
-            const QString scheme = QUrl(url).scheme();
-            if (scheme != "http" && scheme != "https" && scheme != "file" && url != Backend::startPage())
-                return;
-            emit backend.openRequested(url);
-            ++*opened;
-        };
-        QObject::connect(socket, &QLocalSocket::disconnected, &backend, [socket, buffer, opened, open, &backend] {
-            const QByteArray rest = buffer->trimmed();
-            if (!rest.isEmpty())
-                open(rest);
-            if (*opened == 0 && rest.isEmpty())
-                emit backend.openRequested(Backend::startPage());
-            socket->deleteLater();
-        });
-        QObject::connect(socket, &QLocalSocket::readyRead, &backend, [socket, buffer, open] {
-            buffer->append(socket->readAll());
-            if (buffer->size() > maxBuffer) {
-                buffer->clear();
-                socket->abort();
-                return;
-            }
-            qsizetype newline;
-            while ((newline = buffer->indexOf('\n')) >= 0) {
-                const QByteArray line = buffer->left(newline).trimmed();
-                buffer->remove(0, newline + 1);
-                if (!line.isEmpty())
-                    open(line);
-            }
-        });
-      }
-    });
     for (QString &url : urls)
         url = backend.normalizeUrl(url);
     backend.setInitialUrls(urls);
@@ -353,32 +313,6 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::flushHistory);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::clearSecretClipboard);
 
-    // A logout, reboot or `kill` sends SIGTERM: close the window as if asked, so the session,
-    // the last visits and a copied password are dealt with instead of lost mid-debounce.
-    static int quitSignalFds[2] = {-1, -1};
-    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, quitSignalFds) == 0) {
-        auto *notifier = new QSocketNotifier(quitSignalFds[1], QSocketNotifier::Read, &app);
-        QObject::connect(notifier, &QSocketNotifier::activated, &app, [notifier] {
-            notifier->setEnabled(false);
-            char drain[16];
-            while (::read(quitSignalFds[1], drain, sizeof drain) > 0) {}
-            // close() runs the window's onClosing, which saves the open tabs.
-            for (QWindow *window : QGuiApplication::topLevelWindows())
-                window->close();
-            QCoreApplication::quit();
-        });
-        struct sigaction action {};
-        action.sa_handler = [](int) {
-            const char byte = 1;
-            [[maybe_unused]] const ssize_t written = ::write(quitSignalFds[0], &byte, 1);
-        };
-        sigemptyset(&action.sa_mask);
-        action.sa_flags = SA_RESTART;
-        ::sigaction(SIGTERM, &action, nullptr);
-        ::sigaction(SIGINT, &action, nullptr);
-        ::sigaction(SIGHUP, &action, nullptr);
-    }
-
     Vault vault(dataPath + "/passwords.vault", "vault-key", nullptr, privateSession);
     Importer importer(&backend, &vault);
 
@@ -395,14 +329,89 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("vault", &vault);
     engine.rootContext()->setContextProperty("importer", &importer);
 
-    const QUrl url(QStringLiteral("qrc:/Main.qml"));
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
-                     &app, [url](QObject *obj, const QUrl &objUrl) {
-        if (!obj && url == objUrl)
-            QCoreApplication::exit(-1);
-    }, Qt::QueuedConnection);
+    Windows windows(&engine, &backend, dataPath + "/session.json", privateSession);
+    engine.rootContext()->setContextProperty("windows", &windows);
 
-    engine.load(url);
+    // Notification clicks are handled once in C++ so multi-window never duplicates them.
+    QObject::connect(webNotifier, &Notifier::activated, &windows, [&windows](const QString &origin) {
+        windows.focusTab(origin);
+    });
+
+    QObject::connect(&server, &QLocalServer::newConnection, &windows, [&server, &backend, &windows] {
+      while (auto *socket = server.nextPendingConnection()) {
+        socket->write("nodaysidle 2\n");
+        socket->flush();
+        auto buffer = std::make_shared<QByteArray>();
+        auto collected = std::make_shared<QStringList>();
+        auto wantNewWindow = std::make_shared<bool>(false);
+        auto sawFirstLine = std::make_shared<bool>(false);
+        constexpr int maxUrls = 50;
+        constexpr qsizetype maxBuffer = 64 * 1024;
+        const auto takeLine = [&backend, collected, wantNewWindow, sawFirstLine](const QByteArray &line) {
+            if (!*sawFirstLine) {
+                *sawFirstLine = true;
+                if (line == "nodaysidle:new-window") {
+                    *wantNewWindow = true;
+                    return;
+                }
+            }
+            if (collected->size() >= maxUrls)
+                return;
+            const QString url = Backend::normalizeAddress(QString::fromUtf8(line), backend.searchTemplate(), false);
+            const QString scheme = QUrl(url).scheme();
+            if (scheme != "http" && scheme != "https" && scheme != "file" && url != Backend::startPage())
+                return;
+            collected->append(url);
+        };
+        QObject::connect(socket, &QLocalSocket::readyRead, &windows, [socket, buffer, takeLine] {
+            buffer->append(socket->readAll());
+            if (buffer->size() > maxBuffer) {
+                buffer->clear();
+                socket->abort();
+                return;
+            }
+            qsizetype newline;
+            while ((newline = buffer->indexOf('\n')) >= 0) {
+                const QByteArray line = buffer->left(newline).trimmed();
+                buffer->remove(0, newline + 1);
+                if (!line.isEmpty())
+                    takeLine(line);
+            }
+        });
+        QObject::connect(socket, &QLocalSocket::disconnected, &windows, [socket, buffer, collected, wantNewWindow, takeLine, &windows] {
+            const QByteArray rest = buffer->trimmed();
+            if (!rest.isEmpty())
+                takeLine(rest);
+            windows.openUrls(*collected, *wantNewWindow || collected->isEmpty());
+            socket->deleteLater();
+        });
+      }
+    });
+
+    // A logout, reboot or `kill` sends SIGTERM: snapshot every window before quitting.
+    static int quitSignalFds[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, quitSignalFds) == 0) {
+        auto *sigNotifier = new QSocketNotifier(quitSignalFds[1], QSocketNotifier::Read, &app);
+        QObject::connect(sigNotifier, &QSocketNotifier::activated, &app, [sigNotifier, &windows] {
+            sigNotifier->setEnabled(false);
+            char drain[16];
+            while (::read(quitSignalFds[1], drain, sizeof drain) > 0) {}
+            windows.quit();
+        });
+        struct sigaction action {};
+        action.sa_handler = [](int) {
+            const char byte = 1;
+            [[maybe_unused]] const ssize_t written = ::write(quitSignalFds[0], &byte, 1);
+        };
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_RESTART;
+        ::sigaction(SIGTERM, &action, nullptr);
+        ::sigaction(SIGINT, &action, nullptr);
+        ::sigaction(SIGHUP, &action, nullptr);
+    }
+
+    if (!windows.startFromSession(urls, early.newWindow))
+        return -1;
 
     return app.exec();
 }

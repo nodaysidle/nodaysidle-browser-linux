@@ -12,6 +12,7 @@ inline constexpr char version[] = "0.6.0";
 // What the command line asks for.
 struct Options {
     bool privateWindow = false;
+    bool newWindow = false;
     bool help = false;
     bool version = false;
     // URLs, files or search text, in order.

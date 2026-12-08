@@ -9,6 +9,7 @@
 #include "listupdater.h"
 #include "notifier.h"
 #include "prefs.h"
+#include "session.h"
 #include "sitedata.h"
 #include "theme.h"
 #include "vault.h"
@@ -3862,6 +3863,53 @@ void notifierChecks(const QString &scratch, const QByteArray &ownerBus) {
     QDBusConnection::disconnectFromBus("nds-fake-service");
 }
 
+void sessionChecks() {
+    // F15 C08: v2 multi-window round-trip, downgrade top-level copy, v0.6.0 v1 fallback,
+    // damaged entries skipped, 0 windows -> start page.
+    Session::State st;
+    st.windows.append({{"https://a.example/", "https://b.example/"}, 1, 1280, 800});
+    st.windows.append({{"https://c.example/"}, 0, 900, 700});
+    st.active = 1;
+    const QByteArray encoded = Session::encode(st);
+    const Session::State decoded = Session::decode(encoded, "qrc:/home.html");
+    check(decoded.windows.size() == 2 && decoded.active == 1, "F15 C08 v2 round-trip window count and active");
+    check(decoded.windows[0].urls.size() == 2 && decoded.windows[0].index == 1 && decoded.windows[0].width == 1280,
+          "F15 C08 v2 window 0 preserved");
+    check(decoded.windows[1].urls == QStringList{"https://c.example/"} && decoded.windows[1].height == 700,
+          "F15 C08 v2 window 1 preserved");
+    // Downgrade copy: top-level urls/index matches active window.
+    const QJsonObject raw = QJsonDocument::fromJson(encoded).object();
+    check(raw.value("urls").toArray().size() == 1 && raw.value("urls").toArray().at(0).toString() == "https://c.example/",
+          "F15 C08 v2 keeps top-level downgrade copy of active window");
+
+    // v0.6.0 v1 session file restores as one window.
+    const Session::State v1 = Session::decode(R"({"urls":["https://one.example/","https://two.example/"],"index":1})",
+                                              "qrc:/home.html");
+    check(v1.windows.size() == 1 && v1.active == 0 && v1.windows[0].urls.size() == 2 && v1.windows[0].index == 1,
+          "F15 C08 v0.6.0 session restores as one window");
+
+    // Damaged window entry skipped; valid sibling preserved.
+    const Session::State damaged = Session::decode(
+        R"({"version":2,"windows":[{"urls":[]},"not-an-object",{"urls":[123,"https://ok.example/"],"index":99}],"active":5})",
+        "qrc:/home.html");
+    check(damaged.windows.size() == 1 && damaged.active == 0 && damaged.windows[0].urls == QStringList{"https://ok.example/"}
+              && damaged.windows[0].index == 0,
+          "F15 C08 damaged window entries skipped and index clamped");
+
+    // 0 valid windows -> start page.
+    const Session::State empty = Session::decode(R"({"version":2,"windows":[]})", "qrc:/home.html");
+    check(empty.windows.size() == 1 && empty.windows[0].urls == QStringList{"qrc:/home.html"},
+          "F15 C08 zero windows falls back to start page");
+    const Session::State garbage = Session::decode("not json", "qrc:/home.html");
+    check(garbage.windows.size() == 1 && garbage.windows[0].urls == QStringList{"qrc:/home.html"},
+          "F15 C08 corrupt JSON falls back to start page");
+
+    // --new-window argument parsing.
+    const auto nw = Launch::parseArguments({"--new-window", "https://a.example/"});
+    check(nw.newWindow && nw.addresses == QStringList{"https://a.example/"}, "F15 --new-window parsed");
+    check(Launch::usage().contains("--new-window"), "F15 --new-window documented in usage");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -3917,6 +3965,7 @@ int main(int argc, char **argv) {
     historyUndoChecks(dataDir);
     listUpdaterChecks(dataDir);
     notifierChecks(scratch.path(), ownerBus);
+    sessionChecks();
     if (!qEnvironmentVariableIsEmpty("NDS_BENCH_ADBLOCK"))
         adblockBench(qEnvironmentVariable("NDS_BENCH_ADBLOCK"));
 
