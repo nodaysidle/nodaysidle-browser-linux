@@ -776,6 +776,31 @@ void downloadOpenChecks(Backend &b) {
             && db.mimeTypeForFile(path, QMimeDatabase::MatchDefault).name() == "text/troff")
             refused(path, "type only the extension match finds (page.t)");
     }
+    // --- a failed download's partial file: only "<name>.download", only a plain file in the folder
+    {
+        const QString root = dir.path();
+        const QString partial = make("big.iso.download", "half of it");
+        const QString finished = make("big.iso", "an older, finished copy");
+        check(!b.removePartialDownload(QString(), "big.iso"), "partial file: no folder, nothing removed");
+        check(!b.removePartialDownload(root, QString()), "partial file: no name, nothing removed");
+        check(!b.removePartialDownload(root, "."), "partial file: . is not a name");
+        check(!b.removePartialDownload(root, ".."), "partial file: .. is not a name");
+        check(!b.removePartialDownload(root, "../" + QFileInfo(root).fileName() + "/big.iso"),
+              "partial file: a name with a slash is refused");
+        check(QFile::exists(partial), "partial file: still there after every refused call");
+        check(!b.removePartialDownload(root, "never-started.bin"), "partial file: none to remove");
+        check(b.removePartialDownload(root, "big.iso") && !QFile::exists(partial), "partial file: removed");
+        check(QFile::exists(finished), "partial file: the finished file of the same name is kept");
+
+        const QString linkTarget = make("keep-me.txt", "not a download");
+        check(QFile::link(linkTarget, dir.filePath("linked.bin.download")), "partial file: create a link named like one");
+        check(!b.removePartialDownload(root, "linked.bin"), "partial file: a link is not removed");
+        check(QFile::exists(linkTarget) && QFileInfo(dir.filePath("linked.bin.download")).isSymLink(),
+              "partial file: the link and its target are untouched");
+        check(QDir().mkpath(dir.filePath("folder.bin.download")), "partial file: create a directory named like one");
+        check(!b.removePartialDownload(root, "folder.bin") && QFileInfo(dir.filePath("folder.bin.download")).isDir(),
+              "partial file: a directory is not removed");
+    }
     QFile::setPermissions(folder, plainMode | QFile::ExeOwner);
 }
 

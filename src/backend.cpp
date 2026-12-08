@@ -646,6 +646,17 @@ bool Backend::canOpenDownload(const QString &path) const {
     return true;
 }
 
+bool Backend::removePartialDownload(const QString &dir, const QString &fileName) const {
+    if (dir.isEmpty() || fileName.isEmpty() || fileName.contains(QLatin1Char('/'))
+        || fileName == QLatin1String(".") || fileName == QLatin1String(".."))
+        return false;
+    const QString path = QDir(dir).filePath(fileName + QLatin1String(".download"));
+    const QFileInfo info(path);
+    if (info.isSymLink() || !info.isFile())
+        return false;
+    return QFile::remove(path);
+}
+
 bool Backend::openDownload(const QString &path) const {
     if (!canOpenDownload(path))
         return false;

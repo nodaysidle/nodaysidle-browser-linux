@@ -108,6 +108,10 @@ public:
     // its name or its content). openDownload checks again and returns false when it refuses.
     Q_INVOKABLE bool canOpenDownload(const QString &path) const;
     Q_INVOKABLE bool openDownload(const QString &path) const;
+    // Deletes the partial file ("<fileName>.download" in dir) a failed download leaves behind.
+    // QtWebEngine removes it only when a running download is cancelled. Only a regular file
+    // directly in dir is removed, never a link and never the finished file itself.
+    Q_INVOKABLE bool removePartialDownload(const QString &dir, const QString &fileName) const;
 
     // TypeSafe Jev scam check and DeepSeek page assistant.
     Q_INVOKABLE void checkScam(const QString &title, const QString &url, const QString &text);

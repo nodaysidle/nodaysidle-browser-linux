@@ -1218,11 +1218,22 @@ ApplicationWindow {
     }
 
     function dismissDownload(item) {
-        // A failed download is cancelled too: that is what removes its partial ".download" file.
         if (item && item.req && (item.req.state === WebEngineDownloadRequest.DownloadRequested ||
-                                 item.req.state === WebEngineDownloadRequest.DownloadInProgress ||
-                                 item.req.state === WebEngineDownloadRequest.DownloadInterrupted)) {
+                                 item.req.state === WebEngineDownloadRequest.DownloadInProgress)) {
             item.req.cancel();
+        } else if (item && item.req && item.req.state === WebEngineDownloadRequest.DownloadInterrupted) {
+            // QtWebEngine deletes the partial file only when a running download is cancelled; a
+            // failed one keeps "<name>.download" in the folder for good. Remove it here, unless
+            // another row is still using a file of the same name.
+            const name = item.req.downloadFileName;
+            const shared = downloads.some(function (d) {
+                return d.req !== item.req && d.req.downloadFileName === name
+                    && d.req.state !== WebEngineDownloadRequest.DownloadCompleted
+                    && d.req.state !== WebEngineDownloadRequest.DownloadCancelled;
+            });
+            item.req.cancel();
+            if (!shared)
+                backend.removePartialDownload(item.req.downloadDirectory || backend.downloadDir(), name);
         }
         // The Repeater hands its delegate a copy of the entry: compare the request, not the entry.
         downloads = downloads.filter(function (d) { return !item || d.req !== item.req; });
@@ -1238,11 +1249,20 @@ ApplicationWindow {
         return !!req && req.state === WebEngineDownloadRequest.DownloadInterrupted && !req.isFinished;
     }
 
-    // Chromium gives up on a download the server keeps cutting with the reason "canceled by
-    // the user", which nobody did (a real cancel has its own state and never reaches this
-    // text). That reason is left out so the shelf does not blame the user.
+    // The reason is shown only when it is one QtWebEngine knows. For a Chromium reason outside
+    // its list (a server that cut the body short, say) QtWebEngine's text is wrong: such a
+    // download read "canceled by the user", which nobody did.
     function downloadFailureReason(req) {
-        if (!req || !req.interruptReasonString || req.interruptReason === WebEngineDownloadRequest.UserCanceled)
+        if (!req || !req.interruptReasonString)
+            return "";
+        const R = WebEngineDownloadRequest;
+        const known = [R.FileFailed, R.FileAccessDenied, R.FileNoSpace, R.FileNameTooLong, R.FileTooLarge,
+                       R.FileVirusInfected, R.FileTransientError, R.FileBlocked, R.FileSecurityCheckFailed,
+                       R.FileTooShort, R.FileHashMismatch, R.NetworkFailed, R.NetworkTimeout,
+                       R.NetworkDisconnected, R.NetworkServerDown, R.NetworkInvalidRequest, R.ServerFailed,
+                       R.ServerBadContent, R.ServerUnauthorized, R.ServerCertProblem, R.ServerForbidden,
+                       R.ServerUnreachable];
+        if (known.indexOf(req.interruptReason) < 0 || /cancel/i.test(req.interruptReasonString))
             return "";
         return "  ·  " + req.interruptReasonString;
     }
