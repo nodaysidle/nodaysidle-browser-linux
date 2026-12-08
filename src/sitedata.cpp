@@ -308,6 +308,11 @@ bool SiteData::inSite(const QString &urlOrHost, const QString &site) const {
     return hostInSite(hostOf(urlOrHost), key, hasSubdomains(key));
 }
 
+QList<QNetworkCookie> SiteData::siteCookies(const QString &site) const {
+    const QString key = siteKey(site);
+    return key.isEmpty() ? QList<QNetworkCookie>() : cookiesInSite(key);
+}
+
 int SiteData::cookieCount(const QString &site) const {
     const QString key = siteKey(site);
     return key.isEmpty() ? 0 : int(cookiesInSite(key).size());

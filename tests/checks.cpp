@@ -88,6 +88,10 @@ void urlChecks(Backend &b) {
     checkEq(host("http://evil.net\\bank.com"), "evil.net", "a backslash path is not part of the host");
     checkEq(b.splitUrl("https://evil.net\\@bank.com/").value("rest").toString(), "\\@bank.com/",
             "what follows the backslash is the rest of the address");
+    checkEq(host("https://evil.net?@bank.com/"), "evil.net", "a query ends the host before a later @");
+    checkEq(host("https://evil.net#@bank.com/"), "evil.net", "a fragment ends the host before a later @");
+    checkEq(host("https://bank.com\t@evil.net/"), "evil.net", "a tab is part of the userinfo, not a host end");
+    checkEq(host("HTTPS://Example.com/"), "Example.com", "the scheme is matched in any case");
 
     // Addresses handed over by another launch go through normalizeAddress too.
     checkEq(Backend::normalizeAddress("https://a.com/x\nhttps://b.com"), "https://a.com/xhttps://b.com",
@@ -109,6 +113,12 @@ void urlChecks(Backend &b) {
     checkEq(b.normalizeUrl("!b arch"), "https://search.brave.com/search?q=arch", "!b bang");
     checkEq(b.normalizeUrl("!k qt6"), "https://kagi.com/search?q=qt6", "!k bang");
     checkEq(b.normalizeUrl("!mdn popover"), "https://developer.mozilla.org/en-US/search?q=popover", "!mdn bang");
+    checkEq(b.normalizeUrl("!pkg linux"), "https://archlinux.org/packages/?q=linux", "!pkg bang");
+    checkEq(b.normalizeUrl("!sp arch"), "https://www.startpage.com/do/search?query=arch", "!sp bang");
+    checkEq(b.normalizeUrl("!so qt signal"), "https://stackoverflow.com/search?q=qt%20signal", "!so bang");
+    checkEq(b.normalizeUrl("!crates serde"), "https://crates.io/search?q=serde", "!crates bang");
+    checkEq(b.normalizeUrl("!npm react"), "https://www.npmjs.com/search?q=react", "!npm bang");
+    checkEq(b.normalizeUrl("!pypi requests"), "https://pypi.org/search/?q=requests", "!pypi bang");
     check(b.normalizeUrl("!aw").startsWith("https://duckduckgo.com/?q="), "bare !bang without query searches normally");
     check(b.normalizeUrl("!aw   ").startsWith("https://duckduckgo.com/?q="), "!bang with spaces only searches normally");
     check(b.normalizeUrl("!unknown foo bar").startsWith("https://duckduckgo.com/?q="), "unknown !bang falls through to search");
@@ -614,7 +624,8 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(abp.match("only.scripts")), "", "a rule limited to some request types is skipped");
     checkEq(QString::fromLatin1(abp.match("ok.ads.four")), "", "@@ exception wins");
     checkEq(QString::fromLatin1(abp.match("deep.ok.ads.four")), "", "@@ exception covers its subdomains");
-    check(abp.skippedRules >= 2, QString("unsupported rules are counted, got %1").arg(abp.skippedRules));
+    // $script, the cosmetic ## rule and the /banner/* path rule.
+    check(abp.skippedRules == 3, QString("each unsupported rule is counted, got %1, want 3").arg(abp.skippedRules));
 
     // Site-scoped exceptions, as EasyPrivacy writes them to keep a site's sign-in or player working.
     BlockRules scoped;
@@ -775,6 +786,56 @@ void writeCookieFixture(const QString &dbPath, const QList<QPair<QString, QStrin
     QSqlDatabase::removeDatabase("nds-checks-cookie-fixture");
 }
 
+// Chromium writes its Cookies file in WAL mode, and rows can differ only in Secure.
+void cookieFileChecks() {
+    QTemporaryDir dir;
+    check(dir.isValid(), "temp dir for the WAL Cookies fixture");
+    const QString dbPath = dir.filePath("Cookies");
+    constexpr qint64 chromiumEpochOffsetUs = 11644473600000000LL;
+    const qint64 futureUs = QDateTime::currentMSecsSinceEpoch() * 1000LL + chromiumEpochOffsetUs + 3600LL * 1000000LL;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "nds-checks-cookie-wal");
+        db.setDatabaseName(dbPath);
+        check(db.open(), "open the WAL Cookies fixture");
+        QSqlQuery q(db);
+        check(q.exec("PRAGMA journal_mode=WAL") && q.exec("PRAGMA wal_autocheckpoint=0"), "Cookies fixture in WAL mode");
+        check(q.exec("CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, "
+                     "is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, expires_utc INTEGER NOT NULL, "
+                     "has_expires INTEGER NOT NULL, is_persistent INTEGER NOT NULL, top_frame_site_key TEXT NOT NULL DEFAULT '')"),
+              "create the WAL cookies table");
+        const auto insert = [&](const char *host, const char *name, const char *path, int secure) {
+            q.prepare("INSERT INTO cookies(host_key, name, path, is_secure, is_httponly, expires_utc, has_expires, is_persistent) "
+                      "VALUES(?,?,?,?,0,?,1,1)");
+            q.addBindValue(host);
+            q.addBindValue(name);
+            q.addBindValue(path);
+            q.addBindValue(secure);
+            q.addBindValue(futureUs);
+            check(q.exec(), QString("insert WAL fixture cookie %1").arg(name));
+        };
+        // The Secure row first, so a load in table order would keep the plain one.
+        insert("dup.example", "twin", "/", 1);
+        insert("dup.example", "twin", "/", 0);
+        insert("paths.example", "p", "", 0);
+        insert("paths.example", "p", "/", 0);
+        insert("paths.example", "q", "sub", 0);
+        insert("paths.example", "q", "/sub", 0);
+        check(q.exec("PRAGMA wal_checkpoint(TRUNCATE)"), "checkpoint the first rows into the main file");
+        insert("wal.example", "late", "/", 0);
+        check(QFileInfo(dbPath + "-wal").size() > 0, "the last row is only in the -wal file");
+
+        SiteData sites(nullptr);
+        check(sites.loadPersistedCookies(dbPath) == 4, "Cookies rows load: one per host, path and name");
+        check(sites.cookieCount("wal.example") == 1, "a cookie still in the -wal file is read");
+        const QList<QNetworkCookie> twins = sites.siteCookies("dup.example");
+        check(twins.size() == 1 && twins.first().isSecure(),
+              "two rows that differ only in Secure keep the Secure one, so a delete reaches both");
+        check(sites.cookieCount("paths.example") == 2, "\"\" and \"/\", \"sub\" and \"/sub\" are one path each");
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("nds-checks-cookie-wal");
+}
+
 // An IDN site is one site in either spelling. Chromium stores cookie hosts in ASCII
 // (punycode) while QUrl::host() gives Unicode for both spellings in Qt 6.
 void idnSiteChecks() {
@@ -933,11 +994,14 @@ void siteDataChecks() {
           "persisted subdomain cookie adds its origin to storageOrigins");
     check(sites.loadPersistedCookies(dbPath, true) == 0 && sites.cookieCount("site.example") == 7,
           "reloading the same Cookies file does not double-count");
+    check(sites.clearSite("site.example") == 0 && sites.cookieCount("site.example") == 7,
+          "without a cookie store, clearSite deletes nothing even with cookies known");
     SiteData noSession(nullptr);
     check(noSession.loadPersistedCookies(dbPath, false) == 7 && noSession.cookieCount("site.example") == 6,
           "session cookies skipped when restoreSessionCookies is false");
 
     idnSiteChecks();
+    cookieFileChecks();
 }
 
 // --- HTTPS-only ----------------------------------------------------------------------
@@ -1262,6 +1326,13 @@ void vaultChecks(const QString &dataDir) {
         checkEq(v->unmaskPayload("", shortB64), "", "unmaskPayload rejects empty salt");
         checkEq(v->unmaskPayload(salt, ""), "", "unmaskPayload rejects empty payload");
         checkEq(v->unmaskPayload(salt, "!!!not-valid-base64!!!"), "", "unmaskPayload rejects invalid base64");
+        // The caps: a salt up to 128 characters and a payload up to 64 KiB, nothing longer.
+        const QString salt128(128, 'a'), salt129(129, 'a');
+        checkEq(v->unmaskPayload(salt128, maskWith(v->maskKey(), salt128, shortJson)), shortJson, "a 128-character salt is accepted");
+        checkEq(v->unmaskPayload(salt129, maskWith(v->maskKey(), salt129, shortJson)), "", "a 129-character salt is refused");
+        const QString atCap(65536, 'x'), overCap(65537, 'x');
+        checkEq(v->unmaskPayload(salt, maskWith(v->maskKey(), salt, atCap)), atCap, "a 64 KiB payload is accepted");
+        checkEq(v->unmaskPayload(salt, maskWith(v->maskKey(), salt, overCap)), "", "a payload over 64 KiB is refused");
     }
     {
         QFile f(vaultPath);
@@ -1286,6 +1357,116 @@ void vaultChecks(const QString &dataDir) {
         check(!tampered->available() && !tampered->problem().isEmpty(), "tampered vault file is rejected");
     }
     QFile::remove(vaultPath);
+}
+
+// --- Password vault: fill gates, offers, the list and what survives a reopen -----------
+
+void vaultStoreChecks(const QString &dataDir) {
+    const QByteArray key(32, '\x5a');
+    const QString path = dataDir + "/check-store.vault";
+    QFile::remove(path);
+    const auto idOf = [](Vault &v, const QString &origin, const QString &user) {
+        for (const QVariant &item : v.list(""))
+            if (item.toMap().value("origin").toString() == origin && item.toMap().value("username").toString() == user)
+                return item.toMap().value("id").toInt();
+        return -1;
+    };
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        check(v->upsertLogin("http://plain.example/login", "pat", "plainPw1"), "save a login on a plain-http site");
+        check(v->upsertLogin("https://a.example/login", "alice", "alicePw1"), "save alice on a.example");
+        check(v->upsertLogin("https://a.example/login", "zed", "zed</script><script>x()</script>"), "save zed on a.example");
+        check(v->upsertLogin("https://b.example/", "bob", "bobPw1"), "save bob on b.example");
+        const int alice = idOf(*v, "https://a.example", "alice");
+        const int zed = idOf(*v, "https://a.example", "zed");
+        const int plain = idOf(*v, "http://plain.example", "pat");
+
+        // Row 1: the fill gates.
+        checkEq(v->fillScript("http://plain.example", "pat", false), "", "no password fill over non-loopback http");
+        checkEq(v->fillScriptForId(plain, "http://plain.example", false), "", "no password fill by id over non-loopback http");
+        check(v->fillScript("http://plain.example", "pat", true).contains("pat"), "the user name alone may fill over http");
+        checkEq(v->fillScriptForId(alice, "https://b.example", false), "", "a login is never filled into another origin");
+        check(v->fillScriptForId(alice, "https://a.example", false).contains("alicePw1"), "a login fills into its own origin");
+        const QString zedScript = v->fillScript("https://a.example", "zed", false);
+        check(zedScript.contains("zed<\\/script><script>x()<\\/script>") && !zedScript.contains("</"),
+              "a password with </script> is escaped in the fill script: " + zedScript);
+        check(v->fillScript("https://a.example", "", false).contains("zed"),
+              "with no name typed, the most recent login fills, not the first saved");
+
+        // Row 5: offers, the list filter and ids.
+        checkEq(v->offerState("https://a.example/x", "alice", "alicePw1"), "same", "an unchanged login is not offered");
+        checkEq(v->offerState("https://a.example/x", "alice", "alicePw2"), "update", "a changed password offers an update");
+        checkEq(v->offerState("https://a.example/x", "carol", "carolPw"), "new", "a new account offers a save");
+        checkEq(v->offerState("https://a.example/x", "", "alicePw1"), "same", "a known password without a name is not offered");
+        checkEq(v->offerState("https://a.example/x", "", "otherPw"), "new", "an unknown password without a name is new");
+        check(v->list("zzz").isEmpty(), "a list query that matches nothing lists nothing");
+        check(v->list("BOB").size() == 1 && v->list("b.example").size() == 1, "the list matches user names and sites");
+        check(alice > 0 && zed > 0 && plain > 0 && alice != zed && zed != plain && alice != plain,
+              QString("every saved login gets its own id (%1, %2, %3)").arg(alice).arg(zed).arg(plain));
+
+        // Row 6: remove, never and import, each written to the file.
+    }
+    // Each change is made in a vault that has nothing else to save (the fills above leave a
+    // pending last-used write that the destructor flushes) and reopened straight after.
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        v->remove(idOf(*v, "https://b.example", "bob"));
+    }
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        check(v->available(), "the store vault reopens");
+        check(idOf(*v, "https://b.example", "bob") < 0, "a removed login stays removed after a reopen");
+        v->never("https://never.example/login");
+        v->never("https://unnever.example/login");
+    }
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        check(v->neverList() == QStringList({"https://never.example", "https://unnever.example"}),
+              "never is kept after a reopen, got " + v->neverList().join(' '));
+        checkEq(v->offerState("https://never.example/x", "u", "p"), "never", "a never site is not offered a save");
+        v->removeNever("https://unnever.example");
+    }
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        check(v->neverList() == QStringList{"https://never.example"},
+              "removeNever is kept after a reopen, got " + v->neverList().join(' '));
+        const QList<Vault::Login> rows{{"https://imported.example/", "ivy", "ivyPw"}};
+        check(v->addImported(rows) == 1, "an imported login is added");
+        check(v->addImported(rows) == 0, "importing the same login again adds nothing");
+    }
+    {
+        auto v = Vault::openWithKey(path, key, false);
+        check(v->list("imported.example").size() == 1, "an imported login is kept once after a reopen");
+    }
+    QFile::remove(path);
+}
+
+// --- Imported bookmarks and history ------------------------------------------------------
+
+void importedHistoryChecks(const QString &dataDir) {
+    {
+        Backend b;
+        b.clearHistory();
+        const QVariantList bookmarks{QVariantMap{{"url", "javascript:alert(1)"}, {"title", "js"}},
+                                     QVariantMap{{"url", "file:///etc/passwd"}, {"title", "file"}},
+                                     QVariantMap{{"url", "https://kept-bookmark.example/"}, {"title", "Kept"}}};
+        check(b.addImportedBookmarks("Imported", bookmarks) == 1, "only the https bookmark is imported");
+        check(b.isBookmarked("https://kept-bookmark.example/") && !b.isBookmarked("javascript:alert(1)")
+                  && !b.isBookmarked("file:///etc/passwd"),
+              "javascript: and file: bookmarks are dropped");
+        check(b.addImportedBookmarks("Imported", bookmarks) == 0, "the same bookmarks again add nothing");
+        const QVariantList history{QVariantMap{{"url", "https://h.example/"}, {"title", "H"}, {"time", 1704067200}},
+                                   QVariantMap{{"url", "https://h.example/"}, {"title", "H"}, {"time", 1704067200}},
+                                   QVariantMap{{"url", "https://zero.example/"}, {"title", "Z"}, {"time", 0}},
+                                   QVariantMap{{"url", "https://neg.example/"}, {"title", "N"}, {"time", -5}}};
+        check(b.addImportedHistory(history) == 1, "a duplicate row and rows without a time are not imported");
+        check(b.addImportedHistory(history) == 0, "importing the same history again adds nothing");
+        check(b.searchHistory("", 10).size() == 1, "one imported visit");
+        b.clearHistory();
+        b.flushHistory();
+    }
+    for (const char *name : {"history.json", "bookmarks.json", ".bookmarks_unseeded"})
+        QFile::remove(dataDir + "/" + QString::fromLatin1(name));
 }
 
 // --- Importer (CSV parsing + active SQLite WAL read) ---------------------------------
@@ -1477,6 +1658,8 @@ int main(int argc, char **argv) {
     siteDataChecks();
     vaultChecks(dataDir);
     importerChecks(dataDir);
+    vaultStoreChecks(dataDir);
+    importedHistoryChecks(dataDir);
 
     const QStringList dirs = themeDirs(fixtures);
     for (const QString &dir : dirs)
