@@ -220,7 +220,6 @@ ApplicationWindow {
     // sent and none of the site's scripts run), then the cookies go and the tabs reload.
     property var siteClear: null
     // Open popup windows' views: they hold sessionStorage too.
-    property var popupViews: []
     property int siteDataTick: 0
 
     // Repeater items and the Loader item are typed QQuickItem/QObject to the linter.
@@ -250,7 +249,9 @@ ApplicationWindow {
 
     // Only a page loaded from the network can reach its origin's service workers (the empty
     // clearing page cannot), so the site's open pages unregister them, out of the page's reach.
-    // The registration is gone once the discard leaves it no page.
+    // The registration is gone once the discard leaves it no page. Emptying the tab's
+    // sessionStorage here is only a courtesy: the page can write to it again as it unloads, and
+    // other tabs keep their own copy, so nothing promises that session storage is cleared.
     readonly property string swUnregisterScript: "(async () => { try { sessionStorage.clear(); } catch (e) {}"
         + " try {"
         + " for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();"
@@ -313,17 +314,6 @@ ApplicationWindow {
         for (let i = 0; i < allowed.length; ++i)
             if (siteData.inSite(allowed[i], job.site))
                 adBlocker.forgetHttp(allowed[i]);
-        // Every tab, not only those showing the site: a tab that left the site still holds the
-        // site's sessionStorage in its own namespace, and Back would bring it back.
-        const token = "c" + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
-        const holders = popupViews.slice();
-        for (let t = 0; t < tabsModel.count; ++t)
-            holders.push(webViewRepeater.itemAt(t));
-        for (const holder of holders) {
-            if (holder && holder.clearedSessions !== undefined)
-                holder.clearedSessions = holder.clearedSessions.filter(e => e.site !== job.site)
-                        .concat([{ site: job.site, token: token, done: [] }]);
-        }
         for (let j = 0; j < job.views.length; ++j) {
             const view = job.views[j];
             // A tab closed meanwhile is already gone.
@@ -338,70 +328,6 @@ ApplicationWindow {
                  + " and the storage of " + job.origins.length + (job.origins.length === 1 ? " origin." : " origins."), null);
     }
     // qmllint enable missing-property
-
-    // sessionStorage lives in each tab's own namespace, which no clearing page can reach, and
-    // pagehide/visibilitychange can write to it during discard. So every tab and popup gets a
-    // wipe of the cleared site's sessionStorage in ApplicationWorld at DocumentCreation, before
-    // any page script runs, once per origin. An origin whose page then loads is marked done
-    // (`sessionCleared`). A document that leaves before that (a script redirect while parsing)
-    // writes the clear's token at pagehide, and the next document takes it away instead of
-    // wiping, so what the first one wrote stays. The marker exists only between documents.
-    readonly property string sessionClearKey: "__nodaysidle_cleared"
-    function sessionClearScript(entries) {
-        if (!entries || entries.length === 0)
-            return [];
-        const list = entries.map(e => ({ s: e.site, sub: siteData.inSite("a." + e.site, e.site),
-                                         t: e.token, done: e.done }));
-        return [{
-            name: "nd-clear-session",
-            injectionPoint: WebEngineScript.DocumentCreation,
-            worldId: WebEngineScript.ApplicationWorld,
-            runsOnSubFrames: true,
-            sourceCode: "(function(){try{"
-                + "if(location.protocol!=='http:'&&location.protocol!=='https:')return;"
-                + "var L=" + JSON.stringify(list) + ",K=" + JSON.stringify(sessionClearKey) + ";"
-                + "var h=location.hostname.toLowerCase().replace(/^\\[|\\]$/g,'').replace(/\\.+$/,'');"
-                + "var o=location.protocol+'//'+location.host.toLowerCase();"
-                + "for(var p=window;p!==window.top&&p.parent!==p;){p=p.parent;try{if(p.location.origin===location.origin)return;}catch(e){}}"
-                + "for(var i=0;i<L.length;i++){var e=L[i];"
-                + "if(!(h===e.s||(e.sub&&h.slice(-e.s.length-1)==='.'+e.s)))continue;"
-                + "if(e.done.indexOf(o)>=0)return;"
-                + "if(sessionStorage.getItem(K)===e.t)sessionStorage.removeItem(K);else sessionStorage.clear();"
-                + "var t=e.t;addEventListener('pagehide',function(){try{if(!window.__ndSessionLoaded)sessionStorage.setItem(K,t);}catch(x){}});"
-                + "return;}"
-                + "}catch(e){}})();"
-        }];
-    }
-
-    // The origin as the wipe script writes it: scheme://host[:port], lower case, no default port.
-    function sessionOrigin(url) {
-        const m = /^(https?):\/\/(?:[^@\/?#]*@)?([^\/?#]+)/i.exec(url);
-        if (!m)
-            return "";
-        const scheme = m[1].toLowerCase();
-        let host = m[2].toLowerCase();
-        if ((scheme === "https" && host.endsWith(":443")) || (scheme === "http" && host.endsWith(":80")))
-            host = host.slice(0, host.lastIndexOf(":"));
-        return scheme + "://" + host;
-    }
-
-    // A page of a cleared site loaded: its origin's wipe is done for this tab.
-    function sessionCleared(view, url) {
-        const origin = sessionOrigin(url);
-        if (!origin || view.clearedSessions.length === 0)
-            return;
-        let changed = false;
-        const next = view.clearedSessions.map(function(e) {
-            if (!siteData.inSite(url, e.site) || e.done.indexOf(origin) >= 0)
-                return e;
-            changed = true;
-            // This document loaded: it leaves no marker at pagehide.
-            view.runJavaScript("window.__ndSessionLoaded=true", WebEngineScript.ApplicationWorld);
-            return { site: e.site, token: e.token, done: e.done.concat([origin]) };
-        });
-        if (changed)
-            view.clearedSessions = next;
-    }
 
     // The empty icon stops the page asking the site for /favicon.ico (with its cookies).
     readonly property string siteClearScript: "<!doctype html><title></title><link rel=icon href='data:,'><script>(async () => {"
@@ -560,9 +486,6 @@ ApplicationWindow {
             tabsModel.remove(newIndex);
             return;
         }
-        // The new page gets a copy of the opener's sessionStorage, and with it any wipe still due.
-        if (opener && opener.clearedSessions !== undefined)
-            view.clearedSessions = opener.clearedSessions;
         request.openIn(view);
         if (!inBackground)
             currentTabIndex = newIndex;
@@ -1400,7 +1323,6 @@ ApplicationWindow {
             }
             onClosing: {
                 clearPopupState();
-                popupViews = popupViews.filter(v => v !== popupView);
                 destroy();
             }
 
@@ -1427,13 +1349,7 @@ ApplicationWindow {
                 id: popupView
                 anchors { top: popupBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
                 profile: appProfile
-                // Cleared sites whose sessionStorage this popup still holds (see sessionClearScript).
-                property var clearedSessions: []
-                userScripts.collection: pageScripts.concat(appWindow.sessionClearScript(clearedSessions))
-                onLoadingChanged: function(loadRequest) {
-                    if (loadRequest.status === WebEngineView.LoadSucceededStatus)
-                        appWindow.sessionCleared(popupView, loadRequest.url.toString());
-                }
+                userScripts.collection: pageScripts
                 // Popup blocker: windows open only from a click or key press.
                 settings.javascriptCanOpenWindows: false
                 settings.localContentCanAccessFileUrls: false
@@ -2150,6 +2066,7 @@ ApplicationWindow {
                         readonly property int cookies: site.length > 0 && visible ? siteData.cookieCount(site) + appWindow.siteDataTick * 0 : 0
                         readonly property string clearNotice: "Signs you out of " + site
                             + " and its subdomains and removes their cookies, site storage and permissions. "
+                            + "Session storage stays until each tab is closed. "
                             + "Open tabs unload, losing unsaved form input, and reload when shown. "
                             + "The HTTP cache is kept, so a cached page can still show signed-in content until reloaded from the network."
                         // Clearing signs the person out: the first press only says so.
@@ -3033,8 +2950,6 @@ ApplicationWindow {
                             onVisibleChanged: if (visible) discarded = false
                             // This tab's last find answer, shown again when the tab is shown: { text, status }.
                             property var findResult: null
-                            // Cleared sites whose sessionStorage this tab still holds: [{ site, token, done }].
-                            property var clearedSessions: []
                             // This tab's own permission request, if the page is asking.
                             property var permissionRequest: null
                             // Set when QtWebEngine rejected a certificate while this tab was loading.
@@ -3060,7 +2975,7 @@ ApplicationWindow {
                             // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
                             Component.onCompleted: url = model.url
                             profile: appProfile
-                            userScripts.collection: pageScripts.concat(homeThemeScript, appWindow.sessionClearScript(clearedSessions))
+                            userScripts.collection: pageScripts.concat(homeThemeScript)
 
                             // Popup blocker: windows open only from a click or key press.
                             settings.javascriptCanOpenWindows: false
@@ -3138,7 +3053,6 @@ ApplicationWindow {
                                         webView.httpFallbackUrl = fallback;
                                 }
                                 if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                                    appWindow.sessionCleared(webView, loadRequest.url.toString());
                                     applyHomeTheme(webView);
                                     applySiteZoom(webView);
                                     backend.recordVisit(url.toString(), title);
@@ -3248,9 +3162,6 @@ ApplicationWindow {
                                         height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680
                                     });
                                     if (w) {
-                                        // A popup gets a copy of the opener's sessionStorage.
-                                        w.webView.clearedSessions = webView.clearedSessions;
-                                        popupViews = popupViews.concat([w.webView]);
                                         request.openIn(w.webView);
                                         w.show();
                                         return;

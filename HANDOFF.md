@@ -131,19 +131,12 @@ Push, release and install wait for the owner's yes.
 
 ## Left
 - Round results so far (evidence in `artifacts/`):
-  - F07: **repair cap reached, owner decision needed.** Evaluation of repair 2 (`0a736d4`,
-    `artifacts/20261207_233807_0a736d4/eval/`) passed C01–C14 as written: cookies, localStorage,
-    IndexedDB, caches, service workers and permissions over https and http are cleared. The
-    in-page sessionStorage wipe still fails outside the checks: a tab discarded at an earlier
-    clear skips it on later cross-site documents (F1), a popup opened after the clear keeps old
-    storage (F2), cross-site iframes (F3), pages can read the marker key (F4), a popup open at
-    the clear keeps its storage (F5). This design failed three evaluations on three sets of
-    cases. False as written until decided: contract 3.3 and C11's "never sees the marker",
-    README line 316, the v0.6.0 notes' "every tab forgets the site's session storage". Options:
-    (1) drop the sessionStorage wipe and claim only what passed, session storage lasting until
-    the tab closes; (2) a new round with a different mechanism, replacing the view of affected
-    tabs (a fresh view starts empty, `m12-reopen`) at the cost of their back/forward history;
-    (3) hold F07 out of v0.6.0. Clearing also takes ~13.5 ms per origin (27.8 s for 2004).
+  - F07: the owner said "finish the repaired browser" after the three options were put to
+    them, so repair 3 takes the recommended one. The in-page sessionStorage wipe and its marker
+    are removed, and the claim is narrowed: session storage lasts until the tab closes, and the
+    confirmation, README, release notes and contract (3.3, C15, C16) say so. Everything else
+    passed repair 2's evaluation. The open follow-up: replacing an affected tab's view (a fresh
+    view starts empty) at the cost of its back/forward list. Clearing takes ~13.5 ms per origin.
   - F08: PASS (evaluated on `13a4c03`, `artifacts/eval-r1-13a4c03/`).
   - F09: repair 1 (`013a0a3`, built in a worktree as `c047546`, evidence
     `artifacts/20261208_002211_c047546/`) fixes the six round-1 findings: overlay removal,
@@ -160,6 +153,10 @@ Push, release and install wait for the owner's yes.
   It was left alone; `secret-tool search k v` shows it, `secret-tool clear k v` removes it.
   Report: `artifacts/checklist-3635dd5/INCIDENT-keyring-probe.txt`. Test runs must set HOME and
   every XDG dir on `dbus-run-session` itself, not inside it.
+- Start every test browser with `scripts/ui-browser.sh` (empty env, private bus with an unlocked
+  scratch keyring, HOME and XDG under the run folder). The F09 evaluator's private buses each
+  started a fresh keyring whose password dialog reached the owner's screen, about 17 times; the
+  owner typed their real password into them. Those keyring files were shredded.
 - Every `wtype`/`grim` call must set the seat's absolute `WAYLAND_DISPLAY` in that same command;
   the default one is the owner's desktop. The headless window loses activation when a wtype
   call ends: take focus screenshots while a wtype call is still running.

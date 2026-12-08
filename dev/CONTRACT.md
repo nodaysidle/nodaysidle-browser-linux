@@ -19,12 +19,10 @@ State: In progress
       removed by the steps below.
    3. Each origin's localStorage, IndexedDB, Cache Storage and OPFS are cleared from an empty
       page loaded at that origin. No request is sent and none of the site's scripts run.
-      sessionStorage belongs to each tab, where no other page can reach it: every tab and
-      popup window wipes the site's sessionStorage in ApplicationWorld at the creation of its
-      next document of each of the site's origins, before the page's own scripts. Once a page
-      of that origin has loaded in the tab, later documents keep what they write; a document
-      that leaves earlier (a script redirect while it parses) hands its writes on to the next.
-      A tab or popup opened from a tab inherits the wipes that tab still owes.
+      sessionStorage is not cleared (repair 3, owner's call of 2026-12-08): it belongs to each
+      tab, no clearing page can reach it, and an in-page wipe failed three evaluations. It
+      lasts until the tab is closed; the confirmation, README and release notes say so. The
+      browser leaves no key of its own in any page's storage.
    4. The site's cookies (host-only, Domain, Secure, HttpOnly, any path, `__Host-`) and
       granted permissions are deleted, and any "Continue over HTTP" pass for its hosts is
       revoked.
@@ -54,6 +52,12 @@ State: In progress
 | C12 | Repair 2: a page with no unload handlers (`/bare`), left for another site, the site cleared, then Back | the Back load is requested again (no back/forward cache, `persisted:false`) and sees `ssAtLoad:[]`; Forward and Back again keep what it wrote after the clear | `bf.out` |
 | C13 | Repair 2: `http://plain.site.example` over "Continue over HTTP" stores data, the tab leaves for `other.example`, the site is cleared from an https tab, the http page is loaded again | `ls:[]`, `idb:[]`, `ss:[]` (before repair 2: `ls:["kept"]`, `idb:["db1"]`) | `http.out`, `siteDataChecks` |
 | C14 | Repair 2: C03 rerun on the repair | as C03 and C08, `other.example` keeps its `ss` | `c03.out` |
+| C15 | Repair 3: `grep -r __nodaysidle_cleared src/` and, after a clear, the keys every report and `pagehide`/`unload` handler sees | no match; no page ever sees a key the browser wrote | grep, `*.out` |
+| C16 | Repair 3: C03, C04, C05, C09 and C13 rerun with the sessionStorage expectations withdrawn | cookies, localStorage, IndexedDB, Cache Storage, OPFS and service workers as before; `ss` is whatever the tab kept, and the confirmation's accessible description says "Session storage stays until each tab is closed" | `c03.out`, `rs.out`, `http.out` |
+
+Repair 3 withdraws the sessionStorage parts of C08 (`ss:[]`), C10, C11, C12 and C13 (`ss:[]`):
+the browser no longer claims them. Repair 3 runs past the two-round cap on the owner's word
+("finish the repaired browser", 2026-12-08) after the three options were put to the owner.
 
 ## Repair Policy
 
