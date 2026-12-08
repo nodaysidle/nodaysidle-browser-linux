@@ -5,6 +5,7 @@
 #include "adblock.h"
 #include "backend.h"
 #include "importer.h"
+#include "launch.h"
 #include "prefs.h"
 #include "sitedata.h"
 #include "theme.h"
@@ -21,6 +22,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJSEngine>
+#include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
@@ -80,6 +83,11 @@ void urlChecks(Backend &b) {
     checkEq(host("http://[::1]:8080/x"), "[::1]", "IPv6 literal");
     checkEq(host("https://example.com:8443"), "example.com", "port is not host");
     checkEq(host("about:blank"), "", "no host outside http(s)");
+    // For http(s) Chromium reads "\\" as "/": it ends the authority, so the host is evil.net.
+    checkEq(host("https://evil.net\\@bank.com/"), "evil.net", "a backslash ends the host like a slash");
+    checkEq(host("http://evil.net\\bank.com"), "evil.net", "a backslash path is not part of the host");
+    checkEq(b.splitUrl("https://evil.net\\@bank.com/").value("rest").toString(), "\\@bank.com/",
+            "what follows the backslash is the rest of the address");
 
     // Addresses handed over by another launch go through normalizeAddress too.
     checkEq(Backend::normalizeAddress("https://a.com/x\nhttps://b.com"), "https://a.com/xhttps://b.com",
@@ -147,6 +155,80 @@ void urlChecks(Backend &b) {
     checkEq(QFileInfo(b.pdfPath("   ...   ")).fileName(), "page.pdf", "pdfPath falls back to page.pdf for dot/space titles");
 }
 
+// --- Launch: the single-instance socket -----------------------------------------------
+
+void launchChecks() {
+    // The socket must never sit in a folder other accounts can write to (/tmp): whoever
+    // creates it there first receives every address later launches hand over.
+    checkEq(Launch::instanceSocketPath("/run/user/1000", "/home/u/.local/share/nodaysidle-browser"),
+            "/run/user/1000/nodaysidle-browser.sock", "socket in XDG_RUNTIME_DIR");
+    checkEq(Launch::instanceSocketPath("", "/home/u/.local/share/nodaysidle-browser"),
+            "/home/u/.local/share/nodaysidle-browser/instance.sock", "no runtime dir: socket in the 0700 data folder");
+    const QString deep = "/home/u/" + QString(192, 'd');
+    check(deep.size() == 200, "fixture: a 200-character data path");
+    checkEq(Launch::instanceSocketPath("", deep), "",
+            "no runtime dir and a data path too long for sun_path: no socket, never a name in /tmp");
+    // The budget counts UTF-8 bytes, as sun_path does: 104 fits, 105 does not.
+    const QString fits = "/" + QString(104 - 1 - int(QByteArray("/instance.sock").size()), 'f');
+    checkEq(Launch::instanceSocketPath("", fits), fits + "/instance.sock", "a 104-byte socket path fits");
+    const QString over = "/" + QString(104 - 1 - int(QByteArray("/instance.sock").size()) - 1, 'f') + QString::fromUtf8("\xC3\xA9");
+    check(over.size() + 14 == 104 && Launch::instanceSocketPath("", over).isEmpty(),
+          "104 characters but 105 UTF-8 bytes do not fit");
+    const QString longRuntime = "/" + QString(120, 'r');
+    checkEq(Launch::instanceSocketPath(longRuntime, "/home/u/.local/share/nodaysidle-browser"),
+            "/home/u/.local/share/nodaysidle-browser/instance.sock",
+            "a runtime dir too long for sun_path falls back to the data folder");
+    checkEq(Launch::instanceSocketPath("", ""), "", "no runtime dir and no data folder: no socket");
+}
+
+// --- Launch: command-line options ----------------------------------------------------
+
+void argumentChecks() {
+    const auto parse = [](const QStringList &arguments) { return Launch::parseArguments(arguments); };
+    // Omarchy's launcher asks for a private window with --incognito (Chromium) or
+    // --private-window (Firefox); each must open a private window, never a normal one.
+    for (const char *flag : {"--private", "--incognito", "--private-window"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag)});
+        check(o.privateWindow && !o.help && !o.version && o.addresses.isEmpty() && o.unknownFlags.isEmpty(),
+              QString("%1 opens a private window").arg(flag));
+        const Launch::Options mixed = parse({"--ozone-platform=wayland", QString::fromLatin1(flag), "https://a.example/"});
+        check(mixed.privateWindow, QString("%1 stays private next to an unknown flag").arg(flag));
+        check(mixed.addresses == QStringList{"https://a.example/"},
+              QString("%1 with an address keeps the address, got %2").arg(flag, mixed.addresses.join(' ')));
+        check(mixed.unknownFlags == QStringList{"--ozone-platform=wayland"}, QString("%1: the unknown flag is set aside").arg(flag));
+        check(parse({"https://a.example/", QString::fromLatin1(flag), "--bogus"}).privateWindow,
+              QString("%1 after an address and before an unknown flag is still private").arg(flag));
+    }
+    const Launch::Options plain = parse({"https://a.example/", "--enable-features=X", "b.example"});
+    check(!plain.privateWindow && !plain.help && !plain.version, "an unknown flag alone is ignored: a normal launch");
+    check(plain.addresses == QStringList({"https://a.example/", "b.example"}),
+          QString("addresses around an unknown flag are kept in order, got %1").arg(plain.addresses.join(' ')));
+    check(!parse({"--privateer"}).privateWindow && !parse({"--incognito-ish"}).privateWindow,
+          "only the exact private flags count");
+
+    for (const char *flag : {"--help", "-h"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag), "https://a.example/"});
+        check(o.help && !o.version, QString("%1 asks for help").arg(flag));
+    }
+    for (const char *flag : {"--version", "-v"}) {
+        const Launch::Options o = parse({QString::fromLatin1(flag)});
+        check(o.version && !o.help, QString("%1 asks for the version").arg(flag));
+    }
+    // "--" ends the options: what follows is an address even when it starts with a dash.
+    const Launch::Options dashed = parse({"--private", "--", "--help", "-v", "--incognito"});
+    check(dashed.privateWindow && !dashed.help && !dashed.version, "options after -- are not read as options");
+    check(dashed.addresses == QStringList({"--help", "-v", "--incognito"}),
+          QString("everything after -- is an address, got %1").arg(dashed.addresses.join(' ')));
+    check(!parse({"--", "--private"}).privateWindow, "--private after -- is an address, not a private window");
+
+    const QString text = Launch::usage();
+    for (const char *flag : {"--private", "--incognito", "--private-window", "--help", "-h", "--version", "-v"})
+        check(text.contains(QString::fromLatin1(flag)), QString("the help names %1").arg(flag));
+    // Omarchy's launcher greps --help for MOZ_LOG to spot Firefox-family browsers.
+    check(!text.isEmpty() && !text.contains("MOZ_LOG"), "the help never says MOZ_LOG, so the launcher passes --incognito");
+    check(QString::fromLatin1(Launch::version).count('.') == 2, "a version number");
+}
+
 // --- History -------------------------------------------------------------------------
 
 void historyChecks(Backend &b) {
@@ -175,6 +257,14 @@ void historyChecks(Backend &b) {
     const QVariantList restored = b.searchHistory("", 10);
     check(restored.size() == 3, QString("undo restores and keeps the new visit, got %1").arg(restored.size()));
     checkEq(restored.value(0).toMap().value("url").toString(), "https://c.example/", "visit after clear is newest");
+
+    // A second clear of an already empty history (pressed again while the first toast is up)
+    // must not throw away what the first clear removed.
+    b.clearHistory();
+    b.clearHistory();
+    b.undoClearHistory();
+    check(b.searchHistory("", 10).size() == 3,
+          QString("clear, clear, undo restores the first clear's visits, got %1").arg(b.searchHistory("", 10).size()));
 
     for (int i = 0; i < 5100; ++i)
         b.recordVisit(QString("https://n%1.example/").arg(i), "n");
@@ -537,6 +627,31 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "other.example")), "nr-data.net", "scoped exception elsewhere still blocks");
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "notabema.tv")), "nr-data.net", "site match needs a dot boundary");
     checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net")), "nr-data.net", "scoped exception without a page");
+    // "~x.abema.tv" takes that subdomain, and everything under it, back out of the exception.
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "x.abema.tv")), "nr-data.net",
+            "a ~negated page domain is not excepted");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "a.x.abema.tv")), "nr-data.net",
+            "a subdomain of a ~negated page domain is not excepted");
+    checkEq(QString::fromLatin1(scoped.match("bam.nr-data.net", "xx.abema.tv")), "",
+            "a ~negation needs a dot boundary too");
+    // One rule's negation must not cancel another rule's positive domain for the same host,
+    // and a more specific positive domain under a negated one still counts (longest wins).
+    BlockRules twoRules;
+    twoRules.parseList("[Adblock Plus 2.0]\n||cdn.example^\n"
+                       "@@||cdn.example^$domain=site.example|~shop.site.example\n"
+                       "@@||cdn.example^$domain=shop.site.example\n"
+                       "@@||cdn.example^$domain=~news.example|live.news.example\n");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "shop.site.example")), "",
+            "another rule's positive domain still excepts a page one rule negates");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "www.site.example")), "", "the first rule still applies");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "live.news.example")), "",
+            "a positive domain more specific than a negated one is excepted");
+    checkEq(QString::fromLatin1(twoRules.match("cdn.example", "news.example")), "cdn.example",
+            "the negated parent of a positive domain is not excepted");
+    BlockRules unreadableNegation;
+    unreadableNegation.parseList("[Adblock Plus 2.0]\n||cdn.example^\n@@||cdn.example^$domain=site.example|~shop.*\n");
+    checkEq(QString::fromLatin1(unreadableNegation.match("cdn.example", "site.example")), "cdn.example",
+            "a rule with a ~negation the matcher cannot read is skipped, not widened");
     checkEq(QString::fromLatin1(scoped.match("analytics.amplitude.com", "x.example")), "amplitude.com",
             "a first-party-only exception does not allow third-party loads");
     checkEq(QString::fromLatin1(scoped.match("autocomplete.clearbit.com", "x.example")), "",
@@ -580,6 +695,44 @@ void adblockChecks() {
     checkEq(QString::fromLatin1(plain.match("six.example")), "six.example", "plain domain list");
     checkEq(QString::fromLatin1(plain.match("not")), "", "junk lines are ignored");
 
+    // A list saved with a UTF-8 byte order mark keeps its first entry and its format.
+    BlockRules bomPlain;
+    bomPlain.parseList("\xEF\xBB\xBF" "first.example\nsecond.example\n");
+    checkEq(QString::fromLatin1(bomPlain.match("first.example")), "first.example", "a BOM does not eat the first entry");
+    check(bomPlain.listDomains == 2 && bomPlain.skippedRules == 0,
+          QString("BOM list: 2 domains, nothing skipped, got %1 and %2").arg(bomPlain.listDomains).arg(bomPlain.skippedRules));
+    BlockRules bomAbp;
+    bomAbp.parseList("\xEF\xBB\xBF[Adblock Plus 2.0]\n! a bare token is a URL substring rule here\nbare.example\n");
+    checkEq(QString::fromLatin1(bomAbp.match("bare.example")), "", "a BOM does not hide the [Adblock header");
+
+    // A plain or hosts line that is only a public suffix would block every site under it.
+    BlockRules suffixes;
+    suffixes.parseList("co.uk\ngithub.io\n0.0.0.0 s3.amazonaws.com\nads.example.co.uk\nxn--mnchen-3ya.de\ntrack_1.example\n");
+    checkEq(QString::fromLatin1(suffixes.match("www.bbc.co.uk")), "", "a co.uk line does not block bbc.co.uk");
+    checkEq(QString::fromLatin1(suffixes.match("foo.github.io")), "", "a github.io line does not block its sites");
+    checkEq(QString::fromLatin1(suffixes.match("bucket.s3.amazonaws.com")), "", "a hosts line for a suffix is skipped too");
+    checkEq(QString::fromLatin1(suffixes.match("x.ads.example.co.uk")), "ads.example.co.uk", "a host under a suffix still blocks");
+    checkEq(QString::fromLatin1(suffixes.match("xn--mnchen-3ya.de")), "xn--mnchen-3ya.de", "a punycode entry still blocks");
+    checkEq(QString::fromLatin1(suffixes.match("track_1.example")), "track_1.example", "an underscore host still blocks");
+    check(suffixes.listDomains == 3 && suffixes.skippedRules == 3,
+          QString("3 suffix lines skipped and counted, got %1 domains and %2 skipped").arg(suffixes.listDomains).arg(suffixes.skippedRules));
+
+    // Each parser guard on its own (one mutant once dropped all three and survived).
+    BlockRules dotless;
+    dotless.parseList("intranet\n0.0.0.0 router\n");
+    check(dotless.blocked.isEmpty() && dotless.listDomains == 0 && dotless.skippedRules == 2,
+          QString("dotless names never become rules, got %1 domains, %2 skipped").arg(dotless.listDomains).arg(dotless.skippedRules));
+    BlockRules localNames;
+    localNames.parseList("0.0.0.0 localhost.localdomain\n127.0.0.1 ip6-allnodes.example\n");
+    check(!localNames.blocked.contains("localhost.localdomain") && !localNames.blocked.contains("ip6-allnodes.example")
+              && localNames.listDomains == 0 && localNames.skippedRules == 0,
+          QString("a hosts file's local names are left out silently, got %1 domains, %2 skipped")
+              .arg(localNames.listDomains).arg(localNames.skippedRules));
+    BlockRules twoFields;
+    twoFields.parseList("ads.one.example ads.two.example\n");
+    check(twoFields.blocked.isEmpty() && twoFields.skippedRules == 1,
+          "a line of two names without a hosts address is not a domain list entry");
+
     // A folder of lists, read off the GUI thread, on top of the built-in core.
     QTemporaryDir lists;
     {
@@ -595,6 +748,72 @@ void adblockChecks() {
 }
 
 // --- Clear site data: what one "site" covers -------------------------------------------
+
+// A Chromium Cookies file with the given (host_key, name) rows, all live and persistent.
+void writeCookieFixture(const QString &dbPath, const QList<QPair<QString, QString>> &rows) {
+    constexpr qint64 chromiumEpochOffsetUs = 11644473600000000LL;
+    const qint64 futureUs = QDateTime::currentMSecsSinceEpoch() * 1000LL + chromiumEpochOffsetUs + 3600LL * 1000000LL;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "nds-checks-cookie-fixture");
+        db.setDatabaseName(dbPath);
+        check(db.open(), "open cookie fixture " + dbPath);
+        QSqlQuery q(db);
+        check(q.exec("CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, "
+                     "is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, expires_utc INTEGER NOT NULL, "
+                     "has_expires INTEGER NOT NULL, is_persistent INTEGER NOT NULL, top_frame_site_key TEXT NOT NULL DEFAULT '')"),
+              "create cookie fixture table");
+        for (const auto &[host, name] : rows) {
+            q.prepare("INSERT INTO cookies(host_key, name, path, is_secure, is_httponly, expires_utc, has_expires, is_persistent) "
+                      "VALUES(?,?,'/',1,0,?,1,1)");
+            q.addBindValue(host);
+            q.addBindValue(name);
+            q.addBindValue(futureUs);
+            check(q.exec(), "insert fixture cookie " + name);
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("nds-checks-cookie-fixture");
+}
+
+// An IDN site is one site in either spelling. Chromium stores cookie hosts in ASCII
+// (punycode) while QUrl::host() gives Unicode for both spellings in Qt 6.
+void idnSiteChecks() {
+    const QString unicode = QString::fromUtf8("m\xC3\xBCnchen.de");
+    const QString ace = "xn--mnchen-3ya.de";
+    QTemporaryDir dir;
+    check(dir.isValid(), "temp dir for the IDN Cookies fixture");
+    writeCookieFixture(dir.filePath("Cookies"), {{"." + ace, "root"}, {"www." + ace, "www"}, {"other.example", "other"}});
+    SiteData sites(nullptr);
+    check(sites.loadPersistedCookies(dir.filePath("Cookies")) == 3, "IDN fixture cookies loaded");
+
+    const QString siteU = sites.siteFor("https://" + unicode + "/");
+    const QString siteA = sites.siteFor("https://" + ace + "/");
+    checkEq(siteU, siteA, "both spellings of an IDN address are one site");
+    checkEq(sites.siteFor("https://shop." + unicode + "/a"), siteA, "a subdomain of an IDN site is that site");
+    checkEq(siteU, unicode, "the site reads as the person typed it");
+    for (const QString &site : {unicode, ace, siteU}) {
+        check(sites.cookieCount(site) == 2, QString("cookies stored in punycode count for %1, got %2").arg(site).arg(sites.cookieCount(site)));
+        check(sites.inSite("https://www." + unicode + "/", site), "a Unicode address is in " + site);
+        check(sites.inSite("https://www." + ace + "/", site), "a punycode address is in " + site);
+        check(sites.inSite("shop." + ace, site) && sites.inSite("shop." + unicode, site), "both spellings of a bare host are in " + site);
+        check(!sites.inSite("https://other.example/", site), "another site is not in " + site);
+    }
+    const QStringList origins = sites.storageOrigins(siteU, {"https://www." + unicode + "/page", "https://shop." + ace + "/"});
+    for (const char *want : {"https://xn--mnchen-3ya.de", "http://xn--mnchen-3ya.de", "https://www.xn--mnchen-3ya.de",
+                             "https://shop.xn--mnchen-3ya.de"})
+        check(origins.contains(want), QString("IDN storage origin %1 listed (got %2)").arg(want, origins.join(' ')));
+    bool allAscii = true;
+    for (const QString &origin : origins) {
+        const QUrl url(origin);
+        if (!url.isValid() || url.toString(QUrl::FullyEncoded) != origin || url.path() != ""
+            || std::any_of(origin.cbegin(), origin.cend(), [](QChar c) { return c.unicode() > 0x7f; }))
+            allAscii = false;
+    }
+    check(allAscii && origins.size() == QSet<QString>(origins.cbegin(), origins.cend()).size(),
+          "IDN storage origins are valid ASCII origins, each listed once: " + origins.join(' '));
+    // Without a cookie store nothing is cleared, and the count stays as it was.
+    check(sites.clearSite(siteU) == 0 && sites.cookieCount(siteU) == 2, "without a profile clearSite deletes nothing");
+}
 
 void siteDataChecks() {
     SiteData sites(nullptr);
@@ -717,6 +936,8 @@ void siteDataChecks() {
     SiteData noSession(nullptr);
     check(noSession.loadPersistedCookies(dbPath, false) == 7 && noSession.cookieCount("site.example") == 6,
           "session cookies skipped when restoreSessionCookies is false");
+
+    idnSiteChecks();
 }
 
 // --- HTTPS-only ----------------------------------------------------------------------
@@ -790,6 +1011,93 @@ void httpsOnlyChecks() {
     priv.setSendGpc(false);
     check(!priv.shouldSendGpc(QUrl("https://example.com/"), QUrl("https://example.com/"), true),
           "with sendGpc off, Sec-GPC is not sent");
+}
+
+// --- The real login.js mask, run in QJSEngine ----------------------------------------
+
+// The "// checks: begin <name>" ... "// checks: end <name>" part of the shipped login.js.
+QString loginJsPart(const QString &name) {
+    QFile file(":/login.js");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QString source = QString::fromUtf8(file.readAll());
+    const QString begin = "// checks: begin " + name + "\n";
+    const QString end = "// checks: end " + name;
+    const qsizetype from = source.indexOf(begin);
+    const qsizetype to = source.indexOf(end, from);
+    return from < 0 || to < 0 ? QString() : source.mid(from + begin.size(), to - from - begin.size());
+}
+
+// Runs login.js's own send() and maskPayload() the way a submitted login does, and returns
+// the console line it would print. Only what a page's isolated world has and QJSEngine lacks
+// is stubbed here (TextEncoder, crypto.getRandomValues, btoa, console, location); the SHA-256,
+// the keystream and the message come from the shipped file.
+class LoginJs {
+public:
+    LoginJs(const QString &nonce, const QString &maskKey) {
+        const QString send = loginJsPart("send");
+        const QString mask = loginJsPart("mask");
+        check(!send.isEmpty() && !mask.isEmpty(), "login.js has its checks: send and mask parts");
+        const QString program = QStringLiteral(R"JS((function () {
+    var lines = [];
+    var console = { log: function (line) { lines.push(String(line)); } };
+    var location = { origin: 'https://login.example' };
+    function TextEncoder() {}
+    TextEncoder.prototype.encode = function (text) {
+        var out = [];
+        for (var i = 0; i < text.length; ++i) {
+            var c = text.codePointAt(i);
+            if (c > 0xffff) ++i;
+            if (c < 0x80) out.push(c);
+            else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+            else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+            else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+        }
+        return new Uint8Array(out);
+    };
+    var crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; ++i) a[i] = Math.floor(Math.random() * 256); return a; } };
+    function btoa(bin) {
+        var abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', out = '';
+        for (var i = 0; i < bin.length; i += 3) {
+            var n = (bin.charCodeAt(i) << 16) | ((i + 1 < bin.length ? bin.charCodeAt(i + 1) : 0) << 8) | (i + 2 < bin.length ? bin.charCodeAt(i + 2) : 0);
+            out += abc[(n >> 18) & 63] + abc[(n >> 12) & 63] + (i + 1 < bin.length ? abc[(n >> 6) & 63] : '=') + (i + 2 < bin.length ? abc[n & 63] : '=');
+        }
+        return out;
+    }
+    var __ndNonce = %1, __ndMaskKey = %2;
+%3
+%4
+    return function (json) {
+        var masked = maskPayload(JSON.parse(json));
+        send({ t: 'save-masked', s: masked.s, d: masked.d });
+        return lines[lines.length - 1];
+    };
+})())JS")
+                                    .arg(jsString(nonce), jsString(maskKey), send, mask);
+        m_submit = m_engine.evaluate(program, "login.js");
+        check(!m_submit.isError() && m_submit.isCallable(), "login.js mask code runs in QJSEngine: " + m_submit.toString());
+    }
+
+    // The console line for a submitted login given as compact JSON.
+    QString submit(const QString &json) {
+        const QJSValue line = m_submit.call({QJSValue(json)});
+        check(!line.isError(), "login.js masks a login: " + line.toString());
+        return line.toString();
+    }
+
+private:
+    static QString jsString(const QString &text) {
+        return QString::fromUtf8(QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact)).mid(1).chopped(1);
+    }
+    QJSEngine m_engine;
+    QJSValue m_submit;
+};
+
+// The masked payload of one console line: the JSON after the nonce.
+QJsonObject loginLine(const QString &line, const QString &nonce) {
+    if (!line.startsWith(nonce))
+        return {};
+    return QJsonDocument::fromJson(line.mid(nonce.size()).toUtf8()).object();
 }
 
 // --- Password vault (P0-2 IPv6, AES-GCM, generator, upsert) -------------------------
@@ -879,10 +1187,31 @@ void vaultChecks(const QString &dataDir) {
         check(classesOk, "generatePassword guarantees upper, lower, digit and symbol classes");
         check(seenPw.size() == 25, "generatePassword produces distinct random passwords");
 
-        // Vault::unmaskPayload: SHA-256 CTR unmasking (ASCII, non-ASCII UTF-8, >64-byte multi-block, tamper/mismatch).
-        auto maskWith = [](const QString &nonce, const QString &saltHex, const QString &plainStr) -> QString {
+        // The save-masked line: login.js's real masking code against Vault::unmaskPayload.
+        check(v->maskKey().size() >= 64 && v->maskKey() != v->nonce() && !v->maskKey().contains(v->nonce())
+                  && !v->nonce().contains(v->maskKey()),
+              "the mask key is its own 256-bit secret, not the nonce");
+        check(Vault::openWithKey(dataDir + "/check-key2.vault", key, true)->maskKey() != v->maskKey(),
+              "each run gets its own mask key");
+        LoginJs js(v->nonce(), v->maskKey());
+        const QString shortJson = R"({"user":"alice","pass":"s3cr3t!"})";
+        const QString line = js.submit(shortJson);
+        const QJsonObject message = loginLine(line, v->nonce());
+        check(message.value("t").toString() == "save-masked" && message.value("o").toString() == "https://login.example",
+              "login.js sends save-masked behind the nonce: " + line);
+        check(!line.contains("s3cr3t!") && !line.contains("alice") && !line.contains(v->maskKey()),
+              "the console line carries neither the login nor the mask key");
+        const QString salt = message.value("s").toString();
+        const QString shortB64 = message.value("d").toString();
+        check(QJsonDocument::fromJson(v->unmaskPayload(salt, shortB64).toUtf8()).object()
+                  == QJsonDocument::fromJson(shortJson.toUtf8()).object(),
+              "a login masked by login.js unmasks in the vault");
+
+        // C++ mirror of login.js's keystream, for keys the page never has (kept in step with
+        // maskPayload in src/login.js; the round trips above run the real one).
+        auto maskWith = [](const QString &maskKey, const QString &saltHex, const QString &plainStr) -> QString {
             QByteArray bytes = plainStr.toUtf8();
-            const QByteArray prefix = nonce.toUtf8() + ':' + saltHex.toUtf8() + ':';
+            const QByteArray prefix = maskKey.toUtf8() + ':' + saltHex.toUtf8() + ':';
             for (qsizetype off = 0, counter = 0; off < bytes.size(); off += 32, ++counter) {
                 const QByteArray block = QCryptographicHash::hash(prefix + QByteArray::number(counter), QCryptographicHash::Sha256);
                 const qsizetype n = std::min<qsizetype>(32, bytes.size() - off);
@@ -891,29 +1220,43 @@ void vaultChecks(const QString &dataDir) {
             }
             return QString::fromLatin1(bytes.toBase64());
         };
-        const QString salt = "0123456789abcdef0123456789abcdef";
-        const QString shortJson = R"({"user":"alice","pass":"s3cr3t!"})";
-        const QString shortB64 = maskWith(v->nonce(), salt, shortJson);
-        check(!shortB64.contains("s3cr3t!"), "masked save payload does not contain plaintext password");
-        checkEq(v->unmaskPayload(salt, shortB64), shortJson, "unmaskPayload round-trips ASCII payload");
+        // One console line carries the nonce, the salt and the masked data. A keystream made
+        // from the nonce would let anyone holding that line unmask the password.
+        const QString fromLogLine = maskWith(v->nonce(), salt, shortJson);
+        check(!v->unmaskPayload(salt, fromLogLine).contains("s3cr3t!"),
+              "a payload masked with the nonce alone (what one log line shows) does not unmask");
+        check(!v->unmaskPayload(salt, shortB64).isEmpty() && maskWith(v->maskKey(), salt, shortJson) == shortB64,
+              "the C++ mirror matches login.js");
 
         // Multi-block (>64 bytes) + multi-byte UTF-8 characters (accented, CJK, 4-byte emoji).
         const QString longUtf8Json = QString::fromUtf8(
             "{\"user\":\"\xC3\xA9lise@\xE6\x9D\xB1\xE4\xBA\xAC.example\",\"pass\":\"p\xC3\xA4ssw\xC3\xB6rd\xF0\x9F\x94\x90"
             "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-extra-block-padding!\"}");
-        check(longUtf8Json.toUtf8().size() > 96, "UTF-8 multi-block payload spans >3 SHA-256 blocks");
-        const QString longB64 = maskWith(v->nonce(), salt, longUtf8Json);
-        checkEq(v->unmaskPayload(salt, longB64), longUtf8Json,
-                "unmaskPayload round-trips multi-block non-ASCII UTF-8 payload");
+        const QJsonObject longMessage = loginLine(js.submit(longUtf8Json), v->nonce());
+        const QString longSalt = longMessage.value("s").toString();
+        const QString longB64 = longMessage.value("d").toString();
+        check(v->unmaskPayload(longSalt, longB64) == longUtf8Json,
+              "a multi-block non-ASCII login masked by login.js unmasks in the vault");
+        // Each 32-byte block has its own keystream: XOR of the masked bytes with the known
+        // plaintext gives the keystream, and its blocks must differ.
+        const QByteArray longPlain = longUtf8Json.toUtf8();
+        const QByteArray longMasked = QByteArray::fromBase64(longB64.toLatin1());
+        QByteArray stream(longMasked.size(), 0);
+        for (qsizetype i = 0; i < longMasked.size() && i < longPlain.size(); ++i)
+            stream[i] = static_cast<char>(longMasked[i] ^ longPlain[i]);
+        check(longMasked.size() == longPlain.size() && stream.size() > 96 && stream.mid(0, 32) != stream.mid(32, 32)
+                  && stream.mid(32, 32) != stream.mid(64, 32),
+              "login.js's keystream changes from block to block");
+        check(js.submit(shortJson) != line, "every submit gets a fresh salt");
 
-        // Wrong salt or wrong nonce must garble the output (never recover plaintext).
+        // Wrong salt or wrong mask key must garble the output (never recover plaintext).
         const QString wrongSaltOut = v->unmaskPayload("fedcba9876543210fedcba9876543210", longB64);
         check(wrongSaltOut != longUtf8Json && !wrongSaltOut.contains("extra-block-padding"),
               "unmaskPayload with wrong salt does not recover plaintext");
         auto otherVault = Vault::openWithKey(dataDir + "/check-other.vault", key, true);
-        const QString wrongNonceOut = otherVault->unmaskPayload(salt, longB64);
-        check(wrongNonceOut != longUtf8Json && !wrongNonceOut.contains("extra-block-padding"),
-              "unmaskPayload with wrong nonce does not recover plaintext");
+        const QString wrongKeyOut = otherVault->unmaskPayload(longSalt, longB64);
+        check(wrongKeyOut != longUtf8Json && !wrongKeyOut.contains("extra-block-padding"),
+              "unmaskPayload with another run's mask key does not recover plaintext");
 
         // Invalid base64 / empty inputs return empty string.
         checkEq(v->unmaskPayload("", shortB64), "", "unmaskPayload rejects empty salt");
@@ -1122,6 +1465,8 @@ int main(int argc, char **argv) {
         historyChecks(b);
         clipboardChecks(b);
     }
+    launchChecks();
+    argumentChecks();
     corruptFileCheck(dataDir);
     privateSessionChecks(dataDir);
     unreadableFileCheck(dataDir);

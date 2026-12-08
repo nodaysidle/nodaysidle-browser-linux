@@ -19,6 +19,7 @@ class Vault : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(QString problem READ problem NOTIFY changed)
     Q_PROPERTY(QString nonce READ nonce CONSTANT)
+    Q_PROPERTY(QString maskKey READ maskKey CONSTANT)
 
 public:
     struct Login {
@@ -37,7 +38,12 @@ public:
 
     bool available() const { return m_available; }
     QString problem() const { return m_problem; }
+    // Starts every console line login.js sends, so the window knows the line came from it.
+    // It is in clear on every one of those lines.
     QString nonce() const { return m_nonce; }
+    // Keys the mask on a submitted login. Injected into login.js's isolated world beside the
+    // nonce and never written to a console line, so one captured line cannot be unmasked.
+    QString maskKey() const { return m_maskKey; }
 
     // scheme://host[:port] for http(s) URLs, empty for anything else.
     static QString originOf(const QString &url);
@@ -52,7 +58,7 @@ public:
 
     // True when both are http(s) URLs or origins with the same scheme, host and port.
     Q_INVOKABLE bool sameOrigin(const QString &a, const QString &b) const;
-    // Unmasks a save-masked payload sent by login.js using a SHA-256 CTR keystream keyed by m_nonce + saltHex.
+    // Unmasks a save-masked payload sent by login.js: SHA-256(maskKey:saltHex:counter) keystream.
     Q_INVOKABLE QString unmaskPayload(const QString &saltHex, const QString &b64) const;
     // Generates a cryptographically strong random password (clamped to 12..64 chars) with at least
     // one uppercase letter, lowercase letter, digit and symbol.
@@ -109,6 +115,7 @@ private:
     QString m_keyKind;
     QByteArray m_key;
     QString m_nonce;
+    QString m_maskKey;
     QString m_problem;
     bool m_privateSession = false;
     bool m_available = false;

@@ -16,6 +16,14 @@
 #include <atomic>
 #include <memory>
 
+// The page domains of one "@@||host^$domain=a.com|~x.a.com" rule. A page is covered when the
+// most specific of these domains it is on (itself or a subdomain) is a positive one.
+struct ScopedException {
+    QList<QByteArray> sites;
+    QList<QByteArray> exceptSites;  // the "~" ones
+    bool covers(const QByteArray &pageHost) const;
+};
+
 // The domains the blocker drops requests to: a built-in core plus any filter lists the person
 // put in the blocklists folder. Immutable once built, so the IO thread reads it without locking.
 struct BlockRules {
@@ -24,7 +32,8 @@ struct BlockRules {
     QSet<QByteArray> exceptions;
     // "@@||host^$domain=site.com|other.org": not blocked on pages of those sites. Lists use
     // these to keep a site working that needs one of its trackers (a sign-in check, say).
-    QHash<QByteArray, QList<QByteArray>> scopedExceptions;
+    // One entry per rule, so one rule's "~" never cancels another rule's site.
+    QHash<QByteArray, QList<ScopedException>> scopedExceptions;
     int listDomains = 0;  // domains that came from list files, not the built-in core
     int listFiles = 0;
     int skippedRules = 0;  // rules the domain matcher cannot express (paths, cosmetic, options)
@@ -37,7 +46,7 @@ struct BlockRules {
     // Reads hosts files ("0.0.0.0 host"), plain domain lists and the "||host^" network rules
     // of Adblock Plus lists (EasyList, EasyPrivacy, HaGeZi, OISD). Everything the domain matcher
     // cannot express, a path or an option such as $script or domain=, is skipped, never widened.
-    void parseList(const QByteArray &content);
+    void parseList(const QByteArray &file);
     static std::shared_ptr<const BlockRules> load(const QString &directory);
 };
 

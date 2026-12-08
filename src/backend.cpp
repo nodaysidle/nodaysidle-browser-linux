@@ -337,8 +337,10 @@ QVariantList Backend::suggest(const QString &query, int limit) {
 }
 
 void Backend::clearHistory() {
-    // Keep the list in memory so the toast's Undo can put it back.
-    m_historyBackup = m_history;
+    // Keep the list in memory so the toast's Undo can put it back. Clearing an empty history
+    // again leaves the backup alone, or that Undo would restore nothing.
+    if (!m_history.isEmpty())
+        m_historyBackup = m_history;
     m_history.clear();
     m_historyDirty = true;
     flushHistory();
@@ -809,7 +811,9 @@ QVariantMap Backend::splitUrl(const QString &url) const {
     if (prefixLen == 0)
         return {{"scheme", QString()}, {"host", QString()}, {"rest", url}};
 
-    static const QRegularExpression authDelim(R"([/?#])");
+    // For http(s) a backslash ends the authority exactly as "/" does (Chromium's URL parser
+    // reads it as a slash), so "https://evil.net\@bank.com/" connects to evil.net.
+    static const QRegularExpression authDelim(R"([/\\?#])");
     const qsizetype authEnd = url.indexOf(authDelim, prefixLen);
     const qsizetype authorityEnd = authEnd >= 0 ? authEnd : url.length();
 

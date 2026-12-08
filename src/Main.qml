@@ -36,12 +36,14 @@ ApplicationWindow {
         sourceCode: backend.readResource(":/chrome_app.js")
     }]
     // The login agent runs in its own world; the nonce proves its console lines came from it.
+    // The mask key keys the mask on a submitted login and never appears on a console line.
     readonly property var loginScripts: [{
         name: "login",
         injectionPoint: WebEngineScript.DocumentReady,
         worldId: WebEngineScript.ApplicationWorld,
         runsOnSubFrames: false,
-        sourceCode: "var __ndNonce = '" + vault.nonce + "';\nvar __ndPrivate = " + backend.privateSession + ";\n"
+        sourceCode: "var __ndNonce = '" + vault.nonce + "';\nvar __ndMaskKey = '" + vault.maskKey
+            + "';\nvar __ndPrivate = " + backend.privateSession + ";\n"
             + backend.readResource(":/login.js")
     }]
     // Pre-injected once per document in ApplicationWorld (zero DOM work until start() is called)

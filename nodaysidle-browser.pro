@@ -13,7 +13,8 @@ HEADERS += \
     src/prefs.h \
     src/sitedata.h \
     src/vault.h \
-    src/importer.h
+    src/importer.h \
+    src/launch.h
 
 SOURCES += \
     src/main.cpp \
@@ -23,6 +24,7 @@ SOURCES += \
     src/sitedata.cpp \
     src/theme.cpp \
     src/vault.cpp \
-    src/importer.cpp
+    src/importer.cpp \
+    src/launch.cpp
 
 RESOURCES += src/resources.qrc

@@ -5,6 +5,10 @@
 
 # Options
 complete -c nodaysidle-browser -l private -d 'Open a private window'
+complete -c nodaysidle-browser -l incognito -d 'Open a private window (same as --private)'
+complete -c nodaysidle-browser -l private-window -d 'Open a private window (same as --private)'
+complete -c nodaysidle-browser -s h -l help -d 'Show the options and exit'
+complete -c nodaysidle-browser -s v -l version -d 'Show the version and exit'
 
 # Common schemes and pages, offered in addition to the file completion.
 complete -c nodaysidle-browser -a 'about:blank' -d 'Blank page'

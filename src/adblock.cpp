@@ -1,4 +1,5 @@
 #include "adblock.h"
+#include "sitedata.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -77,7 +78,7 @@ bool parseNetworkRule(const QByteArray &rule, QByteArray *host) {
 // blocker has no way to honour (a redirect, a CSP, "document"), so the rule is skipped.
 // Request-type options are read as "any type": letting a little more through on the sites
 // the list names is better than breaking them.
-bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDomains) {
+bool parseExceptionOptions(const QByteArray &options, ScopedException *scope) {
     static const QSet<QByteArray> types = {"script", "image", "stylesheet", "object", "xmlhttprequest",
                                            "subdocument", "ping", "media", "font", "websocket", "other",
                                            "webrtc", "fetch", "xhr", "css", "frame", "third-party", "3p",
@@ -88,10 +89,18 @@ bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDom
         if (option.startsWith("domain=")) {
             hasDomainOption = true;
             for (const QByteArray &domain : option.mid(7).split('|')) {
-                // "~site" excludes a site; only the sites it names matter here.
                 const QByteArray candidate = domain.trimmed().toLower();
-                if (!candidate.startsWith('~') && validHost(candidate))
-                    pageDomains->append(candidate);
+                if (candidate.startsWith('~')) {
+                    // "~site" takes a site back out. One this matcher cannot read ("~shop.*")
+                    // would widen the exception if it were dropped, so the rule goes instead.
+                    const QByteArray excluded = candidate.mid(1);
+                    if (!validHost(excluded))
+                        return false;
+                    scope->exceptSites.append(excluded);
+                } else if (validHost(candidate)) {
+                    // A site this matcher cannot read ("example.*") only narrows the rule.
+                    scope->sites.append(candidate);
+                }
             }
             continue;
         }
@@ -105,7 +114,7 @@ bool parseExceptionOptions(const QByteArray &options, QList<QByteArray> *pageDom
     }
     // Never widen a domain-scoped exception (e.g. $domain=~foo.com or $domain=example.*)
     // into a global allowlist when no positive domain could be parsed.
-    if (hasDomainOption && pageDomains->isEmpty())
+    if (hasDomainOption && scope->sites.isEmpty())
         return false;
     return true;
 }
@@ -116,6 +125,23 @@ bool onDomain(const QByteArray &host, const QByteArray &domain) {
 }
 
 }  // namespace
+
+bool ScopedException::covers(const QByteArray &pageHost) const {
+    qsizetype best = -1;
+    bool included = false;
+    for (const QByteArray &site : sites)
+        if (site.size() > best && onDomain(pageHost, site)) {
+            best = site.size();
+            included = true;
+        }
+    // On a tie the negation wins: "a.com|~a.com" excepts nothing.
+    for (const QByteArray &site : exceptSites)
+        if (site.size() >= best && onDomain(pageHost, site)) {
+            best = site.size();
+            included = false;
+        }
+    return included;
+}
 
 const QSet<QByteArray> &BlockRules::builtIn() {
     static const QSet<QByteArray> domains = [] {
@@ -169,8 +195,8 @@ QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost)
         if (!pageHost.isEmpty() && !scopedExceptions.isEmpty()) {
             const auto scoped = scopedExceptions.constFind(suffix);
             if (scoped != scopedExceptions.constEnd())
-                for (const QByteArray &domain : *scoped)
-                    if (onDomain(pageHost, domain))
+                for (const ScopedException &rule : *scoped)
+                    if (rule.covers(pageHost))
                         return {};
         }
         if (found.isEmpty() && blocked.contains(suffix))
@@ -183,12 +209,18 @@ QByteArray BlockRules::match(const QByteArray &host, const QByteArray &pageHost)
     return found;
 }
 
-void BlockRules::parseList(const QByteArray &content) {
+void BlockRules::parseList(const QByteArray &file) {
+    // A list saved with a byte order mark would otherwise lose its first line, and with it an
+    // "[Adblock Plus" header that says how the rest is read.
+    const QByteArray content = file.startsWith("\xEF\xBB\xBF")
+        ? QByteArray::fromRawData(file.constData() + 3, file.size() - 3)
+        : file;
     // In an Adblock Plus list a bare token such as "ads.js" or "google.com" is a URL
     // substring rule, not a domain, so only hosts files and domain lists take plain lines.
     const QByteArray head = content.left(64 * 1024);
     const bool adblockSyntax = head.startsWith("[Adblock") || head.startsWith("||") || head.contains("\n||")
         || head.contains("\n! Title:") || head.startsWith("! Title:");
+    const SuffixProbe suffixes;
     qsizetype pos = 0;
     while (pos < content.size()) {
         qsizetype end = content.indexOf('\n', pos);
@@ -212,15 +244,15 @@ void BlockRules::parseList(const QByteArray &content) {
             // "@@||host^$options": kept when its options only name sites and request types.
             const QByteArray rule = line.mid(2);
             const qsizetype caret = rule.indexOf('^');
-            QList<QByteArray> pageDomains;
+            ScopedException scope;
             if (rule.startsWith("||") && caret > 2 && rule.mid(caret + 1).startsWith('$')
                 && validHost(rule.mid(2, caret - 2).toLower())
-                && parseExceptionOptions(rule.mid(caret + 2), &pageDomains)) {
+                && parseExceptionOptions(rule.mid(caret + 2), &scope)) {
                 const QByteArray excepted = rule.mid(2, caret - 2).toLower();
-                if (pageDomains.isEmpty())
+                if (scope.sites.isEmpty())
                     exceptions.insert(excepted);
                 else
-                    scopedExceptions[excepted] += pageDomains;
+                    scopedExceptions[excepted].append(scope);
             } else {
                 ++skippedRules;
             }
@@ -260,7 +292,9 @@ void BlockRules::parseList(const QByteArray &content) {
             const QByteArray candidate = field.toLower();
             if (isLocalName(candidate))
                 continue;
-            if (!validHost(candidate)) {
+            // A line that is only a public suffix ("co.uk") would block every site under it;
+            // a hosts file meant that one name, and a domain list never means a whole suffix.
+            if (!validHost(candidate) || suffixes.isPublicSuffix(QString::fromLatin1(candidate))) {
                 ++skippedRules;
                 continue;
             }
