@@ -358,21 +358,33 @@ void privateSessionChecks(const QString &dataDir) {
         p.setSearchEngine("brave");
         checkEq(p.searchEngine(), "brave", "a setting changes in the private window itself");
         p.flush();
+        // F12 C08: a filter-list reload in a private window reads only — it creates no folder
+        // and writes nothing (createDirectory=false is how Main.qml builds the private blocker).
+        AdBlocker ab(dataDir + "/blocklists", nullptr, /*createDirectory=*/false);
+        ab.reloadLists();
+        ab.waitForLists();
     }
     QCoreApplication::processEvents();
     const auto after = snapshot(dataDir);
     check(after == before, QString("a private window writes nothing to the data folder (%1 files before, %2 after)")
                                .arg(before.size()).arg(after.size()));
+    check(!QDir(dataDir + "/blocklists").exists(), "a private window's filter-list reload creates no folder");
     {
-        // The same steps in a normal window do write, so the check above can fail.
+        // The same steps in a normal window do write, so the checks above can fail: a normal
+        // blocker creates the filter-list folder, and saveSession writes session.json.
         Backend b;
         b.saveSession({QString("https://normal.example/")}, 0);
+        AdBlocker ab(dataDir + "/blocklists", nullptr, /*createDirectory=*/true);
+        ab.reloadLists();
+        ab.waitForLists();
     }
     check(snapshot(dataDir) != before, "a normal window does write (the check above is not vacuous)");
+    check(QDir(dataDir + "/blocklists").exists(), "a normal window's blocker does create the folder (non-vacuous)");
     for (const char *name : {"history.json", "bookmarks.json", "session.json", "settings.json", ".bookmarks_unseeded"})
         QFile::remove(dataDir + "/" + QString::fromLatin1(name));
     for (const QString &name : QDir(dataDir).entryList({"*.corrupt-*"}, QDir::Files))
         QFile::remove(dataDir + "/" + name);
+    QDir(dataDir + "/blocklists").removeRecursively();
 }
 
 // A history file that is there but cannot be read is left alone: nothing saves over it.
@@ -2022,9 +2034,11 @@ void historySearchEquivalenceChecks(const QString &dataDir) {
     if (qEnvironmentVariableIsSet("NDS_BENCH_SUGGEST")) {
         QStringList keys;
         while (keys.size() < 1000) {
-            const QString base = pool.at(int(rng.bounded(quint32(pool.size()))));
-            for (int n = 1; n <= base.size() && keys.size() < 1000; ++n)
-                keys << base.left(n);
+            // Type a substring of an entry one character at a time: substrings (not just URL
+            // prefixes) are the case v0.6.0's full scan pays for, and the realistic address-bar edit.
+            const QString typed = slice(pool.at(int(rng.bounded(quint32(pool.size())))));
+            for (int n = 1; n <= typed.size() && keys.size() < 1000; ++n)
+                keys << typed.left(n);
         }
         const auto run = [&](const char *label, const std::function<void(const QString &)> &fn) {
             QList<qint64> us;
@@ -2222,7 +2236,10 @@ void historyWriteChecks(const QString &dataDir) {
             b.recordVisit(QString("https://hv%1.example/").arg(i), "V");
             b.saveHistoryAsync();
             guiUs << t.nsecsElapsed() / 1000;
+            // Let the write run AND deliver its finished() event (a posted event), so the next
+            // sample starts a real write instead of the "already in flight, queue it" fast path.
             QThreadPool::globalInstance()->waitForDone();
+            QCoreApplication::processEvents();
         }
         b.flushHistory();
         // v0.6.0 shape: convert the whole list, serialise, write synchronously on this thread.
