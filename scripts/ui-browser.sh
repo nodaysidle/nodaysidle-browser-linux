@@ -6,6 +6,7 @@
 #   - a private session bus with a scratch keyring already unlocked, so the browser's
 #     keyring lookups never open a password dialog, here or on the owner's desktop;
 #   - WAYLAND_DISPLAY set to the seat's absolute socket.
+#   - no core dump: a crash in a test is not reported to the owner's desktop.
 # Never use the owner's bus, keyring or display in a test: a dialog from a test keyring lands
 # on the owner's screen and invites the owner's password into a throwaway file.
 #
@@ -47,7 +48,10 @@ gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1
 sleep 1
 echo $$ > "$d/browser.pid"
 touch "$d/ready"
-exec "$bin" "$@"
+# A core limit of exactly 1 makes the kernel skip the core-dump pipe, so a test crash does not
+# raise a "Process crashed" notification on the owner's desktop. The signal still shows in the
+# exit status and in app.log.
+exec prlimit --core=1:1 -- "$bin" "$@"
 '
 env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$dir/home" \
     XDG_DATA_HOME="$dir/data" XDG_CONFIG_HOME="$dir/config" XDG_CACHE_HOME="$dir/cache" \
