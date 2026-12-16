@@ -4,7 +4,15 @@ Date: 2026-12-08, last rewritten that day at the `v0.6.0` release. For the agent
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
-## Takeover 2026-12-08 (second orchestrator) — current truth
+## Release v0.7.0 (2026-12-16) — current truth
+
+F11 to F16 are done and released as `v0.7.0`, on the owner's order. F17 (uBlock Origin Lite) is
+dropped, also on the owner's order, because enabling an extension crashes inside QtWebEngine;
+no extension code was ever in `src/`. The package is the one built at `2755105` on 2026-12-08,
+which the owner has run since that day; the tarball holds the same binary. The commits after
+`2755105` change documents and `dev/` only. Everything below is history.
+
+## Takeover 2026-12-08 (second orchestrator)
 
 A prior run span up ~7 parallel worktree sessions (one per `w/<name>`), exactly the pattern the
 owner warned against. Those sessions are gone (none reachable via the agent bus); two left

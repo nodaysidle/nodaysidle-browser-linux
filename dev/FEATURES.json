@@ -219,13 +219,13 @@
     {
       "id": "F17",
       "title": "uBlock Origin Lite as a loadable extension",
-      "status": "todo",
+      "status": "dropped",
       "contract": "contracts/F17.md",
       "code_revision": null,
       "evidence": [
         "docs/upstream/qtwebengine-extension-enable-crash/REPORT.md"
       ],
-      "note": "Stopped at S1 spike per contract ('if S1 fails, the feature stops there and the owner is told why'): calling QWebEngineExtensionManager::setExtensionEnabled(info, true) from installFinished reproduces a SIGSEGV inside libQt6WebEngineCore.so.6 (qt6-webengine 6.140.0-2, fault 0x27, %rdi = -1, 8 crashes in 10 min). A timing-dependent 500ms-deferred enable avoided it in one run. Owner decision owed: defer F17 to v0.7.1 after upstream Qt fix, or accept the timing-dependent 500ms workaround."
+      "note": "Stopped at S1 spike per contract ('if S1 fails, the feature stops there and the owner is told why'): calling QWebEngineExtensionManager::setExtensionEnabled(info, true) from installFinished reproduces a SIGSEGV inside libQt6WebEngineCore.so.6 (qt6-webengine 6.140.0-2, fault 0x27, %rdi = -1, 8 crashes in 10 min). A timing-dependent 500ms-deferred enable avoided it in one run. Dropped by the owner on 2026-12-16 because it crashes the browser. No extension code was ever merged into src/."
     }
   ]
 }
