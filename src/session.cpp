@@ -9,15 +9,22 @@ namespace Session {
 
 namespace {
 
-QStringList cleanUrls(const QJsonArray &arr) {
+// The good addresses of a saved tab list. *selected (a position in the saved list) becomes the
+// position of the same tab in the result, or of the next good tab when that entry is dropped.
+QStringList cleanUrls(const QJsonArray &arr, int *selected = nullptr) {
     QStringList urls;
-    for (const QJsonValue &v : arr) {
-        if (!v.isString())
+    int keptBefore = 0;
+    for (qsizetype i = 0; i < arr.size(); ++i) {
+        const QJsonValue v = arr.at(i);
+        const QString u = v.isString() ? v.toString().trimmed() : QString();
+        if (u.isEmpty())
             continue;
-        const QString u = v.toString().trimmed();
-        if (!u.isEmpty())
-            urls.append(u);
+        urls.append(u);
+        if (selected && i < *selected)
+            ++keptBefore;
     }
+    if (selected)
+        *selected = keptBefore;
     return urls;
 }
 
@@ -69,31 +76,41 @@ State decode(const QByteArray &json, const QString &defaultUrl) {
         const QJsonObject root = doc.object();
         const QJsonValue winsVal = root.value("windows");
         if (winsVal.isArray()) {
-            for (const QJsonValue &entry : winsVal.toArray()) {
+            // "active" and "index" are positions in the saved lists: a damaged entry dropped
+            // before them must not move them onto the next window or tab.
+            const QJsonArray wins = winsVal.toArray();
+            const int savedActive = root.value("active").toInt(0);
+            int activeKeptBefore = 0;
+            for (qsizetype i = 0; i < wins.size(); ++i) {
+                const QJsonValue entry = wins.at(i);
                 if (!entry.isObject())
                     continue;
                 const QJsonObject obj = entry.toObject();
-                const QStringList urls = cleanUrls(obj.value("urls").toArray());
+                int index = obj.value("index").toInt(0);
+                const QStringList urls = cleanUrls(obj.value("urls").toArray(), &index);
                 if (urls.isEmpty())
                     continue;
+                if (i < savedActive)
+                    ++activeKeptBefore;
                 Window w;
                 w.urls = urls;
-                w.index = clampIndex(obj.value("index").toInt(0), urls.size());
+                w.index = clampIndex(index, urls.size());
                 w.width = std::max(0, obj.value("width").toInt(0));
                 w.height = std::max(0, obj.value("height").toInt(0));
                 out.windows.append(w);
             }
             if (!out.windows.isEmpty()) {
-                out.active = clampIndex(root.value("active").toInt(0), out.windows.size());
+                out.active = clampIndex(activeKeptBefore, out.windows.size());
                 return out;
             }
         }
         // Fallback: v0.6.0 top-level urls/index.
-        const QStringList v1Urls = cleanUrls(root.value("urls").toArray());
+        int v1Index = root.value("index").toInt(0);
+        const QStringList v1Urls = cleanUrls(root.value("urls").toArray(), &v1Index);
         if (!v1Urls.isEmpty()) {
             Window w;
             w.urls = v1Urls;
-            w.index = clampIndex(root.value("index").toInt(0), v1Urls.size());
+            w.index = clampIndex(v1Index, v1Urls.size());
             out.windows.append(w);
             out.active = 0;
             return out;

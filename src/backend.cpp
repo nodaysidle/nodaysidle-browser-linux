@@ -166,6 +166,9 @@ void Backend::saveSession(const QVariantList &urls, int current) {
 void Backend::loadHistory() {
     for (const auto &entry : readArrayFile(historyPath(), &m_setAside, &m_historyReadOnly))
         m_history.append(entry.toObject().toVariantMap());
+    // The cap holds on load too: a file written by hand or by an older build may be longer.
+    if (m_history.size() > maxHistoryEntries)
+        m_history.remove(0, m_history.size() - maxHistoryEntries);
     historyReplaced();
     if (m_historyReadOnly)
         m_unreadable << "history.json";

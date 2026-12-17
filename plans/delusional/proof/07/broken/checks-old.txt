@@ -1,0 +1,6 @@
+# tests/rules.inc brokenRulesFixed() against the code before the fix (src/session.cpp, src/prefs.cpp, src/backend.cpp as at 1d7f94a)
+FAIL rules R-SESSION-TAB: a damaged tab entry before the selected tab does not move the selection: got https://b.example/
+FAIL rules R-SESSION-WINDOW: a damaged window entry before the active one does not move it: got https://b.example/
+FAIL rules R-SETTINGS-BIG: a valid settings file of 4194305 bytes is read, not set aside (set aside: "settings-big.json.corrupt-20261217-181054")
+FAIL rules R-HISTORY-CAP: a 5,001-entry history.json loads 5,000, the oldest dropped: got 5001, oldest kept
+checks: 6628 passed, 4 failed (125 themes, 5125 contrast pairs)

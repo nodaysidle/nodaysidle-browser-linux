@@ -1038,6 +1038,60 @@ void settingsFuzz() {
     });
 }
 
+// The four rules plan 07 found broken (proof/07/broken/repro.cpp), each now a check.
+void brokenRulesFixed() {
+    {
+        // A damaged tab entry before the selected one must not move the selection.
+        const Session::State s = Session::decode(R"({"version":2,"windows":[{"urls":[0,"https://a.example/","https://b.example/"],"index":1}]})", "qrc:/home.html");
+        const QString selected = s.windows.isEmpty() ? QString() : s.windows[0].urls.value(s.windows[0].index);
+        check(selected == "https://a.example/",
+              "rules R-SESSION-TAB: a damaged tab entry before the selected tab does not move the selection: got " + selected);
+        // A damaged selected entry: the next good tab is selected, not one before it.
+        const Session::State d = Session::decode(R"({"version":2,"windows":[{"urls":["https://a.example/",7,"https://c.example/"],"index":1}]})", "qrc:/home.html");
+        check(!d.windows.isEmpty() && d.windows[0].urls.value(d.windows[0].index) == "https://c.example/",
+              "rules R-SESSION-TAB: a damaged selected tab gives the selection to the next good tab");
+    }
+    {
+        const Session::State s = Session::decode(R"({"version":2,"windows":[0,{"urls":["https://a.example/"]},{"urls":["https://b.example/"]}],"active":1})", "qrc:/home.html");
+        const QString active = s.windows.value(s.active).urls.value(0);
+        check(active == "https://a.example/",
+              "rules R-SESSION-WINDOW: a damaged window entry before the active one does not move it: got " + active);
+        const Session::State e = Session::decode(R"({"version":2,"windows":[{"urls":["https://a.example/"]},{"urls":[]},{"urls":["https://b.example/"]}],"active":2})", "qrc:/home.html");
+        check(e.windows.value(e.active).urls.value(0) == "https://b.example/",
+              "rules R-SESSION-WINDOW: a window with no tabs before the active one does not move it");
+    }
+    withScratchProfile([](const QString &dataDir) {
+        const QString path = dataDir + "/settings-big.json";
+        const QByteArray head = R"({"httpsOnly":false,"x":")", tail = "\"}";
+        const qsizetype size = 4 * 1024 * 1024 + 1;
+        writeBytes(path, head + QByteArray(size - head.size() - tail.size(), 'a') + tail);
+        {
+            Preferences p(path);
+            check(p.setAside().isEmpty() && QFile::exists(path) && !p.httpsOnly(),
+                  QString("rules R-SETTINGS-BIG: a valid settings file of %1 bytes is read, not set aside (set aside: \"%2\")")
+                      .arg(size).arg(p.setAside()));
+            if (!p.setAside().isEmpty())
+                QFile::remove(dataDir + "/" + p.setAside());
+        }
+        QFile::remove(path);
+    });
+    withScratchProfile([](const QString &dataDir) {
+        QJsonArray entries;
+        for (int i = 0; i < 5001; ++i)
+            entries.append(QJsonObject{{"url", QString("https://h%1.example/").arg(i)}, {"title", "t"}, {"time", 1700000000 + i}});
+        writeBytes(dataDir + "/history.json", QJsonDocument(entries).toJson(QJsonDocument::Compact));
+        Backend b;
+        const QVariantList held = b.searchHistory("", 100000);
+        bool oldestGone = true;
+        for (const QVariant &e : held)
+            if (e.toMap().value("url").toString() == "https://h0.example/")
+                oldestGone = false;
+        check(held.size() == 5000 && oldestGone,
+              QString("rules R-HISTORY-CAP: a 5,001-entry history.json loads 5,000, the oldest dropped: got %1%2")
+                  .arg(held.size()).arg(oldestGone ? "" : ", oldest kept"));
+    });
+}
+
 }  // namespace rules07
 
 void ruleChecks(const QString &dataDir) {
@@ -1052,5 +1106,6 @@ void ruleChecks(const QString &dataDir) {
     rules07::sessionFuzz();
     rules07::historyFuzz();
     rules07::settingsFuzz();
+    rules07::brokenRulesFixed();
     check(snapshot(dataDir) == before, "rules: the rule checks leave the suite's profile as they found it");
 }

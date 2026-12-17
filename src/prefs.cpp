@@ -46,7 +46,15 @@ void Preferences::load() {
         m_readOnly = true;
         return;
     }
-    const QByteArray bytes = file.read(4 * 1024 * 1024);
+    // A valid file is read whole, so it is never cut and taken for damaged. One past any real
+    // settings size is left alone: defaults are used and it is never saved over or set aside.
+    constexpr qint64 maxSettingsBytes = 64 * 1024 * 1024;
+    if (file.size() > maxSettingsBytes) {
+        qWarning("nodaysidle: %s is over 64 MiB; defaults used and it will not be saved over", qPrintable(m_path));
+        m_readOnly = true;
+        return;
+    }
+    const QByteArray bytes = file.readAll();
     const bool readFailed = file.error() != QFileDevice::NoError;
     file.close();
     if (readFailed) {
