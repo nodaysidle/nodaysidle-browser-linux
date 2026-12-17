@@ -32,7 +32,7 @@ Planned 2026-12-17 on branch `v0.7-work` at `7776c91`. Nothing here changed code
 | 7 | 06 memory leaks | LSan on 6,348 window-less checks: 0 product leaks (1 test-code D-Bus leak, 112 B direct); browser soak not measured | zero growth per round | **done: 1,000 tabs flat (+7 KB/round); 100 windows grew +24.1 MB/round, now −1.0 MB/round (malloc_trim after a window closes); gated** | M | renderer caching looks like a leak | [06](06-find-every-memory-leak.md) |
 | 8 | 02 delete half | 23,963 lines; 30 cppcheck "unused" hits, many QML-invoked | 11,982 lines removed | **done: 75 lines (0.4%); 5 dead names and the one-window session path; not half** | M | QML calls C++ by name | [02](02-delete-half-the-code.md) |
 | 9 | 08 two models argue | not measurable (decision) | 2 ADRs (handoff protocol; extensions retry) | **Skipped: no live decision (F17 dropped, handoff settled by 04)** | S | low | [08](08-two-models-argue.md) |
-| 10 | 10 lessons into skills | 32 learnings, link check not measured | all lessons as skills | **done: see plan 10** | S | push to master needs an explicit yes | [10](10-lessons-into-skills.md) |
+| 10 | 10 lessons into skills | 32 learnings, link check not measured | all lessons as skills | **done: 1 skill (measure-and-prove, 5 references), 11 of 11 links resolve** | S | push to master needs an explicit yes | [10](10-lessons-into-skills.md) |
 
 Skipped: 08 (no decision waiting; its plan says why). 02 was a partial fit. All runs on branch `delusional/04-launcher`, 2026-12-17.
 

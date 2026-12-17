@@ -1,6 +1,6 @@
 # 10. turn everything we learned into skills and push it to main
 
-Status: planned (runs last, after the user has seen the reports)
+Status: done; 1 skill, 11 links checked, pushed with the branch on the owner's order
 Fit: good: 32 learnings and existing project skills (product-harness, trail); "push to main" needs the owner's explicit yes
 
 ## Measured baseline
@@ -32,10 +32,20 @@ S.
 
 - The skill count, the links checked and resolving, the PR link.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+```
+Prompt: turn everything we learned into skills and push it to main
+Baseline: 32 learnings; 1 tracked project skill (product-harness); lessons from runs 01-09 in no skill
+After:    1 new skill, .claude/skills/measure-and-prove (SKILL.md plus 5 references: gates,
+          old code, seat, memory, review); 11 relative links, 11 resolve; frontmatter has name
+          and description; no private path, address or key (grep)
+Target:   every lesson in a skill. Real gain: the lessons of runs 01-09 that change how the
+          next change is measured or proven, each with the failure behind it.
+Why the gap: lessons already in a trail learning or AGENTS.md (sandbox on, no new dependency,
+          seat only) are linked, not copied.
+Reviewed by: not reviewed by another model (docs only, written last)
+Tests added: none (no code); the link check is the proof
+```
+
+- Push: the owner approved pushing the branch and master in advance on 2026-12-17.
