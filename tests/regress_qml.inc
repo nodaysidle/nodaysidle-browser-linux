@@ -582,7 +582,6 @@ void regressHintsChecks() {
                  "  H().start({ mode: mode });"
                  "  var cover = __el('div', {}, null, [0, 0, 400, 40]); cover.z = 10;"
                  "  results[mode] = pick('a');"
-                 "  H().clickPending();"
                  "  cover.remove();"
                  "});"
                  "function refused(r) { return r.status === 'refused' && r.reason === 'covered'; }");

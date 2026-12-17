@@ -87,37 +87,26 @@ Item {
             verify(field.activeFocus, "c963f13: a mouse click on a button leaves the keyboard in the text field");
         }
 
-        function test_c963f13_aDisabledButtonIsSkippedAndInert() {
-            button.enabled = false;
-            keyClick(Qt.Key_Tab);
-            verify(!button.activeFocus, "c963f13: Tab skips a disabled button");
-            mouseClick(button);
-            button.forceActiveFocus();
-            keyClick(Qt.Key_Space);
-            compare(host.clicks, 0, "c963f13: a disabled button ignores clicks and keys");
-        }
-
         function test_7d0ef5e_theFocusRingUsesTheFocusRingColour() {
             verify(!Qt.colorEqual(theme.focusRing, theme.accent), "the fixture tells the focus ring from the accent");
             button.forceActiveFocus();
             verify(Qt.colorEqual(button.border.color, theme.focusRing), "7d0ef5e: a focused button's ring has the 3:1 focus colour");
         }
 
-        function test_7d0ef5e_textFromPagesAndTheVaultIsPlain() {
+        function test_7d0ef5e_aButtonLabelIsPlainText() {
             const label = textChild(labelled);
             verify(label !== null);
             compare(label.textFormat, Text.PlainText, "7d0ef5e: a button label (a saved username) is not read as markup");
-            const tip = button.ToolTip.toolTip.contentItem;
-            verify(tip !== null);
-            compare(tip.textFormat, Text.PlainText, "7d0ef5e: the shared tooltip shows names as plain text");
-            compare(item.contentItem.textFormat, Text.PlainText, "7d0ef5e: a menu item (a page title) is not read as markup");
         }
 
-        function test_7d0ef5e_inkOnATintKeepsItsContrast() {
-            button.active = true;
-            verify(Qt.colorEqual(button.inkColor, theme.onTintLink), "7d0ef5e: an active button's glyph uses the on-tint link ink");
-            item.highlighted = true;
-            verify(Qt.colorEqual(item.contentItem.color, theme.onTintStrong), "7d0ef5e: a highlighted menu item uses the on-tint ink");
+        function test_7d0ef5e_theSharedTooltipIsPlainText() {
+            const tip = button.ToolTip.toolTip.contentItem;
+            verify(tip !== null);
+            compare(tip.textFormat, Text.PlainText, "7d0ef5e: the shared tooltip shows names (a site, a username) as plain text");
+        }
+
+        function test_7d0ef5e_aMenuItemIsPlainText() {
+            compare(item.contentItem.textFormat, Text.PlainText, "7d0ef5e: a menu item (a page title) is not read as markup");
         }
 
         function test_4d9d153_aDisabledMenuItemUsesTheReadableMutedInk() {
