@@ -1,0 +1,3 @@
+FAIL a23b2ab: history.json is replaced whole (rename), not rewritten in place
+FAIL a23b2ab: bookmarks.json is replaced whole (rename), not rewritten in place
+checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)

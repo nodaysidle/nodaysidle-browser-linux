@@ -1,0 +1,3 @@
+FAIL 48c5c52: a set -x key in secrets.fish is read
+FAIL 48c5c52: a set -Ux key in secrets.fish is read
+checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)

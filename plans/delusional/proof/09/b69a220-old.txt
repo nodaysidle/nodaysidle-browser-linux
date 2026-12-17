@@ -1,0 +1,2 @@
+FAIL b69a220: 2000 isBookmarked lookups in 5000 bookmarks take 6225 ms, need < 250
+checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)

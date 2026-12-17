@@ -1,0 +1,2 @@
+FAIL 7925183: hyprctl ran 3 times in 2.3 s, once is right
+checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)

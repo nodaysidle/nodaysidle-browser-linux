@@ -1,0 +1,2 @@
+FAIL 42a170d: the open tabs and the current one come back at the next start
+checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)

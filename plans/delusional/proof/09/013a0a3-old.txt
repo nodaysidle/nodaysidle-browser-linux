@@ -1,0 +1,2 @@
+FAIL 013a0a3: a view without an input item says noinput, not refused: got "refused", want "noinput"
+checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)

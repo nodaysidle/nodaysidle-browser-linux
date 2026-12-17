@@ -1,0 +1,3 @@
+FAIL 4d9d153: colors.toml at a theme package's top level is read: got "#090A0C", want "#123456"
+FAIL 4d9d153: lighter_bg names the surface: got "#1c1d1f", want "#234567"
+checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)

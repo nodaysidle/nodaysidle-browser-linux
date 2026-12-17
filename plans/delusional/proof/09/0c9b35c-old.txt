@@ -1,0 +1,3 @@
+FAIL 0c9b35c: undoRemoveBookmark puts the bookmark back
+FAIL 0c9b35c: the restored bookmark is saved
+checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)

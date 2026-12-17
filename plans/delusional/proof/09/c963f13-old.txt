@@ -1,0 +1,11 @@
+FAIL c963f13: an empty quoted key followed by a comment is no key
+FAIL c963f13: a comment line in fish_variables is not a key
+FAIL c963f13: a starred google.com survives the next start
+FAIL c963f13: the data folder is 0700 after a save
+FAIL c963f13: "3.14" is searched, not opened: https://3.14
+FAIL c963f13: "v1.2" is searched, not opened: https://v1.2
+FAIL c963f13: "foo..bar" is searched, not opened: https://foo..bar
+FAIL c963f13: a failed vault write is rolled back (saved=0, entries=1)
+FAIL c963f13: a CSV over 20 MiB is refused: Imported 1 password (676500 already saved or skipped).
+FAIL c963f13: a #8a8a8a background without a mode line is a light theme
+checks: 6407 passed, 13 failed (125 themes, 5125 contrast pairs)
