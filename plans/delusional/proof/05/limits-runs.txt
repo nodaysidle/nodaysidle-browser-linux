@@ -1,0 +1,48 @@
+Five runs on the clean tree (NDS_BENCH_SUGGEST=1 NDS_BENCH_HISTORY=1 NDS_BENCH_SWAP=1), load average after each run shown.
+The fixture line printed a different hash in these runs: it hashed history.json, whose visit times change per run.
+It now hashes the addresses, titles and keystrokes, and is the same on every run (42e99b9a179d).
+bench-suggest: fixture beb7d858da63, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 103 us  p95 1329 us  p99 1510 us  max 3485 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 84 us  p95 273 us
+bench-swap: GUI-thread swap 9 us; slowest request during the swap 60 us; freeing a 300,000-domain set where it is dropped 46040 us
+checks: 6532 passed, 0 failed (125 themes, 5125 contrast pairs)
+3.94 5.46 8.05 3/2535 2285787
+---
+bench-suggest: fixture d8b05eb519db, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 101 us  p95 1301 us  p99 1456 us  max 3505 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 104 us  p95 195 us
+bench-swap: GUI-thread swap 7 us; slowest request during the swap 33 us; freeing a 300,000-domain set where it is dropped 46312 us
+checks: 6532 passed, 0 failed (125 themes, 5125 contrast pairs)
+2.91 5.10 7.86 2/2532 2286912
+---
+bench-suggest: fixture 78c6744da537, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 106 us  p95 1307 us  p99 1458 us  max 3508 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 76 us  p95 145 us
+bench-swap: GUI-thread swap 10 us; slowest request during the swap 40 us; freeing a 300,000-domain set where it is dropped 40446 us
+checks: 6532 passed, 0 failed (125 themes, 5125 contrast pairs)
+2.41 4.80 7.69 1/2502 2288058
+---
+bench-suggest: fixture 129e97a2f17f, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 101 us  p95 1303 us  p99 1466 us  max 4165 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 86 us  p95 170 us
+bench-swap: GUI-thread swap 9 us; slowest request during the swap 33 us; freeing a 300,000-domain set where it is dropped 38770 us
+checks: 6532 passed, 0 failed (125 themes, 5125 contrast pairs)
+2.22 4.60 7.56 1/2492 2289188
+---
+bench-suggest: fixture b0df8651d6d4, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 101 us  p95 1303 us  p99 1449 us  max 3387 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 76 us  p95 110 us
+bench-swap: GUI-thread swap 9 us; slowest request during the swap 130 us; freeing a 300,000-domain set where it is dropped 40840 us
+checks: 6532 passed, 0 failed (125 themes, 5125 contrast pairs)
+2.24 4.41 7.42 2/2496 2290208
+
+Gate runs (NDS_PERF_GATE=1) with the limits set:
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 103 us  p95 1309 us  p99 1462 us  max 3977 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 124 us  p95 191 us
+checks: 6535 passed, 0 failed (125 themes, 5125 contrast pairs)
+---
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 102 us  p95 1307 us  p99 1481 us  max 3455 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 96 us  p95 185 us
+checks: 6535 passed, 0 failed (125 themes, 5125 contrast pairs)

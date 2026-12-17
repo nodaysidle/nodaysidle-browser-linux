@@ -1,0 +1,7 @@
+Seeded fault: a 300 us sleep at the top of Backend::recordVisit() (scratch copy).
+Command: NDS_PERF_GATE=1 QT_QPA_PLATFORM=offscreen ./nds-checks
+FAIL perf: history save GUI-thread median 471 us, limit 250 us
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 102 us  p95 1299 us  p99 1457 us  max 3543 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 471 us  p95 567 us
+checks: 6534 passed, 1 failed (125 themes, 5125 contrast pairs)

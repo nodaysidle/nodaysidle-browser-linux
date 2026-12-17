@@ -1,0 +1,17 @@
+Command: bash scripts/validate.sh --perf (clean tree)
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 103 us  p95 1304 us  p99 1458 us  max 3461 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 79 us  p95 139 us
+checks: 6535 passed, 0 failed (125 themes, 5125 contrast pairs)
+Totals: 52 passed, 0 failed, 0 skipped, 0 blacklisted, 244ms
+perf handoff: median_us=10166 min_us=8661 max_us=12496 arrived=20/20
+perf: all gates passed
+
+Seeded fault: the launcher sleeps 30 ms at the top of main() (scratch build), passed as the client:
+Command: NDS_PERF_CLIENT=<scratch>/nodaysidle-browser bash scripts/validate.sh --perf
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 83 us  p95 162 us
+checks: 6535 passed, 0 failed (125 themes, 5125 contrast pairs)
+Totals: 52 passed, 0 failed, 0 skipped, 0 blacklisted, 261ms
+perf handoff: median_us=41124 min_us=36078 max_us=44840 arrived=20/20
+perf handoff: FAIL (limit: median under 25000 us, 20/20 arrived)
+exit=1

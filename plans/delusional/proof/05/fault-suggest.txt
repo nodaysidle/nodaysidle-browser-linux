@@ -1,0 +1,7 @@
+Seeded fault: a 300 us sleep at the top of Backend::suggest() (scratch copy).
+Command: NDS_PERF_GATE=1 QT_QPA_PLATFORM=offscreen ./nds-checks
+FAIL perf: suggest() median 461 us, limit 250 us
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 461 us  p95 1669 us  p99 1909 us  max 4103 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 104 us  p95 176 us
+checks: 6534 passed, 1 failed (125 themes, 5125 contrast pairs)

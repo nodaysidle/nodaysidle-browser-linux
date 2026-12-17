@@ -1,0 +1,8 @@
+Command: NDS_UI_SEAT=<seat> scripts/measure-idle-net.sh <build>/nodaysidle-browser-app <dir> 15
+Clean (a blank local page, fresh profile, 15 s idle):
+browser_pids=15 remote_sockets=0
+Seeded fault (the start page is http://192.0.2.1/, a TEST-NET address that never answers), to prove ss sees the
+engine's sockets in the browser's process session:
+tcp SYN-SENT 192.0.2.1:80
+tcp SYN-SENT 192.0.2.1:80
+browser_pids=15 remote_sockets=2
