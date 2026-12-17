@@ -1,3 +1,6 @@
+FAIL searched, not opened: view-source:https://a.com -> https://view-source:https://a.com
+FAIL other internal pages are searched, not opened
+FAIL a forwarded relative path is searched, not resolved in the receiver's working directory
 FAIL c963f13: an empty quoted key followed by a comment is no key
 FAIL c963f13: a comment line in fish_variables is not a key
 FAIL c963f13: a starred google.com survives the next start

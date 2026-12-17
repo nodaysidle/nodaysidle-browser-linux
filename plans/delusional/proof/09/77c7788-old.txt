@@ -1,0 +1,5 @@
+FAIL plain http remote host refused
+FAIL plain http non-loopback IPv6 refused
+FAIL no password fill over non-loopback http: got "(function (origin, user, pass) { if (location.origin === origin) __ndFill(user, pass); }).apply(null, ["http://plain.example","pat","plainPw1"])", want ""
+FAIL no password fill by id over non-loopback http: got "(function (origin, user, pass) { if (location.origin === origin) __ndFill(user, pass); }).apply(null, ["http://plain.example","pat","plainPw1"])", want ""
+checks: 6416 passed, 4 failed (125 themes, 5125 contrast pairs)

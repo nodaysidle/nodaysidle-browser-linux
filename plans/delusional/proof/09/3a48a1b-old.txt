@@ -1,3 +1,4 @@
+FAIL corrupt history kept aside, found 0
 FAIL 3a48a1b: a damaged bookmarks.json is kept as bookmarks.json.corrupt-*
 FAIL 3a48a1b: a damaged Chromium Bookmarks file is reported as unreadable: Imported from Chromium: 0 bookmarks, 0 history entries.
 FAIL 3a48a1b: a v10 password that is not UTF-8 counts as not decrypted: Imported from Chromium: 0 bookmarks, 0 history entries, 2 passwords.
