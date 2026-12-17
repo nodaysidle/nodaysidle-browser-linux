@@ -76,7 +76,7 @@ if [ "$perf" = 1 ]; then
         echo "perf idle network: FAIL (a socket to a remote address while idle)" >&2
         exit 1
     fi
-    # Memory: 60 windows opened and closed give back what they took (heap trim, plan 06).
+    # Memory: 80 windows opened and closed give back what they took (heap trim, plan 06).
     tests/window-soak.sh "$BUILD_DIR/nodaysidle-browser-app" "${NDS_PERF_CLIENT:-$BUILD_DIR/nodaysidle-browser}" "$BUILD_DIR/perf-soak"
     echo "perf: all gates passed"
 fi

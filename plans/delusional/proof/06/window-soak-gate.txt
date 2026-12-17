@@ -1,10 +1,16 @@
-tests/window-soak.sh <app> <client> <dir>  (12 rounds x 5 windows, private seat, 2026-12-17)
+tests/window-soak.sh <app> <client> <dir>  (16 rounds x 5 windows, private seat, 2026-12-17)
+Median browser RSS of rounds 14-16 against rounds 6-8 (after warm-up); limit 60 MB.
+The two runs below ran at the same time on two seats.
 
-Old code (HEAD f5db854, no heap trim), built from git archive into a scratch dir:
-window soak: rounds 4-6 975616 KB, rounds 10-12 1293584 KB, growth 317968 KB
-window soak: FAIL (limit: 100000 KB growth)
+Old code (f5db854, no heap trim), built from git archive into a scratch dir:
+window soak: rounds 6-8 1051304 KB, rounds 14-16 1371700 KB, growth 320396 KB
+window soak: FAIL (limit: 60000 KB growth)
 exit 1
 
 New code (heap trim in src/windows.cpp), validate build:
-window soak: rounds 4-6 517152 KB, rounds 10-12 574604 KB, growth 57452 KB
+window soak: rounds 6-8 579624 KB, rounds 14-16 587596 KB, growth 7972 KB
 exit 0
+
+First version of the gate (12 rounds, rounds 10-12 against 4-6, limit 100 MB), before the
+Gemini review pointed out that rounds 4-6 are still warm-up: old growth 317,968 KB FAIL,
+new 57,452 KB pass.

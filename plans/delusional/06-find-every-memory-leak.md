@@ -63,14 +63,17 @@ heap grew 245 -> 858 MB in 4 rounds, held resident because live blocks sit above
 (glibc only, no new dependency). The remaining 197 MB is warm-up in the first 6 rounds; the in-use
 heap still creeps about 0.4 MB per window (QML and Qt internals, not traced further).
 
-Test that fails on the old code: `tests/window-soak.sh` (in `validate.sh --perf`), 12 rounds x 5
-windows, fails when the median RSS of rounds 10-12 is over 100 MB above that of rounds 4-6. Old code:
-growth 317,968 KB, FAIL. New code: 57,452 KB, pass (`proof/06/window-soak-gate.txt`).
+Test that fails on the old code: `tests/window-soak.sh` (in `validate.sh --perf`), 16 rounds x 5
+windows, fails when the median RSS of rounds 14-16 is over 60 MB above that of rounds 6-8. Old code:
+growth 320,396 KB, FAIL. New code: 7,972 KB, pass (`proof/06/window-soak-gate.txt`).
 
 - After value: tabs +0.7 KB per tab; windows flat after round 6 (was +4.8 MB per window, rounds 10-20).
 - Real gain vs target: zero growth after warm-up for tabs and windows, met on this seat. Total growth
   over 100 windows 1,189 -> 197 MB, about 6x less. DevTools windows, the private window and list
   reload: not measured.
 - Why the gap: the DevTools and private-window soaks need their own close paths; not built in this run.
-- Review findings closed: see the plan 06 review below.
+- Review findings closed: 1 of 1. Gemini (opencode, google/gemini-pro-latest) found the first gate
+  compared against rounds 4-6, still warm-up, with too wide a limit for the gap; the gate now
+  compares rounds 14-16 with 6-8 at 60 MB. It found nothing wrong in the trim, the round ranges, the
+  median, the sway window selection or the plan's numbers.
 - Follow-ups: DevTools / private window / list-reload soaks; an ASan/LSan opt-in in validate.sh.
