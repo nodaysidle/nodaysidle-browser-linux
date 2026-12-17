@@ -2447,38 +2447,6 @@ void historySearchEquivalenceChecks(const QString &dataDir) {
                                    "changes, %3 differ").arg(compared).arg(mutations).arg(mismatches));
     check(compared >= 2000, QString("at least 2,000 queries were compared, got %1").arg(compared));
 
-    // C03 benchmark (opt-in, bench-suggest.out): 1,000 address-bar keystrokes over the 5,000-entry
-    // history, the new suggest() and the v0.6.0 reference measured the same way.
-    if (qEnvironmentVariableIsSet("NDS_BENCH_SUGGEST")) {
-        QStringList keys;
-        while (keys.size() < 1000) {
-            // Type a substring of an entry one character at a time: substrings (not just URL
-            // prefixes) are the case v0.6.0's full scan pays for, and the realistic address-bar edit.
-            const QString typed = slice(pool.at(int(rng.bounded(quint32(pool.size())))));
-            for (int n = 1; n <= typed.size() && keys.size() < 1000; ++n)
-                keys << typed.left(n);
-        }
-        const auto run = [&](const char *label, const std::function<void(const QString &)> &fn) {
-            QList<qint64> us;
-            us.reserve(keys.size());
-            for (const QString &q : keys) {
-                QElapsedTimer t;
-                t.start();
-                fn(q);
-                us << t.nsecsElapsed() / 1000;
-            }
-            std::sort(us.begin(), us.end());
-            const auto at = [&](double p) { return us.at(qBound(0, int(p * us.size()), int(us.size()) - 1)); };
-            std::printf("bench-suggest: %-22s n=%lld  median %lld us  p95 %lld us  p99 %lld us  max %lld us\n",
-                        label, static_cast<long long>(us.size()), static_cast<long long>(at(0.5)),
-                        static_cast<long long>(at(0.95)), static_cast<long long>(at(0.99)),
-                        static_cast<long long>(us.last()));
-        };
-        std::printf("bench-suggest: history entries %lld\n", static_cast<long long>(reference.size()));
-        run("new suggest()", [&](const QString &q) { b.suggest(q, 8); });
-        run("v0.6.0 suggest()", [&](const QString &q) { referenceSuggest(refMarks, reference, q, 8); });
-    }
-
     b.clearHistory();
     b.flushHistory();
     for (const char *name : {"history.json", "bookmarks.json", ".bookmarks_unseeded"})
@@ -2635,58 +2603,6 @@ void historyWriteChecks(const QString &dataDir) {
     }
     reset();
 
-    // C06 benchmark (opt-in, bench-history.out): the GUI-thread cost of a visit-triggered save at
-    // 5,000 entries, with the v0.6.0 synchronous "convert, serialise, write" measured beside it.
-    if (qEnvironmentVariableIsSet("NDS_BENCH_HISTORY")) {
-        Backend b;
-        for (int i = 0; i < 5000; ++i)
-            b.recordVisit(QString("https://h%1.example/%2").arg(i).arg(i % 123), QString("Page %1").arg(i));
-        b.flushHistory();
-        const auto median = [](QList<qint64> v) {
-            std::sort(v.begin(), v.end());
-            return v.isEmpty() ? qint64(0) : v.at(v.size() / 2);
-        };
-        // New path: the GUI-thread part of a visit plus starting the async write.
-        QList<qint64> guiUs;
-        for (int i = 0; i < 100; ++i) {
-            QElapsedTimer t;
-            t.start();
-            b.recordVisit(QString("https://hv%1.example/").arg(i), "V");
-            b.saveHistoryAsync();
-            guiUs << t.nsecsElapsed() / 1000;
-            // Let the write run AND deliver its finished() event (a posted event), so the next
-            // sample starts a real write instead of the "already in flight, queue it" fast path.
-            QThreadPool::globalInstance()->waitForDone();
-            QCoreApplication::processEvents();
-        }
-        b.flushHistory();
-        // v0.6.0 shape: convert the whole list, serialise, write synchronously on this thread.
-        const QVariantList rows = historyFromFile(dataDir);
-        QList<qint64> refUs;
-        const QString refPath = dataDir + "/bench-ref-history.json";
-        for (int i = 0; i < 100; ++i) {
-            QElapsedTimer t;
-            t.start();
-            QJsonArray arr;
-            for (const QVariant &e : rows)
-                arr.append(QJsonObject::fromVariantMap(e.toMap()));
-            const QByteArray bytes = QJsonDocument(arr).toJson(QJsonDocument::Compact);
-            QFile f(refPath);
-            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                f.write(bytes);
-                f.close();
-            }
-            refUs << t.nsecsElapsed() / 1000;
-        }
-        QFile::remove(refPath);
-        std::printf("bench-history: entries %lld\n", static_cast<long long>(rows.size()));
-        std::printf("bench-history: new recordVisit+saveHistoryAsync (GUI thread)  median %lld us\n",
-                    static_cast<long long>(median(guiUs)));
-        std::printf("bench-history: v0.6.0 convert+serialise+write (GUI thread)     median %lld us\n",
-                    static_cast<long long>(median(refUs)));
-        QFile::remove(dataDir + "/history.json");
-        reset();
-    }
 }
 
 // --- History Undo goes back more than one clear (F11) -----------------------------------------
@@ -4287,6 +4203,7 @@ void sessionChecks() {
 }
 
 #include "regress_cpp.inc"
+#include "perf.inc"
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -4312,6 +4229,7 @@ int main(int argc, char **argv) {
     if (failures)
         return 1;
     QDir().mkpath(dataDir);
+    perfBenches(dataDir);  // first, so its fixture does not depend on what other checks leave
 
     const QString fixtures = QString::fromUtf8(NDS_TESTS_DIR) + "/themes";
 
