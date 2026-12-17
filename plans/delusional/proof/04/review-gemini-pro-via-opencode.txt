@@ -1,0 +1,66 @@
+[0m
+> build · gemini-pro-latest
+[0m→ [0mRead REVIEW_INPUT.txt 
+> build · gemini-pro-latest
+[0m→ [0mRead REVIEW_INPUT.txt [90m[limit=2000, offset=995][0m
+> build · gemini-pro-latest
+1. **Bug**: `lineFor` fails to make bare filenames absolute if they exist in `cwd`.
+   - **Severity**: bug
+   - **File:Line**: `src/handoff.cpp:553` (inside `Handoff::lineFor`)
+   - **Scenario**: If a user runs `nodaysidle-browser index.html` and `index.html` exists in the current directory, `trimmed` does not start with `./`, `../`, or `~/`. `path` remains empty, and the function returns the bare string `"index.html"`. The running window receives this and evaluates it in its own working directory (or treats it as a search query), failing to open the local file. The old client correctly resolved this via `QFileInfo(input).exists()`.
+   - **Suggested fix**: Treat any path that doesn't start with `/` or `~/` as relative to `cwd`. For example:
+     ```cpp
+     std::string path;
+     if (startsWith(trimmed, "/"))
+         path = trimmed;
+     else if (startsWith(trimmed, "~/") && !home.empty())
+         path = home + trimmed.substr(1);
+     else if (!cwd.empty()) {
+         if (startsWith(trimmed, "./"))
+             path = cwd + trimmed.substr(1);
+         else
+             path = cwd + "/" + trimmed;
+     }
+     if (!path.empty() && exists(path))
+         return path;
+     ```
+
+2. **Risk**: `argc == 0` causes undefined behavior in iterator range and `appArgv` construction.
+   - **Severity**: risk
+   - **File:Line**: `src/launcher.cpp:862` and `src/launcher.cpp:895`
+   - **Scenario**: If the launcher is invoked via `execve` with an empty `argv` array (`argc == 0`), `argv + 1` evaluates to an out-of-bounds pointer. The constructor `std::vector<std::string>(argv + 1, argv + argc)` results in `first > last`, invoking undefined behavior. Additionally, when constructing `appArgv`, `appArgv[0] = const_cast<char *>(app.c_str());` will overwrite the `nullptr` terminator appended just prior, causing `execv` to read past the end of the array.
+   - **Suggested fix**: Guard the construction against `argc == 0`:
+     ```cpp
+     std::vector<std::string> args;
+     if (argc > 1)
+         args.assign(argv + 1, argv + argc);
+     const Handoff::Options options = Handoff::parse(args);
+     ```
+     And for `appArgv`:
+     ```cpp
+     std::vector<char *> appArgv;
+     if (argc > 0)
+         appArgv.assign(argv, argv + argc);
+     else
+         appArgv.push_back(const_cast<char *>("nodaysidle-browser"));
+     appArgv.push_back(nullptr);
+     appArgv[0] = const_cast<char *>(app.c_str());
+     ```
+
+3. **Measurement validation (Latency & Floor)**:
+   - **Severity**: fine
+   - **Analysis**: The comparison is perfectly fair. The 7.8 ms floor represents the constant overhead of the bash script's `env` and `prlimit` wrapper. This constant overhead applies equally to both runs. Subtracting the floor shows the true execution time dropped from ~113.2 ms (Qt app) to ~1.9 ms (libc launcher), which fully supports the claim of a ~2 ms handoff. `arrived=0/20` for the floor is expected since a `/bin/true`-like binary hands nothing over.
+
+4. **Test Gap**: `handoffChecks` misses bare relative filenames.
+   - **Severity**: bug
+   - **File:Line**: `tests/checks.cpp:1002`
+   - **Scenario**: The `QStringList` of inputs includes `"./x.html"` and `"../page.html"`, but lacks a bare relative filename that exists in the test's `cwd` (such as `"x.html"`). This blind spot allows Finding 1 to pass the test suite, as the suite never tests if a bare file string is correctly converted to an absolute path.
+   - **Suggested fix**: Add `"x.html"` (which the test creates in the current directory) to the `QStringList` of inputs.
+
+5. **Security**: Socket trust, credential checks, and `execv` targets.
+   - **Severity**: fine
+   - **Analysis**: The security posture is robust. Checking the `XDG_RUNTIME_DIR` ownership and `0700` permissions prevents writing to malicious sockets. Crucially, the `SO_PEERCRED` check in `Handoff::send` completely neutralizes Time-Of-Check to Time-Of-Use (TOCTOU) races: even if an attacker replaces the directory after the `stat` check but before `connect`, the peer UID check will reject the listener. Resolving the `execv` target relative to `/proc/self/exe` is also the safest way to locate the sibling application.
+
+6. **Packaging and Build**: `.pro` target, `PKGBUILD`, and `install-desktop.sh`.
+   - **Severity**: fine
+   - **Analysis**: The build correctly uses `$(LFLAGS)` for the custom `launcher` target to ensure system-level hardening flags (like `RELRO` and `BIND_NOW`) from `makepkg` are applied. The `install-desktop.sh` and `PKGBUILD` scripts correctly place the real application in `lib/nodaysidle-browser` and the launcher in `bin`, matching the launcher's relative path logic.

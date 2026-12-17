@@ -1,0 +1,24 @@
+Plan 04 B proof. Machine: this Omarchy box, 2026-12-17. Seat: scripts/ui-seat.sh (NDS_UI_SEAT=nds-d04).
+Command (same before and after): NDS_UI_SEAT=nds-d04 scripts/measure-handoff.sh <owner> <client> <dir> 20
+Before = 7776c91 build (owner and client the same full binary). After = 89d7400 build (launcher, execs app for the owner).
+
+before (old owner, old client):   median_us=121040 min_us=113892 max_us=128661 arrived=20/20
+after  (new owner, new launcher): median_us=9683 min_us=6019 max_us=11905 arrived=20/20
+floor  (new owner, /bin-true-like trivial C binary as client, nothing handed over): median_us=7832 min_us=4774 max_us=9648 arrived=0/20
+Earlier 10-run passes (date-based timing, floor ~11 ms): old median_us=121048 min_us=117043 max_us=127625 arrived=10/10; new median_us=12486 min_us=9272 max_us=14182 arrived=10/10; old owner+new client median_us=11714 min_us=8334 max_us=14683 arrived=10/10; new owner+old client median_us=120766 min_us=115164 max_us=197485 arrived=10/10
+Prototype comparison (10 runs, date-based timing): libc-only median_us=13434 min_us=8679 max_us=15297 arrived=10/10; QtCore median_us=15856 min_us=11582 max_us=22057 arrived=10/10; floor median_us=10849 min_us=7111 max_us=12320 arrived=0/10
+
+--version of the old binary (exits before any Qt call), 10 runs sorted: 93497 93767 93946 94496 94727 95996 96538 97229 97280 112937
+--help, 10 runs, middle two (us): old 93893 94349 ; new 3479 4281
+First-launch cost of the extra exec, 20 runs median: fake app direct direct median_us=4196 ; launcher -> fake app launcher median_us=4752
+ld.so statistics for old --version: 26,004,680 cycles in the dynamic loader, 55,463 relocations, 234 ldd lines.
+
+Wayland app_id of a window started through the launcher (swaymsg -t get_tree on the seat): com.nodaysidle.Browser; /proc/<pid>/exe = nodaysidle-browser-app; PID is the one ui-browser.sh printed (exec).
+
+Fails on old code:
+- tests/launcher.sh <7776c91 build>: launcher: links Qt, so every launch loads it: libcrypto.so.4 libQt6QuickControls2.so.6 libQt6WebEngineQuick.so.6 libQt6WebEngineCore.so.6 libQt6Quick.so.6 libQt... [exit 1]
+- Mutation 1 (lineFor never makes ./ ../ ~/ absolute): checks.cpp handoffChecks reports 6+ FAIL ("the window opens the same address ...").
+- Mutation 2 (new-window line sent to a v0.6.0 window): checks: 6410 passed, 2 failed (125 themes, 5125 contrast pairs)
+Restored: checks: 6412 passed, 0 failed (125 themes, 5125 contrast pairs)
+
+Package (makepkg build only, not installed): usr/bin/nodaysidle-browser 34,904 bytes (NEEDED libstdc++, libgcc_s, libc; BIND_NOW, NOW PIE after 305c0ab); usr/lib/nodaysidle-browser/nodaysidle-browser-app.

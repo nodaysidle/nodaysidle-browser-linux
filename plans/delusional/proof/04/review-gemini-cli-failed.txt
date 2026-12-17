@@ -1,0 +1,5 @@
+gemini 0.74.0 --skip-trust --approval-mode plan -p <review prompt> < bundle (skill-conflict warnings removed):
+The 'metricReader' option is deprecated. Please use 'metricReaders' instead.
+An unexpected critical error occurred: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google
+
+If you are using a Google Cloud or Enterprise account, ensure the GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID environment variable is set to your Google Cloud Project ID. See https://geminicli.com/docs/get-started/authentication/#set-gcp
