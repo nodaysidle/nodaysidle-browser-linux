@@ -48,7 +48,7 @@ RESOURCES += src/resources.qrc
 launcher.target = nodaysidle-browser
 launcher.depends = $$PWD/src/launcher.cpp $$PWD/src/handoff.cpp $$PWD/src/handoff.h
 launcher.commands = $(CXX) -std=c++17 $$QMAKE_CXXFLAGS_RELEASE $$QMAKE_CXXFLAGS -Wall -Wextra -o $$launcher.target \
-    $$PWD/src/launcher.cpp $$PWD/src/handoff.cpp $$QMAKE_LFLAGS
+    $$PWD/src/launcher.cpp $$PWD/src/handoff.cpp $(LFLAGS)
 QMAKE_EXTRA_TARGETS += launcher
 PRE_TARGETDEPS += nodaysidle-browser
 QMAKE_CLEAN += nodaysidle-browser
