@@ -4233,6 +4233,7 @@ void sessionChecks() {
     check(Launch::usage().contains("--new-window"), "F15 --new-window documented in usage");
 }
 
+#include "regress_cpp.inc"
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -4290,6 +4291,7 @@ int main(int argc, char **argv) {
     listUpdaterChecks(dataDir);
     notifierChecks(scratch.path(), ownerBus);
     sessionChecks();
+    regressionCppChecks(dataDir);
     if (!qEnvironmentVariableIsEmpty("NDS_BENCH_ADBLOCK"))
         adblockBench(qEnvironmentVariable("NDS_BENCH_ADBLOCK"));
 
