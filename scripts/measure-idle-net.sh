@@ -12,6 +12,8 @@
 # Exits 1, without that line, when the browser is gone before the end: a browser that crashed
 # holds no socket, and that is not a pass.
 set -uo pipefail
+unset LC_ALL
+export LC_NUMERIC=C
 here="$(cd "$(dirname "$0")" && pwd)"
 app="$(realpath "$1")"; dir="$2"; secs="$3"
 rm -rf "$dir"; mkdir -p "$dir"; dir="$(realpath "$dir")"
@@ -19,7 +21,20 @@ page="${4:-$dir/idle.html}"
 echo '<title>idle</title>' > "$dir/idle.html"
 "$here/ui-browser.sh" "$app" "$dir" "$page" > "$dir/owner.env" || exit 1
 pid=$(sed -n 's/^BROWSER_PID=//p' "$dir/owner.env")
-trap 'kill "$pid" 2>/dev/null' EXIT
+stop_browser() {
+    [ -n "${pid:-}" ] || return 0
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 50); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+    for _ in $(seq 20); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+}
+trap stop_browser EXIT
 sid="$(ps -o sid= -p "$pid" | tr -d ' ')"
 [ -n "$sid" ] || { echo "measure-idle-net: the browser exited at start; see $dir/app.log" >&2; exit 1; }
 
@@ -30,8 +45,8 @@ maxpids=0
 end=$((SECONDS + secs))
 while [ "$SECONDS" -lt "$end" ]; do
     alive "$pid" || { echo "measure-idle-net: the browser exited during the wait; see $dir/app.log" >&2; exit 1; }
-    pids="$pid $(pgrep -d ' ' -s "$sid" || true)"
-    n=$(echo $pids | wc -w); [ "$n" -gt "$maxpids" ] && maxpids=$n
+    pids="$(printf '%s\n' "$pid" $(pgrep -s "$sid" || true) | awk 'NF && !seen[$1]++')"
+    n=$(printf '%s\n' "$pids" | wc -l); [ "$n" -gt "$maxpids" ] && maxpids=$n
     pat="$(printf 'pid=%s,|' $pids | sed 's/|$//')"
     ss -tunapH 2>/dev/null | grep -E "$pat" | grep -v LISTEN | awk '{print $1, $2, $5, $6}' >> "$dir/seen.txt"
     samples=$((samples + 1))

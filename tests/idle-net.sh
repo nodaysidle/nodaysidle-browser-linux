@@ -10,7 +10,10 @@ export NDS_UI_SEAT=nds-idle-net-test
 "$ROOT/scripts/ui-seat.sh" start >/dev/null || { echo "idle-net: no seat" >&2; exit 1; }
 server=""
 cleanup() {
-    [ -n "$server" ] && kill "$server" 2>/dev/null
+    if [ -n "$server" ]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
     "$ROOT/scripts/ui-seat.sh" stop >/dev/null 2>&1
     rm -rf "$work"
 }
@@ -59,16 +62,28 @@ ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); pr
 if [ -z "$ip" ]; then
     echo "skip a short connection: no address other than loopback"
 else
-    port=$((20000 + RANDOM % 20000))
-    python3 - "$ip" "$port" <<'EOF' &
-import socket, sys, time
+    python3 - "$ip" "$work/srv.port" <<'EOF' &
+import os, socket, sys, time
 srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind((sys.argv[1], int(sys.argv[2]))); srv.listen(4)
+srv.bind((sys.argv[1], 0)); srv.listen(4)
+tmp = sys.argv[2] + ".tmp"
+with open(tmp, "w") as f:
+    f.write(str(srv.getsockname()[1]))
+os.replace(tmp, sys.argv[2])
 while True:
     c, _ = srv.accept(); time.sleep(1); c.close()
 EOF
     server=$!
-    cat > "$work/short" <<EOF
+    for _ in $(seq 50); do
+        [ -s "$work/srv.port" ] && break
+        kill -0 "$server" 2>/dev/null || break
+        sleep 0.1
+    done
+    if [ ! -s "$work/srv.port" ]; then
+        bad "short connection listener failed to bind"
+    else
+        port="$(cat "$work/srv.port")"
+        cat > "$work/short" <<EOF
 #!/usr/bin/python3
 import socket, time
 time.sleep(1)
@@ -77,11 +92,12 @@ c.recv(1)
 c.close()
 time.sleep(600)
 EOF
-    chmod +x "$work/short"
-    run short "$work/short" 5
-    if [ "$(cat "$work/short.code")" = 0 ] && last short | grep -qE ' remote_sockets=[1-9][0-9]*$'; then
-        ok "a connection that closed before the end of the wait is counted"
-    else bad "a short connection was missed: $(last short)"; fi
+        chmod +x "$work/short"
+        run short "$work/short" 5
+        if [ "$(cat "$work/short.code")" = 0 ] && last short | grep -qE ' remote_sockets=[1-9][0-9]*$'; then
+            ok "a connection that closed before the end of the wait is counted"
+        else bad "a short connection was missed: $(last short)"; fi
+    fi
 fi
 
 echo "idle-net: $passed passed, $failed failed"

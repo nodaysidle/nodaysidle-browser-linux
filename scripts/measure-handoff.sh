@@ -6,6 +6,8 @@
 # page to hand over, and counts the pages that reached the owner (DevTools target titles).
 # Prints one line per run and a summary line: median, min and max in microseconds.
 set -uo pipefail
+unset LC_ALL
+export LC_NUMERIC=C
 here="$(cd "$(dirname "$0")" && pwd)"
 owner="$(realpath "$1")"; client="$(realpath "$2")"; dir="$3"; n="$4"
 rm -rf "$dir"; mkdir -p "$dir"; dir="$(realpath "$dir")"
@@ -13,7 +15,20 @@ echo '<title>start</title>' > "$dir/start.html"
 port=$((20000 + RANDOM % 20000))
 QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:$port "$here/ui-browser.sh" "$owner" "$dir" "$dir/start.html" > "$dir/owner.env" || exit 1
 pid=$(sed -n 's/^BROWSER_PID=//p' "$dir/owner.env")
-trap 'kill "$pid" 2>/dev/null' EXIT
+stop_browser() {
+  [ -n "${pid:-}" ] || return 0
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 50); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
+  for _ in $(seq 20); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+}
+trap stop_browser EXIT
 display="$(sed -n 's/^WAYLAND_DISPLAY=//p' "$XDG_RUNTIME_DIR/${NDS_UI_SEAT:-nds-ui-seat}/env")"
 sock="$dir/run/nodaysidle-browser.sock"
 for _ in $(seq 150); do [ -S "$sock" ] && break; sleep 0.1; done
