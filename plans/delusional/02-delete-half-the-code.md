@@ -1,6 +1,6 @@
 # 02. delete half the codebase without breaking anything
 
-Status: planned
+Status: done; 75 lines deleted, not half
 Fit: partial: small, recent and mostly load-bearing; "half" is not real here
 
 ## Measured baseline
@@ -44,10 +44,25 @@ M. Mostly verification cost (seat screenshots for the QML).
 
 - Before/after line counts from the same command. validate green at each commit. Seat screenshot diff of main window, settings, passwords panel. Reviewer: other model family.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+```
+Prompt: delete half the codebase without breaking anything
+Baseline: 27,992 lines in src tests scripts bin, 19,482 in src (at 3df9692)
+          (command: git ls-files src tests scripts bin | xargs wc -l | tail -1; same for src)
+After:    27,917 and 19,404 (same command, commit f5db854)
+Target:   half (about 14,000 lines). Real gain: 75 lines overall, 78 in src (0.4%). Not half.
+Why the gap: the code is two months old and almost all of it is features in use. Of cppcheck's
+          30 unused names, 25 are reached from QML or are test seams; the 5 truly dead ones and the
+          one-window session path behind them are gone.
+Reviewed by: Gemini Pro (google/gemini-pro-latest via opencode), findings closed: 0 of 2
+          (nothing deleted is still used; both findings are coverage, see below)
+Tests added: rcSessionChecks now calls Session::save directly; dropping setPermissions fails
+          "42a170d: session.json is 0600" (fails on old code: yes, seeded fault)
+```
+
+- Removed: Backend's one-window session path (initialUrls, sessionTabs, sessionIndex, saveSession, loadSession), BlockRules and CosmeticFilters rule counters, AdBlocker::wouldBlock. Moved: the session file write into `Session::save(path, state)`.
+- Proof: `plans/delusional/proof/02/dead-code.txt`. Seat: two tabs saved 0600 and restored after a restart. validate.sh exit 0 (checks 6638/0, QML 76 passed).
+- Review finding (a), "the session test is now serializer-only": rejected. The old test also exercised only the dead Backend path; startup restore was proven on the seat.
+- Review finding (b), "private-mode session-write coverage is lost": partly accepted as a coverage gap. The deleted check covered dead Backend code; `Windows::save`'s private-session early return was never covered and needs a QML window to test.
+- Follow-ups: a QML test that a private window writes no session.json. The QML duplicate-block search in Main.qml (step 3) was not run.

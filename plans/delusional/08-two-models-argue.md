@@ -1,6 +1,6 @@
 # 08. let two different models decide on their own. then make them argue
 
-Status: planned (partial fit)
+Status: Skipped
 Fit: partial: the vault says "Open decisions: None"; two decisions are expensive enough to argue
 
 ## Measured baseline
@@ -31,10 +31,8 @@ S.
 
 - Both first answers, both rebuttals, the verified facts, the decision record.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+Skipped on 2026-12-17. Neither question has a decision waiting: the owner dropped F17 (extensions) on 2026-12-16, and plan 04 Candidate B already settled how a second launch is handed over (a launcher without Qt, 10.4 ms), which takes the SingletonSocket question off the table. A two-model argument with no live decision produces an ADR nobody asked for. Only one other model family (Gemini Pro through opencode) worked on this machine, and it was busy as the reviewer for every other plan.
+
+- Follow-ups: run this when the owner opens a real decision.

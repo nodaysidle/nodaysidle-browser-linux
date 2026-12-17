@@ -24,21 +24,21 @@ Planned 2026-12-17 on branch `v0.7-work` at `7776c91`. Nothing here changed code
 | # | Prompt | Baseline (measured unless marked) | Target | Likely real gain (estimate) | Effort | Risk | Plan |
 |---|---|---|---|---|---|---|---|
 | 1 | 04 study the real thing (**run: Candidate B**) | second launch 121.0 ms median (measured; Candidate A's 4,156 skipped rules not run) | 100x faster second launch | **done: 10.4 ms, 11.4x wall, ~47x above the 8.1 ms wrapper floor; not 100x** | M | packaging now two files | [04](04-study-the-real-thing.md) |
-| 2 | 09 bugs into tests | 129 fix commits, 23 with tests in the same commit, 0 proven to fail on old code | 129/129 | about 40-70 window-less tests proven | L | old commits may not build | [09](09-bugs-into-tests.md) |
-| 3 | 07 hidden rules | 32 learnings with "Watch out", guarded count not measured | every rule proven or broken | about 40-60 rules, about a third newly guarded | M | low | [07](07-find-every-hidden-rule.md) |
-| 4 | 05 be empirical | 4 benches, 0 perf gates, bench input drifts across commits; README perf numbers from v0.3.0 | every claim gated | 6-10 gates | M | noisy timing gates | [05](05-be-empirical.md) |
-| 5 | 01 100x faster | suggest median 123-128 µs / p95 about 1.46 ms; history GUI 77-86 µs; swap 8-11 µs; bench input not pinned (38 µs at `9033520`, same code) | 100x | suggest p99 5-20x; second launch 3-10x; cold start under 2x | M | output must not change | [01](01-make-it-100x-faster.md) |
+| 2 | 09 bugs into tests | 129 fix commits, 23 with tests in the same commit, 0 proven to fail on old code | 129/129 | **done: 41 of 129 fixes proven to fail on the old code (32%); 53 checks and 18 QML tests added; 1 new bug fixed** | L | old commits may not build | [09](09-bugs-into-tests.md) |
+| 3 | 07 hidden rules | 32 learnings with "Watch out", guarded count not measured | every rule proven or broken | **done: 215 rules, 123 proven, 4 broken (fixed in 34bb2ac), 88 unknown** | M | low | [07](07-find-every-hidden-rule.md) |
+| 4 | 05 be empirical | 4 benches, 0 perf gates, bench input drifts across commits; README perf numbers from v0.3.0 | every claim gated | **done: 5 gates in `validate.sh --perf` (suggest, history save, handoff, idle network, window soak), each failed on a seeded fault** | M | noisy timing gates | [05](05-be-empirical.md) |
+| 5 | 01 100x faster | suggest median 123-128 µs / p95 about 1.46 ms; history GUI 77-86 µs; swap 8-11 µs; bench input not pinned (38 µs at `9033520`, same code) | 100x | **done: suggest median 101-104 → 26-27 µs (3.8x), p95 1,301 → 125-134 µs (10x), p99 4.4x; not 100x** | M | output must not change | [01](01-make-it-100x-faster.md) |
 | 6 | 03 different model reviews | 0 of 31 commits since v0.6.0 reviewed by another family | every commit since v0.6.0 | **done: F13+F14 (5 of 31 commits, 58% of changed src lines) reviewed by Gemini Pro; 11 findings, 6 bugs fixed with failing-on-old tests** | S-M | low | [03](03-different-model-reviews.md) |
-| 7 | 06 memory leaks | LSan on 6,348 window-less checks: 0 product leaks (1 test-code D-Bus leak, 112 B direct); browser soak not measured | zero growth per round | unknown until the seat soak | M | renderer caching looks like a leak | [06](06-find-every-memory-leak.md) |
-| 8 | 02 delete half | 23,963 lines; 30 cppcheck "unused" hits, many QML-invoked | 11,982 lines removed | about 3-8% | M | QML calls C++ by name | [02](02-delete-half-the-code.md) |
-| 9 | 08 two models argue | not measurable (decision) | 2 ADRs (handoff protocol; extensions retry) | 1-2 decisions | S | low | [08](08-two-models-argue.md) |
-| 10 | 10 lessons into skills | 32 learnings, link check not measured | all lessons as skills | 1-3 skills | S | push to master needs an explicit yes | [10](10-lessons-into-skills.md) |
+| 7 | 06 memory leaks | LSan on 6,348 window-less checks: 0 product leaks (1 test-code D-Bus leak, 112 B direct); browser soak not measured | zero growth per round | **done: 1,000 tabs flat (+7 KB/round); 100 windows grew +24.1 MB/round, now −1.0 MB/round (malloc_trim after a window closes); gated** | M | renderer caching looks like a leak | [06](06-find-every-memory-leak.md) |
+| 8 | 02 delete half | 23,963 lines; 30 cppcheck "unused" hits, many QML-invoked | 11,982 lines removed | **done: 75 lines (0.4%); 5 dead names and the one-window session path; not half** | M | QML calls C++ by name | [02](02-delete-half-the-code.md) |
+| 9 | 08 two models argue | not measurable (decision) | 2 ADRs (handoff protocol; extensions retry) | **Skipped: no live decision (F17 dropped, handoff settled by 04)** | S | low | [08](08-two-models-argue.md) |
+| 10 | 10 lessons into skills | 32 learnings, link check not measured | all lessons as skills | **done: see plan 10** | S | push to master needs an explicit yes | [10](10-lessons-into-skills.md) |
 
-Skipped: none. 02 and 08 are partial fits, and their plans say why. Plan 10 runs last, after the reports.
+Skipped: 08 (no decision waiting; its plan says why). 02 was a partial fit. All runs on branch `delusional/04-launcher`, 2026-12-17.
 
-## Plan 04 needs a choice
+## Plan 04 choice
 
-The prompt does not name the real thing. Plan 04 lists three candidates:
+The prompt does not name the real thing. The user picked **B**. Plan 04 listed three candidates:
 - **A (recommended):** the ad blocker against the real filter engines (ABP docs, uBO static-filter wiki, adblock-rust) on EasyList + EasyPrivacy, using a recorded request corpus.
 - **B:** the Omarchy launcher contract: Chromium's `SingletonSocket` handoff, prewarm and `--app=`. Omarchy allow-lists binary paths, so only our own second-launch path can get faster.
 - **C:** link hints vs. Vimium. Weak, because there is no corpus to measure against.

@@ -1,6 +1,6 @@
 # 01. make this 100x faster
 
-Status: planned
+Status: done (suggest); the other benches already met their budgets
 Fit: good: the checks already carry opt-in benchmarks; startup and second-launch need a seat
 
 ## Measured baseline
@@ -58,10 +58,24 @@ M. suggest is self-contained; startup needs seat scripting.
 - Test that fails on old code: a bench threshold (for example p95 < 300 µs). It must fail on 7776c91 and pass after.
 - Reviewer: a different model family re-runs the bench.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+```
+Prompt: make this 100x faster
+Baseline: suggest() median 101-104 us, p95 1,301-1,304 us, p99 ~1,470 us (5 runs at 34bb2ac)
+          (command: NDS_PERF_GATE=1 NDS_PERF_ONLY=1 QT_QPA_PLATFORM=offscreen ./nds-checks,
+          tests/checks.pro build, fixture 42e99b9a179d, 5,000 history entries, 1,000 keystrokes)
+After:    median 26-27 us, p95 125-134 us, p99 327-342 us (same command, 5 runs, commit 43ceb30)
+Target:   100x. Real gain: about 3.8x on the median, about 10x on p95, about 4.4x on p99. Not 100x.
+Why the gap: the search now stops at the rows it shows; what is left per keystroke is folding
+          the typed text and scoring the rows on screen. The max (~2.9 ms) is the first keystroke
+          building the folded index, as before.
+Reviewed by: Gemini Pro (google/gemini-pro-latest via opencode), findings closed: 0 (none real)
+Tests added: perf gate tightened to median 60 us / p95 400 us (fails on old code: yes,
+          proof/01/suggest-before.txt); a check that changes bookmarks between two searches with
+          the same text (a fold cache keyed on the count fails it)
+```
+
+- Proof: `plans/delusional/proof/01/suggest-before.txt`, `suggest-after.txt`.
+- History save (recordVisit + saveHistoryAsync) stayed at a 71-77 us median; it was not the target of this run.
+- Follow-ups: none needed for speed. 100x would need the index built before the first keystroke.

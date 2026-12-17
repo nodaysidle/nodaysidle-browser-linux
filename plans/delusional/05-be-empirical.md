@@ -1,6 +1,6 @@
 # 05. be empirical. prove it with numbers
 
-Status: planned
+Status: done; 5 gates under `validate.sh --perf`, each failed on a seeded fault
 Fit: good: the README makes performance and privacy claims, some measured on v0.3.0 and never re-measured
 
 ## Measured baseline
@@ -40,10 +40,25 @@ M.
 
 - A table of claim, number, threshold and pass/fail. A seeded-fault run showing each gate failing.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+```
+Prompt: be empirical. prove it with numbers
+Baseline: 0 performance or privacy gates; bench input drifted per run (fixture hash changed every run)
+          (command: bash scripts/validate.sh, no threshold; proof/05/limits-runs.txt)
+After:    bash scripts/validate.sh --perf gates, on a pinned fixture (42e99b9a179d):
+          suggest median and p95, history save median, second-launch handoff (median under 25 ms,
+          20/20 pages arrive), idle network (no remote socket in 15 s, about 5 looks a second),
+          and the window soak (plan 06: 80 windows opened and closed give back what they took)
+Target:   every README and PRODUCT.md claim gated. Real gain: 5 gates on the claims that can be
+          timed or counted headless; cold start and adblock p99 are not gated.
+Why the gap: a cold start and a page load need a warm, quiet desktop to give a stable number;
+          on a busy 22-core machine they swing more than a useful threshold.
+Reviewed by: Gemini Pro (google/gemini-pro-latest via opencode), findings closed: 3 of 4
+          (the fourth, visit times varying, is not real: suggest() has no recency score)
+Tests added: tests/idle-net.sh (the old measure script fails 3 of its 4 checks: yes)
+```
+
+- Seeded faults, one per gate: a 300 us sleep in recordVisit fails the history gate (471 us against 250 us, `proof/05/fault-history.txt`); a sleep in suggest fails the suggest gate (`fault-suggest.txt`); a 30 ms sleep in the launcher fails the handoff gate (41.1 ms median, `handoff-gate.txt`); a start page on a TEST-NET address that never answers fails the idle gate (`idle-network.txt`); the code before d168429 fails the window soak (`proof/06/window-soak-gate.txt`).
+- Clean idle run: `browser_pids=16 samples=79 udp_unbound=0 remote_sockets=0`.
+- Follow-ups: a cold-start gate on a quiet seat; a private window writes 0 files, checked on the seat.

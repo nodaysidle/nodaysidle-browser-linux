@@ -80,7 +80,7 @@ Colors follow your live Omarchy theme and corner radius follows Hyprland. A seco
 
 - Arch Linux / Omarchy only; other distributions are untested.
 - Google sign-in works via a user-agent and `window.chrome.app` shim, because Google rejects QtWebEngine by default.
-- Performance figures were measured on v0.3.0 and not re-measured since; see [docs/releases/v0.6.0.md](docs/releases/v0.6.0.md).
+- Cold start and page-load figures were measured on v0.3.0 and not re-measured since; see [docs/releases/v0.6.0.md](docs/releases/v0.6.0.md). `bash scripts/validate.sh --perf` gates the rest: address-bar suggestions, history saves, the second-launch handoff, no network at idle and memory given back after windows close ([plans/delusional/README.md](plans/delusional/README.md)).
 - Browser extensions are not supported.
 - New in v0.7.0 (2026-12-16): more than one window, DevTools, web notifications on the desktop, path and element-hiding rules in the ad blocker with opt-in list updates, and Undo for every history clear. Full list in the [release notes](docs/releases/v0.7.0.md).
 
