@@ -4,6 +4,34 @@ Date: 2026-12-08, last rewritten that day at the `v0.6.0` release. For the agent
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
+## Delusional-prompts run (2026-12-17) — in progress
+
+Goal: the owner ran the `delusional-prompts` skill ("go study how the real thing works and make
+it 100x better") and asked for **all ten plans, plan 04 as Candidate B**, one at a time in the
+ranked order of `plans/delusional/README.md`: 04, 09, 07, 05, 01, 03, 06, 02, 08, then 10 last
+(10 ends in a PR; a push to master needs the owner's explicit yes).
+
+Done: plan 04 B on branch `delusional/04-launcher` (from `v0.7-work` at `7776c91`, not pushed).
+`nodaysidle-browser` is now a launcher with no Qt that hands a second launch over and otherwise
+execs `nodaysidle-browser-app`: second launch 119.3 ms → 10.4 ms median (11.4x, not 100x; the
+rest is the bench wrapper). Numbers, proof and review in `plans/delusional/04-study-the-real-thing.md`
+and `plans/delusional/proof/04/`.
+
+Left: plans 09, 07, 05, 01, 03, 06, 02, 08, 10. Stack each on `delusional/04-launcher` (that is
+where `plans/` lives). Plan 01's "second launch 3-10x" and plan 08's "handoff protocol" ADR were
+taken by plan 04: re-baseline and strike them there.
+
+Open for the owner:
+- The package now installs two files: `/usr/bin/nodaysidle-browser` (launcher) and
+  `/usr/lib/nodaysidle-browser/nodaysidle-browser-app`. No new dependency. `bin/install` and
+  `scripts/install-desktop.sh` handle it. **The release tarball is made by hand**: from the next
+  release it must hold both binaries side by side (the launcher looks for the app next to itself,
+  then in `../lib/nodaysidle-browser/`).
+- Reviewer: only `opencode run -m google/gemini-pro-latest` works as a second model family here
+  (Gemini CLI 0.74 says the client is no longer supported; `codex` loops in a mise shim). Run it in
+  a scratch copy (`git archive`), never in the repo.
+- Not verified: Hyprland focusing the window after a handoff (the test seat runs sway).
+
 ## Release v0.7.0 (2026-12-16) — current truth
 
 F11 to F16 are done and released as `v0.7.0`, on the owner's order. F17 (uBlock Origin Lite) is

@@ -1,0 +1,9 @@
+Configuring with qmake6...
+Building with make...
+make: Nothing to be done for 'first'.
+Successfully built /tmp/nds-browser-validate-4912e2ca/nodaysidle-browser
+launcher: 16 passed
+qmllint: clean
+checks: 6421 passed, 0 failed (125 themes, 5125 contrast pairs)
+Testing nds_qml
+Totals: 52 passed, 0 failed, 0 skipped, 0 blacklisted, 248ms

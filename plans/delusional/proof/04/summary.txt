@@ -1,6 +1,6 @@
 Plan 04 B proof. Machine: this Omarchy box, 2026-12-17. Seat: scripts/ui-seat.sh (NDS_UI_SEAT=nds-d04).
 Command (same before and after): NDS_UI_SEAT=nds-d04 scripts/measure-handoff.sh <owner> <client> <dir> 20
-Before = 7776c91 build (owner and client the same full binary). After = 89d7400 build (launcher, execs app for the owner).
+First pass: before = 7776c91 build (owner and client the same full binary). After = 89d7400 build (launcher, execs app for the owner).
 
 before (old owner, old client):   median_us=121040 min_us=113892 max_us=128661 arrived=20/20
 after  (new owner, new launcher): median_us=9683 min_us=6019 max_us=11905 arrived=20/20
@@ -22,3 +22,12 @@ Fails on old code:
 Restored: checks: 6412 passed, 0 failed (125 themes, 5125 contrast pairs)
 
 Package (makepkg build only, not installed): usr/bin/nodaysidle-browser 34,904 bytes (NEEDED libstdc++, libgcc_s, libc; BIND_NOW, NOW PIE after 305c0ab); usr/lib/nodaysidle-browser/nodaysidle-browser-app.
+
+Final, back to back on 90d78d0 (same command, same seat, 20 runs each; raw: final-90d78d0-*-times-us.txt):
+before (7776c91 owner+client): median_us=119314 min_us=111447 max_us=138797 arrived=20/20
+after  (90d78d0 owner+launcher): median_us=10429 min_us=7541 max_us=11990 arrived=20/20
+floor  (trivial C binary as client): median_us=8079 min_us=6617 max_us=9582 arrived=0/20
+Single after run on 90d78d0 just before: median_us=10163 min_us=6051 max_us=12241 arrived=20/20
+Gain: 119.3/10.4 = 11.4x wall; above the floor 111.2 ms -> 2.35 ms, about 47x.
+
+Validate at c1d2688: validate-c1d2688.log (launcher 16 passed, checks 6421 passed, QML 52 passed).
