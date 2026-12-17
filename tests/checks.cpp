@@ -3420,6 +3420,35 @@ void listUpdaterChecks(const QString &dataDir) {
         empty.updateNow();
         check(!QFileInfo::exists(privRoot + "/not-made"), "and creates no folder");
     }
+    // A sources.txt line with the address of a ticked list is fetched once, under the list, and its
+    // row says so instead of waiting for a download that never comes.
+    {
+        const QString twinRoot = dataDir + "/list-twins";
+        QDir(twinRoot).removeRecursively();
+        QDir().mkpath(twinRoot + "/blocklists");
+        QFile sources(twinRoot + "/blocklists/sources.txt");
+        sources.open(QIODevice::WriteOnly);
+        sources.write((server.url("/a.txt") + "\n").toUtf8());
+        sources.close();
+        Preferences twinPrefs(twinRoot + "/settings.json");
+        ListUpdater twins(twinRoot + "/blocklists", twinRoot + "/list-updates.json", &twinPrefs, false,
+                          {{"a", "List A", server.url("/a.txt")}});
+        twins.setTlsConfiguration(server.clientConfig());
+        const int before = server.countFor("/a.txt");
+        twins.setChecked("a", true);
+        settle(twins);
+        twins.updateNow();
+        settle(twins);
+        QVariantMap source;
+        for (const QVariant &row : twins.lists())
+            if (!row.toMap().value("named").toBool())
+                source = row.toMap();
+        check(server.countFor("/a.txt") - before == 2, QString("the shared address is fetched once per update: %1 GETs").arg(server.countFor("/a.txt") - before));
+        check(source.value("state") != "fetching" && !source.value("status").toString().startsWith("Not downloaded")
+                  && source.value("status").toString().contains("List A"),
+              "the twin's row names the list that fetches its address: " + source.value("status").toString());
+        check(!twins.busy(), "and nothing waits");
+    }
     updater.reset();
 }
 

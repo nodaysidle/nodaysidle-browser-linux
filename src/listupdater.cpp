@@ -298,6 +298,8 @@ bool ListUpdater::isChecked(const Entry &entry) const {
 }
 
 QString ListUpdater::statusText(const Entry &entry) const {
+    if (!entry.sameAs.isEmpty() && entry.state != State::Failed)
+        return QStringLiteral("Same address as ") + entry.sameAs + QStringLiteral(", downloaded there");
     switch (entry.state) {
     case State::Never:
         return entry.named && !isChecked(entry) ? QStringLiteral("Not downloaded") : QStringLiteral("Not downloaded yet");
@@ -407,18 +409,26 @@ void ListUpdater::updateNow() {
         m_stale.clear();
         saveState();
     }
-    QStringList urls;
-    for (const Entry &entry : std::as_const(m_entries)) {
+    QHash<QString, QString> fetchedBy;  // address -> the name of the row that fetches it
+    QStringList ids;
+    for (Entry &entry : m_entries) {
+        entry.sameAs.clear();
         if (!isChecked(entry))
             continue;
         if (entry.problem.isEmpty()) {
-            // The same address under two names is fetched once.
-            if (urls.contains(entry.url.toString()))
+            // The same address under two names is fetched once; the other row says where.
+            const QString url = entry.url.toString();
+            if (const auto by = fetchedBy.constFind(url); by != fetchedBy.cend()) {
+                entry.sameAs = *by;
                 continue;
-            urls.append(entry.url.toString());
+            }
+            fetchedBy.insert(url, entry.name);
         }
-        enqueue(entry.id);
+        ids.append(entry.id);
     }
+    changed();
+    for (const QString &id : std::as_const(ids))
+        enqueue(id);
 }
 
 void ListUpdater::enqueue(const QString &id) {

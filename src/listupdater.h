@@ -110,6 +110,7 @@ private:
         QByteArray etag;
         QByteArray lastModified;
         bool saved = false;  // this updater wrote `file`
+        QString sameAs;  // the name of the row that fetches this address, when another one does
     };
 
     Entry *find(const QString &id);
