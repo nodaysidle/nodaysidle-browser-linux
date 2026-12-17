@@ -1,0 +1,3 @@
+The same checks after the fix:
+
+checks: 6524 passed, 0 failed (125 themes, 5125 contrast pairs)

@@ -579,7 +579,8 @@ QString Backend::findKeyInFish(const QString &target) {
     QFile secrets(home + "/.config/fish/secrets.fish");
     if (secrets.open(QIODevice::ReadOnly | QIODevice::Text)) {
         static const QRegularExpression assignment(R"(^\s*set\s+(?:-[A-Za-z]+\s+)*(\w+)\s+(.+?)\s*$)");
-        static const QRegularExpression inlineComment(R"(\s+#.*$)");
+        // fish starts a comment at a # that begins a word, so a value that is only a comment is empty.
+        static const QRegularExpression inlineComment(R"((?:^|\s+)#.*$)");
         while (!secrets.atEnd()) {
             const QString line = QString::fromUtf8(secrets.readLine()).trimmed();
             if (line.startsWith('#'))

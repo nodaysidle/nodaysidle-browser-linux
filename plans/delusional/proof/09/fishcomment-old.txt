@@ -1,0 +1,6 @@
+tests/regress_cpp.inc rcFishChecks with the three new checks, built on src/backend.cpp before the fix:
+FAIL a key set to nothing but a comment is no key
+FAIL a key set to nothing but a comment, no space after #, is no key
+FAIL a key set to nothing but a comment is no key
+FAIL a key set to nothing but a comment, no space after #, is no key
+checks: 6522 passed, 2 failed (125 themes, 5125 contrast pairs)

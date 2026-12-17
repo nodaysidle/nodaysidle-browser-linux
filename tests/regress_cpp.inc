@@ -71,6 +71,12 @@ void rcFishChecks() {
     check(rcFishKey("set -Ux TYPESAFE_API_KEY abc123\n", QByteArray()), "48c5c52: a set -Ux key in secrets.fish is read");
     check(!rcFishKey("set -gx TYPESAFE_API_KEY '' # none yet\n", QByteArray()),
           "c963f13: an empty quoted key followed by a comment is no key");
+    check(!rcFishKey("set -gx TYPESAFE_API_KEY # filled in later\n", QByteArray()),
+          "a key set to nothing but a comment is no key");
+    check(!rcFishKey("set -gx TYPESAFE_API_KEY  #later\n", QByteArray()),
+          "a key set to nothing but a comment, no space after #, is no key");
+    check(rcFishKey("set -gx TYPESAFE_API_KEY abc#123\n", QByteArray()),
+          "a # inside a word is part of the key, as in fish");
     check(!rcFishKey(QByteArray(), "# This file contains fish universal variable definitions.\n"
                                    "# TYPESAFE_API_KEY:stale\nSETUVAR __fish_initialized:3800\n"),
           "c963f13: a comment line in fish_variables is not a key");
