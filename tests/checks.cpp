@@ -4204,6 +4204,8 @@ void sessionChecks() {
 
 #include "regress_cpp.inc"
 #include "perf.inc"
+#include "regress_qml.inc"
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -4263,6 +4265,7 @@ int main(int argc, char **argv) {
     notifierChecks(scratch.path(), ownerBus);
     sessionChecks();
     regressionCppChecks(dataDir);
+    regressionQmlChecks();
     if (!qEnvironmentVariableIsEmpty("NDS_BENCH_ADBLOCK"))
         adblockBench(qEnvironmentVariable("NDS_BENCH_ADBLOCK"));
 
