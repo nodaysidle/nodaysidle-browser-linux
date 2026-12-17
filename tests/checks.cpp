@@ -1057,6 +1057,13 @@ void adblockChecks() {
           "a rule limited to scripts blocks scripts only");
     check(blocks(abp, "https://cdn.example/banner/1.png", "https://site.example", adfilter::Image),
           "the /banner/* path rule applies");
+    // An address with a query but no path is read with its "/" path, as the engine sends it.
+    checkEq(QString::fromLatin1(adfilter::Request::make(QUrl("https://query.example?q=1"), QUrl(), adfilter::Image).url),
+            "https://query.example/?q=1", "an empty path before a query reads as /");
+    BlockRules queryRule;
+    queryRule.parseList("|https://query.example/?q=\n");
+    check(blocks(queryRule, "https://query.example?q=1", "https://site.example", adfilter::Image),
+          "a rule written with the / path matches the same address without it");
     check(abp.skippedRules == 0 && abp.networkRules == 2 && abp.cosmeticRules == 1,
           QString("one cosmetic rule, two network rules, zero skipped, got %1/%2/%3")
               .arg(abp.cosmeticRules).arg(abp.networkRules).arg(abp.skippedRules));

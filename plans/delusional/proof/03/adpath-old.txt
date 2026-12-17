@@ -1,0 +1,5 @@
+Code: src/ at 5c1c8a4 (before the fix). Same command as notifier-old.txt.
+
+FAIL an empty path before a query reads as /: got "https://query.example?q=1", want "https://query.example/?q=1"
+FAIL a rule written with the / path matches the same address without it
+checks: 6444 passed, 2 failed (125 themes, 5125 contrast pairs)

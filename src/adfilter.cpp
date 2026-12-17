@@ -103,7 +103,10 @@ Request Request::make(const QUrl &url, const QUrl &page, std::uint32_t type) {
     if (url.port() != -1)
         request.url += ':' + QByteArray::number(url.port());
     const QByteArray rest = url.toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority | QUrl::RemoveFragment);
-    request.url += rest.isEmpty() ? QByteArray("/") : rest;
+    // The engine always sends a path; QUrl keeps "https://a.example?q" without one.
+    if (!rest.startsWith('/'))
+        request.url += '/';
+    request.url += rest;
     request.lowerUrl = request.url.toLower();
     return request;
 }
