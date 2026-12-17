@@ -3083,6 +3083,12 @@ void notAFilterListChecks() {
     check(refused("{\"error\":\"rate limited\"}"), "a JSON answer is refused");
     check(refused("Not Found"), "a plain error sentence is refused");
     check(refused("! only comments\n! nothing else\n"), "a list with no rule at all is refused");
+    // A real list can open with a rule that has no dot: EasyList's first rules are URL parts.
+    check(!refused("[Adblock Plus 2.0]\n! Title: X\n&ad_channel=\n||ads.example^\n"), "a list opening with &ad_channel= is accepted");
+    check(!refused("-ad-manager/$~stylesheet\n"), "a list opening with a path part and options is accepted");
+    check(!refused("! Title: X\nsomething odd\nads.example\n"), "one odd line before the rules does not refuse a list");
+    check(refused("Forbidden"), "a one-word error is refused");
+    check(refused("Error 503\nService unavailable\nTry again later\n"), "a few lines of error text are refused");
     check(ListUpdater::refusedAddress(QUrl("https://example.org/list.txt")).isEmpty(), "an https address is fine");
     check(!ListUpdater::refusedAddress(QUrl("http://example.org/list.txt")).isEmpty(), "an http address is refused");
     check(!ListUpdater::refusedAddress(QUrl("ftp://example.org/list.txt")).isEmpty(), "an ftp address is refused");

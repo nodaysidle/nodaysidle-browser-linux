@@ -55,7 +55,12 @@ bool ruleLike(const QByteArray &line) {
     const QList<QByteArray> fields = line.simplified().split(' ');
     if (fields.size() >= 2)
         return fields.first() == "0.0.0.0" || fields.first() == "127.0.0.1" || fields.first() == "::1";
-    return line.contains('.') || line.contains('*');
+    // One token: a domain, or a part of an address with a list's own marks (&ad_channel=,
+    // -ad-manager/$~stylesheet). A bare word such as "Forbidden" is none of these.
+    for (const char c : line)
+        if (c == '.' || c == '*' || c == '/' || c == '^' || c == '$' || c == '=' || c == '&' || c == '?' || c == '_')
+            return true;
+    return false;
 }
 
 }  // namespace
@@ -111,8 +116,13 @@ QString ListUpdater::notAFilterList(const QByteArray &body) {
         return QStringLiteral("The answer is a web page, not a filter list.");
     if (start.startsWith('{'))
         return QStringLiteral("The answer is data in another format, not a filter list.");
+    // Any of the first lines that are not comments may show it is a list: one odd line at the top
+    // of a real list does not refuse it, and a few lines of error text still have none.
+    constexpr int linesLooked = 32;
+    int looked = 0;
+    bool any = false;
     qsizetype pos = head.startsWith("\xEF\xBB\xBF") ? 3 : 0;
-    while (pos < head.size()) {
+    while (pos < head.size() && looked < linesLooked) {
         qsizetype end = head.indexOf('\n', pos);
         if (end < 0)
             end = head.size();
@@ -120,9 +130,12 @@ QString ListUpdater::notAFilterList(const QByteArray &body) {
         pos = end + 1;
         if (line.isEmpty() || line.startsWith('!') || line.startsWith('#') || line.startsWith('['))
             continue;
-        return ruleLike(line) ? QString() : QStringLiteral("The answer does not look like a filter list.");
+        any = true;
+        ++looked;
+        if (ruleLike(line))
+            return {};
     }
-    return QStringLiteral("The answer has no rules in it.");
+    return any ? QStringLiteral("The answer does not look like a filter list.") : QStringLiteral("The answer has no rules in it.");
 }
 
 ListUpdater::ListUpdater(const QString &directory, const QString &statePath, Preferences *prefs, bool privateSession,

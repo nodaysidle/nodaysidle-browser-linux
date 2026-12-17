@@ -1,0 +1,6 @@
+Code: src/ at 01d1c08 (before the fix). Same command as notifier-old.txt.
+
+FAIL a list opening with &ad_channel= is accepted
+FAIL a list opening with a path part and options is accepted
+FAIL one odd line before the rules does not refuse a list
+checks: 6441 passed, 3 failed (125 themes, 5125 contrast pairs)
