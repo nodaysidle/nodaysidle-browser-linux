@@ -22,7 +22,7 @@ Every lesson from runs 01-09 in a skill, each rule with the failure behind it, a
 
 ## Risks and guardrails
 
-- No private paths (/home/arch), no keys, no machine names.
+- No private paths (home folders), no keys, no machine names.
 
 ## Effort
 
@@ -43,7 +43,7 @@ After:    1 new skill, .claude/skills/measure-and-prove (SKILL.md plus 5 referen
 Target:   every lesson in a skill. Real gain: the lessons of runs 01-09 that change how the
           next change is measured or proven, each with the failure behind it.
 Why the gap: lessons already in a trail learning or AGENTS.md (sandbox on, no new dependency,
-          seat only) are linked, not copied.
+          seat only) stay where they are and are not copied.
 Reviewed by: not reviewed by another model (docs only, written last)
 Tests added: none (no code); the link check is the proof
 ```

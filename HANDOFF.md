@@ -4,22 +4,35 @@ Date: 2026-12-08, last rewritten that day at the `v0.6.0` release. For the agent
 `dev/FEATURES.json`. Run `trail ask "<task>"` before exploring: `.trail/learnings/` holds what
 earlier sessions decided and ruled out, including everything below in more depth.
 
-## Delusional-prompts run (2026-12-17) — in progress
+## Delusional-prompts run (2026-12-17) — done, pushed to master
 
 Goal: the owner ran the `delusional-prompts` skill ("go study how the real thing works and make
 it 100x better") and asked for **all ten plans, plan 04 as Candidate B**, one at a time in the
-ranked order of `plans/delusional/README.md`: 04, 09, 07, 05, 01, 03, 06, 02, 08, then 10 last
-(10 ends in a PR; a push to master needs the owner's explicit yes).
+ranked order. Second order, same day, verbatim: "proceed when you finish i want it in omarchy menu
+bar in Apps installed and pushed, and working perfectly. Dont write to me about nothing till you
+make it done. i approve before hand i repeat i approve before hand that you push when its time to
+push". That approval covered pushing the branch and master; it did not cover a tag or a release.
 
-Done: plan 04 B on branch `delusional/04-launcher` (from `v0.7-work` at `7776c91`, not pushed).
-`nodaysidle-browser` is now a launcher with no Qt that hands a second launch over and otherwise
-execs `nodaysidle-browser-app`: second launch 119.3 ms → 10.4 ms median (11.4x, not 100x; the
-rest is the bench wrapper). Numbers, proof and review in `plans/delusional/04-study-the-real-thing.md`
-and `plans/delusional/proof/04/`.
+Done: every plan's result is in its file under `plans/delusional/` and in the ranked table of
+`plans/delusional/README.md`; proof under `plans/delusional/proof/`. In short:
+- 04 B: `nodaysidle-browser` is a launcher with no Qt; second launch 119.3 → 10.4 ms (11.4x).
+- 09: 41 of 129 fixes have a test proven to fail on the old code; 1 new bug fixed (`9f45000`).
+- 07: 215 rules, 123 proven, 4 broken and fixed (`34bb2ac`), 88 unknown.
+- 05: `validate.sh --perf` gates suggest, history save, handoff, idle network and window memory.
+- 01: suggest median 3.8x, p95 10x faster (`43ceb30`). 03: F13 and F14 reviewed by Gemini.
+- 06: closing a window now hands its heap back (`malloc_trim`, `d168429`); 100 windows went
+  from +24.1 MB to -1.0 MB per round. 02: 75 dead lines deleted. 08: skipped. 10: the skill
+  `.claude/skills/measure-and-prove`.
+- Branch `delusional/04-launcher` was fast-forwarded into `master` and both were pushed. No tag.
 
-Left: plans 09, 07, 05, 01, 03, 06, 02, 08, 10. Stack each on `delusional/04-launcher` (that is
-where `plans/` lives). Plan 01's "second launch 3-10x" and plan 08's "handoff protocol" ADR were
-taken by plan 04: re-baseline and strike them there.
+Installed for the owner: `sudo` needs a password here, so the install is the user-level one,
+`scripts/install-desktop.sh`: `~/.local/bin/nodaysidle-browser`,
+`~/.local/lib/nodaysidle-browser/nodaysidle-browser-app` and
+`~/.local/share/applications/com.nodaysidle.Browser.desktop` (Exec with the absolute path).
+These shadow the pacman package `0.7.0-1` in PATH and in the Omarchy Apps menu (the user
+entry has the same id). After the next pacman upgrade, remove the user copy:
+`rm ~/.local/bin/nodaysidle-browser ~/.local/share/applications/com.nodaysidle.Browser.desktop`
+and `rm -r ~/.local/lib/nodaysidle-browser`.
 
 Open for the owner:
 - The package now installs two files: `/usr/bin/nodaysidle-browser` (launcher) and
@@ -30,7 +43,9 @@ Open for the owner:
 - Reviewer: only `opencode run -m google/gemini-pro-latest` works as a second model family here
   (Gemini CLI 0.74 says the client is no longer supported; `codex` loops in a mise shim). Run it in
   a scratch copy (`git archive`), never in the repo.
-- Not verified: Hyprland focusing the window after a handoff (the test seat runs sway).
+- Not measured: DevTools windows, private windows and list reloads in the memory soak; cold start;
+  a QML test that a private window writes no session.json (plan 02 review).
+- Not verified on the owner's Hyprland: focusing the window after a handoff (the test seat runs sway).
 
 ## Release v0.7.0 (2026-12-16) — current truth
 
