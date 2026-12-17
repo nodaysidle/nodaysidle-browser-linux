@@ -1,3 +1,15 @@
 FAIL 4d9d153: colors.toml at a theme package's top level is read: got "#090A0C", want "#123456"
 FAIL 4d9d153: lighter_bg names the surface: got "#1c1d1f", want "#234567"
 checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 4d9d153, old code: hand revert of src/home.html (the inline theme <script> before <style> removed) and src/ThemedMenuItem.qml (theme.muted, which the theme no longer has, instead of theme.mutedText)
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL 4d9d153: the start page applies the injected Omarchy theme before its stylesheet, so the first paint has it
+checks: 6373 passed, 1 failed (125 themes, 5125 contrast pairs)
+
+## nds-qmltests
+FAIL!  : nds_qml::RegressControls::test_4d9d153_aDisabledMenuItemUsesTheReadableMutedInk() '4d9d153: a disabled menu item uses mutedText' returned FALSE. ()
+Totals: 65 passed, 1 failed, 0 skipped, 0 blacklisted, 361ms

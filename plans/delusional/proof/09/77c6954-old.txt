@@ -1,3 +1,12 @@
 FAIL 77c6954: bookmarks.json is 0600 after a save
 FAIL 77c6954: readResource does not read files outside the app
 checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 77c6954, old code: hand revert of src/login.js: the typed account name is kept in sessionStorage["__nd_user"] again and read back from it
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL 77c6954: the typed account name stays out of the page's sessionStorage
+FAIL 77c6954: an account name the page forges in sessionStorage is not sent as the account
+checks: 6372 passed, 2 failed (125 themes, 5125 contrast pairs)

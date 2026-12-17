@@ -3,3 +3,15 @@ FAIL plain http non-loopback IPv6 refused
 FAIL no password fill over non-loopback http: got "(function (origin, user, pass) { if (location.origin === origin) __ndFill(user, pass); }).apply(null, ["http://plain.example","pat","plainPw1"])", want ""
 FAIL no password fill by id over non-loopback http: got "(function (origin, user, pass) { if (location.origin === origin) __ndFill(user, pass); }).apply(null, ["http://plain.example","pat","plainPw1"])", want ""
 checks: 6416 passed, 4 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 77c7788, old code: hand revert of src/login.js: scan() asks for the first empty password field on load again, and the onGesture click/keydown listeners are gone (77c7788 replaced the first with the second)
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL 77c7788: a saved password is not asked for when the page loads
+FAIL 77c7788: only the person's own click or key press on the field asks for the password
+FAIL 77c6954: an account name the page forges in sessionStorage is not sent as the account
+FAIL 7d0ef5e: a saved password goes only into the password field the person clicked
+FAIL 7d0ef5e: a click on a see-through, covered or off-screen password field does not ask for the password
+checks: 6369 passed, 5 failed (125 themes, 5125 contrast pairs)

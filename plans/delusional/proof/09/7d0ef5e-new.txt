@@ -1,1 +1,14 @@
 checks: 6420 passed, 0 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 7d0ef5e, real tree at HEAD
+
+## nds-checks (tests/regress_qml.inc)
+checks: 6374 passed, 0 failed (125 themes, 5125 contrast pairs)
+
+## nds-qmltests
+PASS   : nds_qml::RegressControls::test_7d0ef5e_aButtonLabelIsPlainText()
+PASS   : nds_qml::RegressControls::test_7d0ef5e_aMenuItemIsPlainText()
+PASS   : nds_qml::RegressControls::test_7d0ef5e_theFocusRingUsesTheFocusRingColour()
+PASS   : nds_qml::RegressControls::test_7d0ef5e_theSharedTooltipIsPlainText()
+Totals: 66 passed, 0 failed, 0 skipped, 0 blacklisted

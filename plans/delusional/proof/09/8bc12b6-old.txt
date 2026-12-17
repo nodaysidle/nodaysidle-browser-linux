@@ -1,3 +1,11 @@
 FAIL 013a0a3: a view without an input item says noinput, not refused: got "clicked", want "noinput"
 FAIL 8bc12b6: a hint click never reaches an item drawn over the page
 checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 8bc12b6, old code: hand revert of src/hints.js: window.__ndHints has no clickPending
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL 8bc12b6: when no input item takes the real click, the hinted element gets exactly one script click (page did not load: step threw: TypeError: Property 'clickPending' of object [object Object] is not a function line 1)
+checks: 6373 passed, 1 failed (125 themes, 5125 contrast pairs)

@@ -1,0 +1,6 @@
+# 8181fa4, real tree at HEAD
+
+## nds-qmltests
+PASS   : nds_qml::RegressControls::test_8181fa4_aScreenReaderSeesANamedButton()
+PASS   : nds_qml::RegressControls::test_8181fa4_tabReachesTheButtonAndEnterOrSpacePressesIt()
+Totals: 66 passed, 0 failed, 0 skipped, 0 blacklisted

@@ -1,0 +1,6 @@
+# b670b68, old code: hand revert of src/hints.js: the covered check applies to the open mode only, as before b670b68 (new-tab and copy ran first)
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL b670b68: a covered link is refused in the new-tab and copy modes too, never opened or copied
+checks: 6373 passed, 1 failed (125 themes, 5125 contrast pairs)

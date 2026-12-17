@@ -1,0 +1,6 @@
+# 1d0a796, old code: hand revert of src/home.html: the search input has autofocus again
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL 1d0a796: the start page's search field does not take the keyboard (no autofocus), so Ctrl+T can type an address
+checks: 6373 passed, 1 failed (125 themes, 5125 contrast pairs)

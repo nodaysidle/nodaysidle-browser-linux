@@ -12,3 +12,16 @@ FAIL c963f13: a failed vault write is rolled back (saved=0, entries=1)
 FAIL c963f13: a CSV over 20 MiB is refused: Imported 1 password (676500 already saved or skipped).
 FAIL c963f13: a #8a8a8a background without a mode line is a light theme
 checks: 6407 passed, 13 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# c963f13, old code: hand revert of src/login.js (usernameField(null) matches autocomplete=username only; the save-on-click handler has no link skip, the short skip-word list, no same-form check) and src/IconButton.qml (a click always takes focus, Tab and keys ignore enabled)
+# scratch copy of HEAD (git archive), only that revert, built and run there.
+
+## nds-checks (tests/regress_qml.inc)
+FAIL c963f13: an identifier-first page whose account field is an email field gets the account filled
+FAIL c963f13: Forgot password, a link or another form's button does not offer to save the login
+checks: 6372 passed, 2 failed (125 themes, 5125 contrast pairs)
+
+## nds-qmltests
+FAIL!  : nds_qml::RegressControls::test_c963f13_aClickDoesNotTakeTheKeyboardFromTheField() 'c963f13: a mouse click on a button leaves the keyboard in the text field' returned FALSE. ()
+Totals: 65 passed, 1 failed, 0 skipped, 0 blacklisted, 332ms
