@@ -100,6 +100,61 @@ void sourceRules() {
     check(files.value("vault.cpp").contains("if (location.origin === origin) __ndFill(user, pass);"),
           "rules R-FILL-RECHECK: the fill script fills only when location.origin still matches");
 
+    // Learning 2026-11-25 (page assistant): answers are shown as plain text. The conversation's
+    // delegate shows turnCard.content in a TextEdit whose textFormat is PlainText.
+    {
+        const QString qml = files.value("Main.qml");
+        const qsizetype list = qml.indexOf("id: askList");
+        const qsizetype shown = list < 0 ? -1 : qml.indexOf("text: turnCard.content", list);
+        const qsizetype item = shown < 0 ? -1 : qml.lastIndexOf("TextEdit {", shown);
+        const QString block = item < list ? QString() : qml.mid(item, shown - item);
+        check(list >= 0 && shown > list && item > list && block.contains("textFormat: TextEdit.PlainText")
+                  && !block.contains("RichText") && !block.contains("MarkdownText"),
+              "rules R-ASSIST-PLAINTEXT: the assistant's answer is shown in a plain-text TextEdit");
+    }
+
+    // Learning 2026-11-05 (permission deny): Allow is kept in memory only. Every profile sets
+    // the StoreInMemory permission policy.
+    {
+        int calls = 0, inMemory = 0;
+        for (auto it = files.cbegin(); it != files.cend(); ++it) {
+            const QString text = QString::fromUtf8(it.value());
+            static const QRegularExpression call(R"(setPersistentPermissionsPolicy\(([^;]*)\);)");
+            for (auto m = call.globalMatch(text); m.hasNext();) {
+                ++calls;
+                if (m.next().captured(1).contains("StoreInMemory"))
+                    ++inMemory;
+            }
+        }
+        check(calls >= 1 && calls == inMemory,
+              QString("rules R-PERMISSIONS-IN-MEMORY: %1 of %2 permission policies keep grants in memory only").arg(inMemory).arg(calls));
+    }
+
+    // F05 behaviour 5: the tab switcher shows page titles and addresses as plain text. Every
+    // Text item in TabSwitcher.qml that shows a row's model data sets textFormat PlainText.
+    {
+        const QStringList lines = QString::fromUtf8(files.value("TabSwitcher.qml")).split('\n');
+        int shown = 0;
+        QStringList rich;
+        for (int i = 0; i < lines.size(); ++i) {
+            const QString line = lines.at(i);
+            if (line.trimmed() != "Text {")
+                continue;
+            const QString close = line.left(line.indexOf("Text {")) + "}";
+            QString block;
+            for (int j = i + 1; j < lines.size() && lines.at(j) != close; ++j)
+                block += lines.at(j) + '\n';
+            if (!block.contains("modelData."))
+                continue;
+            ++shown;
+            if (!block.contains("textFormat: Text.PlainText"))
+                rich << QString::number(i + 1);
+        }
+        check(shown >= 2 && rich.isEmpty(),
+              QString("rules R-SWITCHER-PLAINTEXT: %1 switcher texts show page data as plain text, not plain at lines: ").arg(shown)
+                  + rich.join(", "));
+    }
+
     // Learning 2026-12-08: the hint overlay host is a plain element with a closed shadow root,
     // no longer the custom element nd-hints-root that old fixtures matched.
     const QByteArray hints = files.value("hints.js");
@@ -452,6 +507,73 @@ void csvFuzz() {
     const auto big = Importer::parseCsv(open);
     check(big.size() == 2 && big[1].size() == 1 && big[1][0].size() == (1 << 20),
           "rules R-CSV-UNTERMINATED: an unterminated quote in a 1 MiB file is one field to the end");
+}
+
+// F08 behaviour 2: a custom search template is at most 2 KiB.
+void searchTemplateSize() {
+    const QString head = "https://search.example/?q=%s&pad=";
+    const QString fits = head + QString(2048 - head.size(), 'a');
+    const QString over = head + QString(2049 - head.size(), 'a');
+    check(fits.size() == 2048 && Preferences::validSearchTemplate(fits) && !Preferences::validSearchTemplate(over),
+          "rules R-TEMPLATE-2KIB: a 2,048-character search template is accepted and a 2,049-character one refused");
+}
+
+// API keys come from the environment (or fish config) and stay in memory: a profile that
+// records visits, bookmarks a page and saves settings holds no copy of either key.
+void keysNeverWritten() {
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) {
+        check(false, "rules: a key scratch folder could be made");
+        return;
+    }
+    const QList<QByteArray> vars = {"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DEEPSEEK_API_KEY", "TYPESAFE_API_KEY"};
+    QHash<QByteArray, QByteArray> saved;
+    QSet<QByteArray> unset;
+    for (const QByteArray &name : vars) {
+        if (qEnvironmentVariableIsSet(name.constData()))
+            saved.insert(name, qgetenv(name.constData()));
+        else
+            unset.insert(name);
+    }
+    const QByteArray deepseek = "sk-rules07-deepseek-sentinel-5d1c";
+    const QByteArray typesafe = "ts-rules07-typesafe-sentinel-9e4a";
+    qputenv("XDG_DATA_HOME", scratch.filePath("data").toUtf8());
+    qputenv("XDG_CONFIG_HOME", scratch.filePath("config").toUtf8());
+    qputenv("XDG_CACHE_HOME", scratch.filePath("cache").toUtf8());
+    qputenv("DEEPSEEK_API_KEY", deepseek);
+    qputenv("TYPESAFE_API_KEY", typesafe);
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dataDir);
+    {
+        Backend b;
+        b.recordVisit("https://keys.example/", "Keys");
+        b.toggleBookmark("Keys", "https://keys.example/");
+        b.flushHistory();
+        Preferences prefs(dataDir + "/settings.json");
+        prefs.setHttpsOnly(false);
+        prefs.flush();
+    }
+    QThreadPool::globalInstance()->waitForDone();
+    int files = 0;
+    QStringList holders;
+    QDirIterator it(scratch.path(), QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile f(it.next());
+        ++files;
+        if (f.open(QIODevice::ReadOnly)) {
+            const QByteArray bytes = f.readAll();
+            if (bytes.contains(deepseek) || bytes.contains(typesafe))
+                holders << it.fileName();
+        }
+    }
+    for (const QByteArray &name : vars) {
+        if (unset.contains(name))
+            qunsetenv(name.constData());
+        else
+            qputenv(name.constData(), saved.value(name));
+    }
+    check(files >= 2, QString("rules R-KEYS-NOT-WRITTEN: the profile wrote its history and settings, %1 files").arg(files));
+    check(holders.isEmpty(), "rules R-KEYS-NOT-WRITTEN: no file in the profile holds an API key, found in: " + holders.join(", "));
 }
 
 // The import gate in front of parseCsv (importer.cpp gatherCsv): only a regular file, at most
@@ -925,6 +1047,8 @@ void ruleChecks(const QString &dataDir) {
     rules07::cosmeticFuzz();
     rules07::csvFuzz();
     rules07::csvImportRules();
+    rules07::keysNeverWritten();
+    rules07::searchTemplateSize();
     rules07::sessionFuzz();
     rules07::historyFuzz();
     rules07::settingsFuzz();
