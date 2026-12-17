@@ -1,0 +1,13 @@
+How the review was asked (Gemini refused prompts that named security or crash topics, so the
+instructions travel in a file next to the code):
+
+  git archive 7776c91 | tar -x -C <scratch>/rev03
+  cd <scratch>/rev03 && opencode run -m google/gemini-pro-latest "Read REVIEW_F13.txt and do the review it describes."
+
+REVIEW_F13.txt starts:
+
+REVIEW TASK
+You are a code reviewer for an open-source Qt 6 browser (C++17). This file holds the feature contract and the diff of the change. The full current files are in this folder: src/adblock.cpp, src/adblock.h, src/adfilter.cpp, src/adfilter.h, src/listupdater.cpp, src/listupdater.h. Read them too.
+List bugs in the change: wrong results, places that do not do what the contract says, missing edge cases, thread-safety mistakes, and inputs that make it misbehave. For each: number, severity (bug / risk / nit), file:line, scenario, suggested fix. Only list items tied to specific lines. Do not edit files.
+
+then holds the contract and the diff. REVIEW_F14.txt has the same shape for F14.

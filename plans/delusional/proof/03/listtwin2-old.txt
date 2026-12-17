@@ -1,0 +1,7 @@
+tests/checks.cpp list-twins blocks (refresh, turn off, two named lists) on src/listupdater.cpp before the fix:
+FAIL the twin's row still names List A after a refresh: Not downloaded yet
+FAIL when List A is turned off, the twin fetches the address itself: 0 GETs
+FAIL and its row no longer points at List A: Not downloaded yet
+FAIL a second list at a fetched address is not fetched again: 2 GETs
+FAIL List B names List A: Updated 2026-12-17 17:48
+checks: 6526 passed, 5 failed (125 themes, 5125 contrast pairs)

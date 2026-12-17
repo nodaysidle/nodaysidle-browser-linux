@@ -1,0 +1,32 @@
+Reviewer: google/gemini-pro-latest through opencode run, in a git archive copy of 7f7ab12.
+Input: REVIEW_FIX.txt (instructions, the diff of the four fix commits 9863164, 01d1c08, 5c1c8a4, 7f7ab12).
+Output:
+
+Here is the review of the bugs introduced or left unhandled by the four fixes.
+
+**1.**
+* **Severity:** Bug
+* **File:Line:** `src/adfilter.cpp:107`
+* **Scenario:** The fix prepends `/` unconditionally if the remainder of the URL doesn't start with it. However, opaque URLs (like `about:blank` or `data:...` payloads) have no path, so `rest` is just `blank` or `text/html,...`. The new code incorrectly alters them by prepending a slash (e.g., `about:///blank`), changing behavior from the original `about://blank` and potentially breaking rule matching.
+* **Suggested fix:** Only prepend `/` if `rest` is empty or if it starts with a query `?`: 
+  `if (rest.isEmpty() || rest.startsWith('?'))`
+
+**2.**
+* **Severity:** Bug
+* **File:Line:** `src/listupdater.cpp:315`
+* **Scenario:** If a user unchecks a list that is currently a twin (has `sameAs` set), `setChecked` properly updates the state and calls `changed()`, but it does not clear `sameAs` (which only happens during `updateNow()`). The UI will incorrectly continue to show "Same address as [X], downloaded there" instead of falling through to the correct "Not downloaded" text.
+* **Suggested fix:** Include an `isChecked` check so the text only shows for active twins: 
+  `if (isChecked(entry) && !entry.sameAs.isEmpty() && entry.state != State::Failed)`
+
+**3.**
+* **Severity:** Bug
+* **File:Line:** `src/listupdater.cpp:437`
+* **Scenario:** If the first row that fetches a shared address is an unnamed list (e.g., added directly by URL), its `entry.name` is empty. `fetchedBy` will map the URL to an empty string. Subsequent rows checking `fetchedBy` will receive an empty `sameAs`, causing `statusText` to ignore the twin check and `updateNow` to skip fetching. The subsequent rows will be permanently stuck showing "Not downloaded yet".
+* **Suggested fix:** Provide a fallback for unnamed lists when inserting into `fetchedBy`: 
+  `fetchedBy.insert(url, entry.named ? entry.name : url.toString());`
+
+**4.**
+* **Severity:** Risk / Bug (Tests that do not test what they claim)
+* **File:Line:** `tests/checks.cpp:3748` (at `const QString huge(32 * 1024 * 1024, QLatin1Char('a'));`)
+* **Scenario:** The performance test claims to verify that "a 32M-character title is cut without reading it all" by checking that the execution takes `< 20` ms. However, it tests this using a string of 32 million `'a'`s. Because `'a'` is not a space, the `add` lambda correctly breaks immediately after `maxChars`. If the test used a string of 32 million spaces, the current implementation of `add` would return `false` for every space past `maxChars`, looping over the entire 32M string and failing the performance claim.
+* **Suggested fix:** Update the test to verify performance on a 32M string of spaces. In `Notifier::plainText`, optimize the space-skipping logic to look ahead for non-space characters (e.g., using `indexOf` or breaking early) instead of scanning the entire remaining string character by character.

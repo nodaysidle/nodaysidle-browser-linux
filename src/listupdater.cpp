@@ -273,6 +273,7 @@ void ListUpdater::readSources() {
         }
     }
     m_entries += sources;
+    linkTwins();
 
     // Files of lines that left sources.txt: noted now, removed at the next update.
     m_stale.clear();
@@ -308,6 +309,27 @@ ListUpdater::Entry *ListUpdater::find(const QString &id) {
 
 bool ListUpdater::isChecked(const Entry &entry) const {
     return !entry.named || (m_prefs && m_prefs->filterLists().contains(entry.id));
+}
+
+QStringList ListUpdater::linkTwins() {
+    QHash<QString, QString> fetchedBy;  // address -> the name of the row that fetches it
+    QStringList ids;
+    for (Entry &entry : m_entries) {
+        entry.sameAs.clear();
+        if (!isChecked(entry))
+            continue;
+        if (entry.problem.isEmpty()) {
+            // The same address under two names is fetched once; the other row says where.
+            const QString url = entry.url.toString();
+            if (const auto by = fetchedBy.constFind(url); by != fetchedBy.cend()) {
+                entry.sameAs = *by;
+                continue;
+            }
+            fetchedBy.insert(url, entry.name);
+        }
+        ids.append(entry.id);
+    }
+    return ids;
 }
 
 QString ListUpdater::statusText(const Entry &entry) const {
@@ -394,11 +416,20 @@ void ListUpdater::setChecked(const QString &id, bool on) {
     if (on) {
         ids.append(id);
         m_prefs->setFilterLists(ids);
-        enqueue(id);
+        linkTwins();
+        if (entry->sameAs.isEmpty())
+            enqueue(id);
+        else
+            changed();
         return;
     }
+    QStringList leaning;  // rows that relied on this one's download
+    for (const Entry &other : std::as_const(m_entries))
+        if (other.id != id && !other.sameAs.isEmpty() && other.url == entry->url)
+            leaning.append(other.id);
     ids.removeAll(id);
     m_prefs->setFilterLists(ids);
+    linkTwins();
     m_queue.removeAll(id);
     if (m_current == id) {
         dropReply();
@@ -408,6 +439,10 @@ void ListUpdater::setChecked(const QString &id, bool on) {
     saveState();
     changed();
     startNext();
+    // The first row left at the address now fetches it itself.
+    for (const QString &other : std::as_const(leaning))
+        if (const Entry *twin = find(other); twin && twin->sameAs.isEmpty())
+            enqueue(other);
 }
 
 void ListUpdater::updateNow() {
@@ -422,23 +457,7 @@ void ListUpdater::updateNow() {
         m_stale.clear();
         saveState();
     }
-    QHash<QString, QString> fetchedBy;  // address -> the name of the row that fetches it
-    QStringList ids;
-    for (Entry &entry : m_entries) {
-        entry.sameAs.clear();
-        if (!isChecked(entry))
-            continue;
-        if (entry.problem.isEmpty()) {
-            // The same address under two names is fetched once; the other row says where.
-            const QString url = entry.url.toString();
-            if (const auto by = fetchedBy.constFind(url); by != fetchedBy.cend()) {
-                entry.sameAs = *by;
-                continue;
-            }
-            fetchedBy.insert(url, entry.name);
-        }
-        ids.append(entry.id);
-    }
+    const QStringList ids = linkTwins();
     changed();
     for (const QString &id : std::as_const(ids))
         enqueue(id);

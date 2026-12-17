@@ -3461,6 +3461,51 @@ void listUpdaterChecks(const QString &dataDir) {
                   && source.value("status").toString().contains("List A"),
               "the twin's row names the list that fetches its address: " + source.value("status").toString());
         check(!twins.busy(), "and nothing waits");
+        const auto rowOf = [&twins](bool named) {
+            for (const QVariant &row : twins.lists())
+                if (row.toMap().value("named").toBool() == named)
+                    return row.toMap();
+            return QVariantMap();
+        };
+        twins.refresh();  // the Settings page does this each time it opens
+        check(rowOf(false).value("status").toString().contains("List A"),
+              "the twin's row still names List A after a refresh: " + rowOf(false).value("status").toString());
+        const int beforeOff = server.countFor("/a.txt");
+        twins.setChecked("a", false);
+        settle(twins);
+        check(server.countFor("/a.txt") - beforeOff == 1,
+              QString("when List A is turned off, the twin fetches the address itself: %1 GETs").arg(server.countFor("/a.txt") - beforeOff));
+        check(!rowOf(false).value("status").toString().contains("List A") && !rowOf(false).value("status").toString().startsWith("Not downloaded"),
+              "and its row no longer points at List A: " + rowOf(false).value("status").toString());
+        check(rowOf(true).value("status").toString() == "Not downloaded",
+              "the row turned off says Not downloaded: " + rowOf(true).value("status").toString());
+    }
+    {
+        // Two named lists at one address: the one turned off stops pointing at the other.
+        const QString pairRoot = dataDir + "/list-twins-named";
+        QDir(pairRoot).removeRecursively();
+        QDir().mkpath(pairRoot + "/blocklists");
+        Preferences pairPrefs(pairRoot + "/settings.json");
+        ListUpdater pair(pairRoot + "/blocklists", pairRoot + "/list-updates.json", &pairPrefs, false,
+                         {{"a", "List A", server.url("/a.txt")}, {"b", "List B", server.url("/a.txt")}});
+        pair.setTlsConfiguration(server.clientConfig());
+        const int before = server.countFor("/a.txt");
+        pair.setChecked("a", true);
+        settle(pair);
+        pair.setChecked("b", true);
+        settle(pair);
+        const auto statusOf = [&pair](const QString &id) {
+            for (const QVariant &row : pair.lists())
+                if (row.toMap().value("id").toString() == id)
+                    return row.toMap().value("status").toString();
+            return QString();
+        };
+        check(server.countFor("/a.txt") - before == 1,
+              QString("a second list at a fetched address is not fetched again: %1 GETs").arg(server.countFor("/a.txt") - before));
+        check(statusOf("b").contains("List A"), "List B names List A: " + statusOf("b"));
+        pair.setChecked("b", false);
+        settle(pair);
+        check(statusOf("b") == "Not downloaded", "List B turned off says Not downloaded: " + statusOf("b"));
     }
     updater.reset();
 }
@@ -3773,6 +3818,14 @@ void notifierTextChecks() {
         const qint64 ms = timer.elapsed();
         check(title.size() == 101 && ms < 20,
               QString("a 32M-character title is cut without reading it all: %1 ms, %2 chars").arg(ms).arg(title.size()));
+        // Spaces after the cut cannot be skipped unread: only a later visible character decides the
+        // ellipsis. They are passed over without copying.
+        const QString spaces = QString(100, QLatin1Char('a')) + QString(32 * 1024 * 1024, QLatin1Char(' '));
+        timer.restart();
+        const QString spaced = Notifier::plainText(spaces, 100, false);
+        const qint64 spacedMs = timer.elapsed();
+        check(spaced == QString(100, QLatin1Char('a')) && spacedMs < 200,
+              QString("100 letters and 32M spaces: no ellipsis, %1 ms").arg(spacedMs));
     }
 
     checkEq(Notifier::hostLine(QUrl("https://example.com")), "example.com", "plain host");

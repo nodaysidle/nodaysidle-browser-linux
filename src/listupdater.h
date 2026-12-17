@@ -116,6 +116,8 @@ private:
     Entry *find(const QString &id);
     bool isChecked(const Entry &entry) const;
     QString statusText(const Entry &entry) const;
+    // Marks each ticked row whose address an earlier ticked row fetches; returns the rows that fetch.
+    QStringList linkTwins();
     void loadState();
     void saveState() const;
     void readSources();

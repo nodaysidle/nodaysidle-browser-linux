@@ -1,0 +1,11 @@
+Reviewer: google/gemini-pro-latest through opencode run, in a git archive copy of 7776c91.
+Input: dev/contracts/F14.md, the v0.6.0..7776c91 diff of src/notifier.*, the current files.
+Output (findings part, the tool's file reads cut):
+
+> build · gemini-pro-latest
+1.
+Severity: High
+File: `src/notifier.cpp:53`
+Concrete input: A hostile web page creates a notification with an extremely large string (e.g. `new Notification("A".repeat(1024 * 1024 * 1024))`).
+What happens: The `plainText` loop processes the entire gigabyte-sized input string character by character, appending it to the `out` buffer. This causes unbounded memory allocation and severe CPU consumption that locks the browser's UI thread, even though the string is ultimately truncated to `maxChars` after the loop.
+What should happen: The loop should break early as soon as `out.size()` exceeds a safe margin above `maxChars` (e.g., `maxChars + 2` to allow for trailing surrogate/space trimming), limiting the work strictly to the bounded size.

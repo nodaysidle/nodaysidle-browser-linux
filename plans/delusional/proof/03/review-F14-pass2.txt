@@ -1,0 +1,19 @@
+Reviewer: google/gemini-pro-latest through opencode run, same copy.
+Input: REVIEW_F14.txt (instructions, contract, diff).
+Output:
+
+Here is the review of the changes based on the F14 feature contract:
+
+1. **Severity: bug**
+   **File:line:** `src/notifier.cpp:390`
+   **Scenario:** When a page replaces a live notification with a new one (using the same tag), the old entry is marked `superseded = true`. If the page is closed (or manually closes the new notification) while the new notification is still waiting in `State::Queued` or `State::Sending`, `pageClosed` will return early for the old entry due to `it->superseded`. The new entry is simply removed from the queue and ended without sending anything. Consequently, `closeOnDesktop` is never sent for the original desktop notification ID, leaving it orphaned and live on the desktop forever (violating the requirement that a page closing its notification closes the desktop one).
+   **Suggested fix:** Remove `|| it->superseded` on line 390. Then, to prevent a superseded entry from mistakenly closing its replacement's desktop notification, change the `State::Live` case (line 399) to only close if it still owns the ID: 
+   ```cpp
+   if (m_byId.value(it->id, 0) == token)
+       closeOnDesktop(it->id);
+   ```
+
+2. **Severity: nit**
+   **File:line:** `src/notifier.cpp:134`
+   **Scenario:** When truncating a long title or message in `plainText()`, appending the ellipsis `QChar(0x2026)` without previously reserving space for it causes the final string size to become `maxChars + 1` (assuming the character right before the cut isn't a space). This technically exceeds the requested `maxChars` limits (`maxTitleChars`, `maxBodyChars`, etc.). 
+   **Suggested fix:** Initialize `qsizetype cut = maxChars - 1;` on line 134 so that the total string length, including the single-character ellipsis, never exceeds `maxChars`.

@@ -1,0 +1,26 @@
+Reviewer: google/gemini-pro-latest through opencode run, same copy.
+Input: REVIEW_F13.txt (instructions, dev/contracts/F13.md, the v0.6.0..7776c91 diff of src/adblock.*, src/adfilter.*, src/listupdater.*: 2,453 lines).
+Output:
+
+Here are the bugs found in the F13 feature change:
+
+**1. Severity: bug**
+**File:line:** `src/adfilter.cpp:813`
+**Scenario:** When formatting the URL, if a URL has an empty path but includes a query string (e.g. `https://example.com?q=1`), `QUrl::toEncoded(RemoveAuthority...)` returns `?q=1`. The ternary append `request.url += rest.isEmpty() ? QByteArray("/") : rest;` blindly appends `?q=1`, resulting in the invalid URL string `https://example.com?q=1`. Because it's missing the `/` separator, rules like `||example.com/` will silently fail to match the request.
+**Suggested fix:** Ensure a `/` is inserted when the rest of the URL doesn't start with one. Change to:
+`if (!rest.isEmpty() && !rest.startsWith('/')) request.url += '/'; request.url += rest;`
+
+**2. Severity: bug**
+**File:line:** `src/listupdater.cpp:2073`
+**Scenario:** Inside `ListUpdater::updateNow()`, the dedup check `if (urls.contains(entry.url.toString())) continue;` skips `enqueue()` for any subsequent list sharing the same URL as a previous one. Because it's skipped, the duplicate entry is never fetched, its state is never updated, and its file is never written. This leaves the list permanently stuck in the "Not downloaded" state in the UI.
+**Suggested fix:** Remove the `continue;` statement to simply let the duplicate list enqueue and fetch, or implement a mechanism that explicitly copies the file and updates the duplicate entry's state when the first download finishes.
+
+**3. Severity: risk**
+**File:line:** `src/adblock.cpp:448`
+**Scenario:** `CosmeticSchemeHandler` adds the `Access-Control-Allow-Origin: *` response header for the element-hiding stylesheet. This actively disables CORS protection. If the isolated world injects a `<link href="ndhide://...?k=...">` into the DOM, the main-world page can extract the secret URL and use `fetch()` or read `document.styleSheets[...].cssRules` to steal the selectors. This explicitly violates the contract: *"The page cannot read the selector list from its own scripts."*
+**Suggested fix:** Remove the `Access-Control-Allow-Origin` header so standard CORS prevents cross-origin main-world scripts from reading the stylesheet payload. 
+
+**4. Severity: risk**
+**File:line:** `src/listupdater.cpp:180`
+**Scenario:** `notAFilterList()` attempts to validate the downloaded file by strictly evaluating only the *first* non-empty, non-comment line against `ruleLike()`. If a valid filter list's first rule happens to be a simple substring without a dot, asterisk, or special anchor prefix (e.g., `&ad_channel=`), `ruleLike` evaluates to false, causing the entire list to be falsely rejected and discarded.
+**Suggested fix:** Allow the check to scan through the first few non-comment lines rather than just stopping at the first one. E.g. `if (ruleLike(line)) return QString();` and only return an error if a set number of lines all fail the check.
