@@ -1,0 +1,13 @@
+Review findings closed after the Gemini reviews of plans 07 and 09 (2026-12-17).
+Each new or strengthened check, run against a seeded fault in one checks build:
+  - src/login.js: a second console.log outside send()            (finding 07-3)
+  - src/adblock.cpp: BlockRules::decide sleeps 60 ms per request (finding 07-4)
+  - src/backend.cpp: readResource without its ":/" guard          (finding 09-3)
+
+FAIL 77c6954: readResource does not read files outside the app
+FAIL 7d0ef5e: every login message names the sending document's origin
+FAIL rules R-LOGIN-ORIGIN: login.js reaches the browser only through send(), its one console call
+FAIL rules R-ABP-NO-BACKTRACK: the 20 decisions took 1203 ms (limit 1000)
+checks: 6637 passed, 4 failed (125 themes, 5125 contrast pairs)
+
+The sources were restored after the run; the checks pass again: 6641 passed, 0 failed.

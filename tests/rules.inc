@@ -97,6 +97,14 @@ void sourceRules() {
     // the fill script compares location.origin again before filling.
     check(files.value("login.js").contains("Object.assign({ o: location.origin }, message)"),
           "rules R-LOGIN-ORIGIN: every login.js message carries location.origin");
+    // ...because send() is the only way out: the script's one console call sits inside it.
+    {
+        const QString js = QString::fromUtf8(files.value("login.js"));
+        const qsizetype begin = js.indexOf("// checks: begin send"), end = js.indexOf("// checks: end send");
+        const qsizetype call = js.indexOf("console.");
+        check(begin >= 0 && end > begin && js.count("console.") == 1 && call > begin && call < end,
+              "rules R-LOGIN-ORIGIN: login.js reaches the browser only through send(), its one console call");
+    }
     check(files.value("vault.cpp").contains("if (location.origin === origin) __ndFill(user, pass);"),
           "rules R-FILL-RECHECK: the fill script fills only when location.origin still matches");
 
@@ -341,9 +349,14 @@ void adblockNetworkFuzz() {
     wild.parseList("[Adblock Plus 2.0]\n" + many + "b\n||ads.example^*a*a*a*a*a*a*a*a*c|\n");
     const QByteArray longUrl = "https://ads.example/" + QByteArray(8000, 'a');
     bool any = false;
+    QElapsedTimer took;
+    took.start();
     for (int i = 0; i < 20; ++i)
         any = wild.decide(adfilter::Request::make(QUrl(QString::fromLatin1(longUrl)), QUrl("https://site.example/"), adfilter::Script)) || any;
+    const qint64 ms = took.elapsed();
     check(!any, "rules R-ABP-NO-BACKTRACK: 40 wildcards against an 8,000-byte URL return without a match");
+    // A matcher that only slows down (quadratic, not exponential) still finishes, so time it too.
+    check(ms < 1000, QString("rules R-ABP-NO-BACKTRACK: the 20 decisions took %1 ms (limit 1000)").arg(ms));
 }
 
 // --- Ad blocker: element hiding ---------------------------------------------------------

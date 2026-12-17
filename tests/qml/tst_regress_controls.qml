@@ -64,6 +64,8 @@ Item {
             return null;
         }
 
+        // The names hold markup on purpose: a screen reader must get the text exactly as given
+        // (a page title or a username is data), and the 7d0ef5e tests below show it as plain text.
         function test_8181fa4_aScreenReaderSeesANamedButton() {
             compare(button.Accessible.role, Accessible.Button, "8181fa4: the button has the Button role");
             compare(button.Accessible.name, "Reload <b>this</b> page", "8181fa4: the button has its name");

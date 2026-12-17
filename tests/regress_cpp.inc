@@ -206,8 +206,15 @@ void rcSessionChecks() {
 void rcResourceChecks() {
     Backend b(true);
     check(b.readResource(":/home.html").contains("<"), "readResource reads the app's own files (baseline)");
-    check(b.readResource("/etc/hostname").isEmpty() && b.readResource("file:///etc/hostname").isEmpty()
-              && b.readResource("qrc:/../../etc/hostname").isEmpty(),
+    // A file outside the app that surely exists and has content, so an empty answer means refused.
+    QTemporaryDir dir;
+    const QString outside = dir.path() + "/outside.txt";
+    QFile f(outside);
+    const bool made = dir.isValid() && f.open(QIODevice::WriteOnly) && f.write("outside the app\n") > 0;
+    f.close();
+    check(made && QFile(outside).size() > 0, "77c6954: the outside file exists (baseline)");
+    check(b.readResource(outside).isEmpty() && b.readResource(QUrl::fromLocalFile(outside).toString()).isEmpty()
+              && b.readResource("qrc:/../.." + outside).isEmpty(),
           "77c6954: readResource does not read files outside the app");
 }
 
