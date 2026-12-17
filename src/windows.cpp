@@ -11,8 +11,23 @@
 #include <QQuickWindow>
 #include <QVariantMap>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 Windows::Windows(QQmlEngine *engine, Backend *backend, const QString &sessionPath, bool privateSession, QObject *parent)
-    : QObject(parent), m_engine(engine), m_backend(backend), m_sessionPath(sessionPath), m_privateSession(privateSession) {}
+    : QObject(parent), m_engine(engine), m_backend(backend), m_sessionPath(sessionPath), m_privateSession(privateSession) {
+    // A closed window frees tens of MB (its scene graph, views and QML objects), but glibc keeps
+    // freed heap pages resident while a live block sits above them, so without a trim the browser
+    // process grew by about 30 MB per window opened and closed (plans/delusional/proof/06).
+    m_trimTimer.setSingleShot(true);
+    m_trimTimer.setInterval(1000);
+    connect(&m_trimTimer, &QTimer::timeout, this, [] {
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+    });
+}
 
 Windows::~Windows() {
     const auto windows = m_mru;
@@ -159,7 +174,10 @@ void Windows::adopt(QQuickWindow *window) {
         emit lastUsedChanged();
     });
     connect(window, &QQuickWindow::closing, this, [this, window] { onClosing(window); });
-    connect(window, &QObject::destroyed, this, [this, window] { forget(window); });
+    connect(window, &QObject::destroyed, this, [this, window] {
+        forget(window);
+        m_trimTimer.start();
+    });
 }
 
 void Windows::onClosing(QQuickWindow *window) {

@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 
 class Backend;
@@ -73,4 +74,6 @@ private:
     QList<QPointer<QQuickWindow>> m_mru;
     QPointer<QObject> m_siteClearOwner;
     bool m_quitting = false;
+    // Fires once after a burst of closed windows to hand their freed heap back to the system.
+    QTimer m_trimTimer;
 };

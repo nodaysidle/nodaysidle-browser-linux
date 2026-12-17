@@ -5,6 +5,7 @@ set -euo pipefail
 # --perf also gates speed: the suggest and history benches in the checks (tests/perf.inc) and
 # the second-launch handoff on a private seat (scripts/measure-handoff.sh). Limits are about
 # twice the slowest of five runs on the owner's machine; see plans/delusional/05-be-empirical.md.
+# It also gates the idle network (no socket while idle) and memory over closed windows.
 perf=0
 [ "${1:-}" = "--perf" ] && perf=1
 
@@ -75,5 +76,7 @@ if [ "$perf" = 1 ]; then
         echo "perf idle network: FAIL (a socket to a remote address while idle)" >&2
         exit 1
     fi
+    # Memory: 60 windows opened and closed give back what they took (heap trim, plan 06).
+    tests/window-soak.sh "$BUILD_DIR/nodaysidle-browser-app" "${NDS_PERF_CLIENT:-$BUILD_DIR/nodaysidle-browser}" "$BUILD_DIR/perf-soak"
     echo "perf: all gates passed"
 fi

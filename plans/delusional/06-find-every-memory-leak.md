@@ -1,6 +1,6 @@
 # 06. find every memory leak
 
-Status: planned
+Status: done (tabs and windows); DevTools, private window and list reload not measured
 Fit: partial: the window-less code is clean under LeakSanitizer; the real exposure is tabs, windows and WebEngine views in the running browser
 
 ## Measured baseline
@@ -37,10 +37,40 @@ M. Most of it is the soak harness.
 
 - RSS-per-round charts before and after, same N. The LSan report before and after.
 
-## Result (fill in after the run)
+## Result
 
-- After value:
-- Real gain vs target:
-- Why the gap:
-- Review findings closed:
-- Follow-ups:
+Harness: `scripts/measure-soak.sh <app> <client> <dir> <rounds> <tabs>` on a private seat. Each round hands
+`<tabs>` local pages to the running browser through the launcher, closes them (Ctrl+W, or with
+`NDS_SOAK_WINDOWS=1` new windows closed through the seat's sway), waits 3 s and records the RSS of
+the browser process and of its whole session. Every round of every run below opened and closed what
+it should (tabs_peak = tabs + 1, tabs_open = 1).
+
+**Tabs, no leak.** 100 rounds x 10 tabs (1,000 tabs), `proof/06/tabs-100x10.csv`: browser RSS 424,100 KB
+at round 5 and 425,360 KB at round 100; least-squares slope over rounds 5-100 is +7 KB per round
+(+0.7 KB per tab), session RSS -2.7 KB per round. A 30 x 10 run (`tabs-30x10.csv`) agrees.
+
+**Windows, a leak, fixed.** 20 rounds x 5 windows (100 windows) with the same command:
+
+| | round 0 | round 20 | growth | slope, rounds 10-20 (least squares) |
+|---|---|---|---|---|
+| before (`windows-20x5-before.csv`) | 380,612 KB | 1,569,556 KB | +1,189 MB | +24.1 MB per round |
+| after (`windows-20x5-after.csv`) | 378,424 KB | 575,112 KB | +197 MB | -1.0 MB per round (flat from round 6) |
+
+Cause: a closed window is destroyed (an instrumented build printed every destroy), and the heap it
+used is freed: glibc's in-use count went back to 150-157 MB with one window each round, but the free
+heap grew 245 -> 858 MB in 4 rounds, held resident because live blocks sit above it. Fix:
+`src/windows.cpp` calls `malloc_trim(0)` one second after the last window of a burst is destroyed
+(glibc only, no new dependency). The remaining 197 MB is warm-up in the first 6 rounds; the in-use
+heap still creeps about 0.4 MB per window (QML and Qt internals, not traced further).
+
+Test that fails on the old code: `tests/window-soak.sh` (in `validate.sh --perf`), 12 rounds x 5
+windows, fails when the median RSS of rounds 10-12 is over 100 MB above that of rounds 4-6. Old code:
+growth 317,968 KB, FAIL. New code: 57,452 KB, pass (`proof/06/window-soak-gate.txt`).
+
+- After value: tabs +0.7 KB per tab; windows flat after round 6 (was +4.8 MB per window, rounds 10-20).
+- Real gain vs target: zero growth after warm-up for tabs and windows, met on this seat. Total growth
+  over 100 windows 1,189 -> 197 MB, about 6x less. DevTools windows, the private window and list
+  reload: not measured.
+- Why the gap: the DevTools and private-window soaks need their own close paths; not built in this run.
+- Review findings closed: see the plan 06 review below.
+- Follow-ups: DevTools / private window / list-reload soaks; an ASan/LSan opt-in in validate.sh.

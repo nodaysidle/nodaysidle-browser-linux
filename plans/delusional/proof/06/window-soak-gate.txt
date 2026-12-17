@@ -1,0 +1,10 @@
+tests/window-soak.sh <app> <client> <dir>  (12 rounds x 5 windows, private seat, 2026-12-17)
+
+Old code (HEAD f5db854, no heap trim), built from git archive into a scratch dir:
+window soak: rounds 4-6 975616 KB, rounds 10-12 1293584 KB, growth 317968 KB
+window soak: FAIL (limit: 100000 KB growth)
+exit 1
+
+New code (heap trim in src/windows.cpp), validate build:
+window soak: rounds 4-6 517152 KB, rounds 10-12 574604 KB, growth 57452 KB
+exit 0
