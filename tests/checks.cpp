@@ -349,7 +349,7 @@ void handoffChecks() {
                                  "../sub/./x.html", "~/h.html", "~/missing.html", root + "/page.html",
                                  root + "/nothing", "https://a.example/x?y=1", "HTTP://A.example", "example.com",
                                  "two words", "a\nb", "localhost:8080/x", "file:///etc/hostname", "", "about:blank",
-                                 "javascript:alert(1)", "../", "."}) {
+                                 "javascript:alert(1)", "../", ".", "x.html", "page.html", "index.html"}) {
         const QString address = Backend::addressFor(input);
         const QString oldLine = address.isEmpty() ? Backend::cleanInput(input) : address;
         const QString newLine = QString::fromStdString(
@@ -360,6 +360,12 @@ void handoffChecks() {
     }
     QDir::setCurrent(oldCwd);
     qputenv("HOME", oldHome);
+    // getcwd fails when the folder was deleted: then a relative path stays text, as it did in
+    // the app (QFileInfo finds nothing), and never becomes the same path under /.
+    checkEq(QString::fromStdString(Handoff::lineFor("./etc/hostname", "", "")), "./etc/hostname",
+            "no working folder: ./etc/hostname is not read as /etc/hostname");
+    checkEq(QString::fromStdString(Handoff::lineFor("../etc/hostname", "", "")), "../etc/hostname",
+            "no working folder: ../etc/hostname stays text");
 
     // Where the launcher looks for the window: only a 0700 folder of this user's.
     check(Handoff::socketPath(nullptr).empty(), "no XDG_RUNTIME_DIR: the launcher leaves it to the app");

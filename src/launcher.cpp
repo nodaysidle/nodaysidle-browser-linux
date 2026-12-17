@@ -35,7 +35,11 @@ std::string appPath() {
 }  // namespace
 
 int main(int argc, char *argv[]) {
-    const Handoff::Options options = Handoff::parse(std::vector<std::string>(argv + 1, argv + argc));
+    // argc can be 0 when a caller execs with an empty argv; never read past it.
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i)
+        args.emplace_back(argv[i]);
+    const Handoff::Options options = Handoff::parse(args);
     if (options.help) {
         std::fputs(Handoff::usage, stdout);
         return 0;
@@ -68,9 +72,10 @@ int main(int argc, char *argv[]) {
                              "or in ../lib/nodaysidle-browser/\n");
         return 127;
     }
-    std::vector<char *> appArgv(argv, argv + argc);
+    std::vector<char *> appArgv{const_cast<char *>(app.c_str())};
+    for (int i = 1; i < argc; ++i)
+        appArgv.push_back(argv[i]);
     appArgv.push_back(nullptr);
-    appArgv[0] = const_cast<char *>(app.c_str());
     ::execv(app.c_str(), appArgv.data());
     std::fprintf(stderr, "nodaysidle-browser: cannot run %s: %s\n", app.c_str(), std::strerror(errno));
     return 127;

@@ -107,9 +107,10 @@ std::string lineFor(const std::string &address, const std::string &cwd, const st
         --end;
     const std::string trimmed = line.substr(begin, end - begin);
     std::string path;
-    if (startsWith(trimmed, "./"))
+    // No working folder (it was deleted): "./x" must not turn into "/x".
+    if (startsWith(trimmed, "./") && !cwd.empty())
         path = cwd + trimmed.substr(1);
-    else if (startsWith(trimmed, "../"))
+    else if (startsWith(trimmed, "../") && !cwd.empty())
         path = cwd + "/" + trimmed;
     else if (startsWith(trimmed, "~/") && !home.empty())
         path = home + trimmed.substr(1);
