@@ -27,6 +27,9 @@ Done: every plan's result is in its file under `plans/delusional/` and in the ra
 - Found while checking the install: a browser started with `--private` always said
   "settings.json could not be read" (since `d03a858`, in v0.7.0). Fixed in `src/prefs.cpp`, with
   two checks that fail on the old code (`plans/delusional/proof/install/`).
+- The window-soak gate in `validate.sh --perf` can fail on unchanged code: four alternating runs of
+  `6f48888` and `794b199` grew -1.3 to 63.6 MB against a 60 MB limit (`plans/delusional/proof/06/window-soak-noise.txt`).
+  Re-run a single failure once; widening the warm-up would be the fix.
 
 Installed for the owner: `sudo` needs a password here, so the install is the user-level one,
 `scripts/install-desktop.sh`: `~/.local/bin/nodaysidle-browser`,

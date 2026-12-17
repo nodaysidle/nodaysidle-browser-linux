@@ -1,0 +1,10 @@
+# Window soak noise, 2026-12-17, same machine, one private seat, runs alternated old/new.
+# old = 6f48888, new = 794b199 (code of 1aa19e6). Command: tests/window-soak.sh <app> <launcher> <dir>
+old1 growth -1312 KB
+new1 growth 2544 KB
+old2 growth 63576 KB  FAIL (limit: 60000 KB growth)
+new2 growth -2128 KB
+# Earlier the same day on 794b199: 38360 KB (inside validate.sh --perf), 51228 KB, 44280 KB.
+# Reading: the gate can fail on unchanged code. The rounds 6-8 baseline itself moves by about 55 MB
+# (515080 to 572908 KB), so the 60000 KB limit has little headroom. The code before the fix grew
+# 320396 KB, so the gate still tells a leak apart, but a single failure should be re-run once before it is believed.

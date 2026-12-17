@@ -72,6 +72,9 @@ growth 320,396 KB, FAIL. New code: 7,972 KB, pass (`proof/06/window-soak-gate.tx
   over 100 windows 1,189 -> 197 MB, about 6x less. DevTools windows, the private window and list
   reload: not measured.
 - Why the gap: the DevTools and private-window soaks need their own close paths; not built in this run.
+- Gate noise (measured 2026-12-17, `proof/06/window-soak-noise.txt`): unchanged code grew from -1.3 MB
+  to 63.6 MB over four runs, and one run failed the 60,000 KB limit. A leak like the one fixed (320 MB) is
+  still far outside that, but re-run a single failure once before believing it.
 - Review findings closed: 1 of 1. Gemini (opencode, google/gemini-pro-latest) found the first gate
   compared against rounds 4-6, still warm-up, with too wide a limit for the gap; the gate now
   compares rounds 14-16 with 6-8 at 60 MB. It found nothing wrong in the trim, the round ranges, the
