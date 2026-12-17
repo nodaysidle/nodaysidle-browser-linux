@@ -1,7 +1,7 @@
-# c84f73b, old code: git apply -R of the c84f73b src/SettingsPanel.qml diff
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# c84f73b, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - git apply -R of the c84f73b src/SettingsPanel.qml diff
 
-## nds-qmltests
+## nds-qmltests, revert of src/SettingsPanel.qml
 FAIL!  : nds_qml::RegressSettings::test_c84f73b_aRefusedAddressIsReadOut() c84f73b: the refusal is the field's description
 FAIL!  : nds_qml::RegressSettings::test_c84f73b_theUseButtonSaysTheAddressIsInUse() c84f73b: a screen reader hears that the custom address is in use
-Totals: 64 passed, 2 failed, 0 skipped, 0 blacklisted, 323ms
+Totals: 74 passed, 2 failed, 0 skipped, 0 blacklisted

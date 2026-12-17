@@ -1,3 +1,14 @@
 FAIL 0c9b35c: undoRemoveBookmark puts the bookmark back
 FAIL 0c9b35c: the restored bookmark is saved
 checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# 0c9b35c, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/PasswordsPanel.qml: armOrDelete() removes the login at once, with no second click
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_0c9b35c_deletingALoginTakesASecondClick() 0c9b35c: one click on Delete removes nothing
+# also failed, a check of another fix that leans on the same code:
+#   RegressPasswords::test_7d0ef5e_escapeCancelsAnArmedDeleteBeforeItCloses
+#   RegressPasswords::test_c963f13_theDeleteKeyArmsThenDeletesTheCurrentRow
+Totals: 73 passed, 3 failed, 0 skipped, 0 blacklisted

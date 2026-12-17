@@ -1,2 +1,13 @@
 FAIL b69a220: 2000 isBookmarked lookups in 5000 bookmarks take 6225 ms, need < 250
 checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# b69a220, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/PasswordsPanel.qml: no Enter/Return handler on the list, and a row is tinted (actions shown) only on hover, not when it is the keyboard's current row
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_b69a220_enterOnTheCurrentRowShowsItsPassword() b69a220: Enter on the row the keyboard picked shows its password
+FAIL!  : nds_qml::RegressPasswords::test_b69a220_theKeyboardsRowShowsItsActionsWithoutAMouse() 'b69a220: the current row's Show, Copy and Delete are there without a hover' returned FALSE. ()
+# also failed, a check of another fix that leans on the same code:
+#   RegressPasswords::test_0c9b35c_deletingALoginTakesASecondClick
+Totals: 73 passed, 3 failed, 0 skipped, 0 blacklisted

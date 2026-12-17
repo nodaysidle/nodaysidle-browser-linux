@@ -1,1 +1,9 @@
 checks: 6420 passed, 0 failed (125 themes, 5125 contrast pairs)
+
+# ---- second part: page-script and QML checks (plan 09, regress B) ----
+# b69a220, real tree at HEAD bee5b75
+
+## nds-qmltests
+PASS   : nds_qml::RegressPasswords::test_b69a220_enterOnTheCurrentRowShowsItsPassword()
+PASS   : nds_qml::RegressPasswords::test_b69a220_theKeyboardsRowShowsItsActionsWithoutAMouse()
+Totals: 76 passed, 0 failed, 0 skipped, 0 blacklisted

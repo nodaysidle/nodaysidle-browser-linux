@@ -1,0 +1,6 @@
+# d50c2d9, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/PasswordsPanel.qml: the import buttons never say "Importing…", and a click on a source starts an import whether one runs or not
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_d50c2d9_aRunningImportIsShownAndNotStartedAgain() 'd50c2d9: the CSV button no longer offers an import while one runs' returned FALSE. ()
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted

@@ -1,11 +1,12 @@
 checks: 6420 passed, 0 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# 4d9d153, real tree at HEAD
+# 4d9d153, real tree at HEAD bee5b75
 
 ## nds-checks (tests/regress_qml.inc)
-checks: 6374 passed, 0 failed (125 themes, 5125 contrast pairs)
+checks: 6375 passed, 0 failed (125 themes, 5125 contrast pairs)
 
 ## nds-qmltests
 PASS   : nds_qml::RegressControls::test_4d9d153_aDisabledMenuItemUsesTheReadableMutedInk()
-Totals: 66 passed, 0 failed, 0 skipped, 0 blacklisted
+PASS   : nds_qml::RegressPasswords::test_4d9d153_aLoginWithNoUsernameUsesTheReadableMutedInk()
+Totals: 76 passed, 0 failed, 0 skipped, 0 blacklisted

@@ -14,14 +14,24 @@ FAIL c963f13: a #8a8a8a background without a mode line is a light theme
 checks: 6407 passed, 13 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# c963f13, old code: hand revert of src/login.js (usernameField(null) matches autocomplete=username only; the save-on-click handler has no link skip, the short skip-word list, no same-form check) and src/IconButton.qml (a click always takes focus, Tab and keys ignore enabled)
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# c963f13, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/login.js (usernameField(null) matches autocomplete=username only; the save-on-click handler has no link skip, the short skip-word list, no same-form check) and src/IconButton.qml (a click always takes focus, Tab and keys ignore enabled)
+# - hand revert of src/PasswordsPanel.qml: no Delete/Backspace key on the list (deleteCurrent unused)
+# - hand revert of src/home.html: the hidden nd_home=1 input removed
 
-## nds-checks (tests/regress_qml.inc)
+## nds-checks (tests/regress_qml.inc), revert of src/login.js
 FAIL c963f13: an identifier-first page whose account field is an email field gets the account filled
 FAIL c963f13: Forgot password, a link or another form's button does not offer to save the login
-checks: 6372 passed, 2 failed (125 themes, 5125 contrast pairs)
+checks: 6373 passed, 2 failed (125 themes, 5125 contrast pairs)
 
-## nds-qmltests
+## nds-qmltests, revert of src/IconButton.qml
 FAIL!  : nds_qml::RegressControls::test_c963f13_aClickDoesNotTakeTheKeyboardFromTheField() 'c963f13: a mouse click on a button leaves the keyboard in the text field' returned FALSE. ()
-Totals: 65 passed, 1 failed, 0 skipped, 0 blacklisted, 332ms
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_c963f13_theDeleteKeyArmsThenDeletesTheCurrentRow() c963f13: Delete arms the current row
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted
+
+## nds-checks (tests/regress_qml.inc), revert of src/home.html
+FAIL c963f13: the start page's search form sends the hidden nd_home=1 that marks it as the browser's own
+checks: 6374 passed, 1 failed (125 themes, 5125 contrast pairs)

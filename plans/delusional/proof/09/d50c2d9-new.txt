@@ -1,0 +1,5 @@
+# d50c2d9, real tree at HEAD bee5b75
+
+## nds-qmltests
+PASS   : nds_qml::RegressPasswords::test_d50c2d9_aRunningImportIsShownAndNotStartedAgain()
+Totals: 76 passed, 0 failed, 0 skipped, 0 blacklisted

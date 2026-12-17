@@ -2,12 +2,12 @@ FAIL 013a0a3: a view without an input item says noinput, not refused: got "refus
 checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# 013a0a3, old code: hand revert of src/hints.js: a completed label activates at once (no chosen/commit), a covered target in open mode is script-clicked instead of refused, the overlay is cleared before the click is sent, no MutationObserver puts the overlay back
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# 013a0a3, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/hints.js: a completed label activates at once (no chosen/commit), a covered target in open mode is script-clicked instead of refused, the overlay is cleared before the click is sent, no MutationObserver puts the overlay back
 
-## nds-checks (tests/regress_qml.inc)
+## nds-checks (tests/regress_qml.inc), revert of src/hints.js
 FAIL 013a0a3: a link covered after its label was drawn is refused, never script-clicked instead
 FAIL 013a0a3: a completed label waits for the key's release (commit) and ignores further keys
 FAIL 013a0a3: the overlay stays until the page has seen the real click, or a second has passed
 FAIL 013a0a3: an overlay the page removes comes back once; removed again, hints end and the browser is told
-checks: 6370 passed, 4 failed (125 themes, 5125 contrast pairs)
+checks: 6371 passed, 4 failed (125 themes, 5125 contrast pairs)

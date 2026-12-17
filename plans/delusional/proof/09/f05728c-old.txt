@@ -1,7 +1,7 @@
-# f05728c, old code: git apply -R of the f05728c src/hints.js diff (host element nd-hints-root, no :host::before/::after lock)
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# f05728c, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - git apply -R of the f05728c src/hints.js diff (host element nd-hints-root, no :host::before/::after lock)
 
-## nds-checks (tests/regress_qml.inc)
+## nds-checks (tests/regress_qml.inc), revert of src/hints.js
 FAIL f05728c: the hint overlay's host is a plain div, not a custom-element name a page can define first
 FAIL f05728c: a page's div::before and div::after rules draw nothing on the overlay host
-checks: 6372 passed, 2 failed (125 themes, 5125 contrast pairs)
+checks: 6373 passed, 2 failed (125 themes, 5125 contrast pairs)

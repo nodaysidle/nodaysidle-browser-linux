@@ -2,20 +2,26 @@ FAIL 7d0ef5e: the fill script does not fill a document that moved to another ori
 checks: 6419 passed, 1 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# 7d0ef5e, old code: hand revert of src/login.js (no o in messages, __ndFill fills the first empty password field, onGesture uses visible() not seen(), no isTrusted or gesture window on submit, Enter and click) and src/IconButton.qml + src/ThemedMenuItem.qml (accent focus ring, no PlainText on the label, tooltip and menu item)
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# 7d0ef5e, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/login.js (no o in messages, __ndFill fills the first empty password field, onGesture uses visible() not seen(), no isTrusted or gesture window on submit, Enter and click) and src/IconButton.qml + src/ThemedMenuItem.qml (accent focus ring, no PlainText on the label, tooltip and menu item)
+# - hand revert of src/PasswordsPanel.qml: handleEscape() closes at once, as before 7d0ef5e
 
-## nds-checks (tests/regress_qml.inc)
-FAIL login.js sends save-masked behind the nonce: 34e936166089d372695c238a21621c43{"t":"save-masked","s":"4ed650ac18243c505ac9bd8d998bf3e1","d":"u7rrrqmee09VHJwcfHSuUq0ENtlwI9gAhd4F4mHkwNcZ"}
+## nds-checks (tests/regress_qml.inc), revert of src/login.js
 FAIL 7d0ef5e: every login message names the sending document's origin
 FAIL 7d0ef5e: a saved password goes only into the password field the person clicked
 FAIL 7d0ef5e: a click on a see-through, covered or off-screen password field does not ask for the password
 FAIL 7d0ef5e: a script cannot raise the save prompt (script submit, Enter or click, or a submit with no recent gesture)
-checks: 6369 passed, 5 failed (125 themes, 5125 contrast pairs)
+# also failed, a check of another fix that leans on the same code:
+#   login.js sends save-masked behind the nonce: 908f7254d27d4669bad0feb223c3c59c{"t":"save-masked","s":"b17e14d7f
+checks: 6370 passed, 5 failed (125 themes, 5125 contrast pairs)
 
-## nds-qmltests
+## nds-qmltests, revert of src/IconButton.qml and src/ThemedMenuItem.qml
 FAIL!  : nds_qml::RegressControls::test_7d0ef5e_aButtonLabelIsPlainText() 7d0ef5e: a button label (a saved username) is not read as markup
 FAIL!  : nds_qml::RegressControls::test_7d0ef5e_aMenuItemIsPlainText() 7d0ef5e: a menu item (a page title) is not read as markup
 FAIL!  : nds_qml::RegressControls::test_7d0ef5e_theFocusRingUsesTheFocusRingColour() '7d0ef5e: a focused button's ring has the 3:1 focus colour' returned FALSE. ()
 FAIL!  : nds_qml::RegressControls::test_7d0ef5e_theSharedTooltipIsPlainText() 7d0ef5e: the shared tooltip shows names (a site, a username) as plain text
-Totals: 62 passed, 4 failed, 0 skipped, 0 blacklisted, 370ms
+Totals: 72 passed, 4 failed, 0 skipped, 0 blacklisted
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_7d0ef5e_escapeCancelsAnArmedDeleteBeforeItCloses() 7d0ef5e: the first Escape cancels the armed delete
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted

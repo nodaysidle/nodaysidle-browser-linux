@@ -3,13 +3,18 @@ FAIL 4d9d153: lighter_bg names the surface: got "#1c1d1f", want "#234567"
 checks: 6418 passed, 2 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# 4d9d153, old code: hand revert of src/home.html (the inline theme <script> before <style> removed) and src/ThemedMenuItem.qml (theme.muted, which the theme no longer has, instead of theme.mutedText)
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# 4d9d153, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/home.html (the inline theme <script> before <style> removed) and src/ThemedMenuItem.qml (theme.muted, which the theme no longer has, instead of theme.mutedText)
+# - hand revert of src/PasswordsPanel.qml: the username line uses theme.muted, which the theme no longer has, instead of theme.mutedText
 
-## nds-checks (tests/regress_qml.inc)
+## nds-checks (tests/regress_qml.inc), revert of src/home.html
 FAIL 4d9d153: the start page applies the injected Omarchy theme before its stylesheet, so the first paint has it
-checks: 6373 passed, 1 failed (125 themes, 5125 contrast pairs)
+checks: 6374 passed, 1 failed (125 themes, 5125 contrast pairs)
 
-## nds-qmltests
+## nds-qmltests, revert of src/ThemedMenuItem.qml
 FAIL!  : nds_qml::RegressControls::test_4d9d153_aDisabledMenuItemUsesTheReadableMutedInk() '4d9d153: a disabled menu item uses mutedText' returned FALSE. ()
-Totals: 65 passed, 1 failed, 0 skipped, 0 blacklisted, 361ms
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_4d9d153_aLoginWithNoUsernameUsesTheReadableMutedInk() '4d9d153: its ink is mutedText' returned FALSE. ()
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted

@@ -1,8 +1,14 @@
-# 8181fa4, old code: hand revert of src/IconButton.qml: no activeFocusOnTab, no Accessible role/name/description/press action, no Enter/Space handler
-# scratch copy of HEAD (git archive), only that revert, built and run there.
+# 8181fa4, old code: a scratch copy of HEAD bee5b75 (git archive) with only one revert at a time, built and run there.
+# - hand revert of src/IconButton.qml: no activeFocusOnTab, no Accessible role/name/description/press action, no Enter/Space handler
+# - hand revert of src/PasswordsPanel.qml: the close button, the search field and the row actions lose the names and Button role 8181fa4 gave them
 
-## nds-qmltests
+## nds-qmltests, revert of src/IconButton.qml
 FAIL!  : nds_qml::RegressControls::test_8181fa4_aScreenReaderSeesANamedButton() 8181fa4: the button has the Button role
 FAIL!  : nds_qml::RegressControls::test_8181fa4_tabReachesTheButtonAndEnterOrSpacePressesIt() '8181fa4: Tab moves from the field to the button' returned FALSE. ()
-FAIL!  : nds_qml::TabSwitcher::test_row_close_button_click() 'found close button on the highlighted row' returned FALSE. ()
-Totals: 63 passed, 3 failed, 0 skipped, 0 blacklisted, 347ms
+# also failed, a check of another fix that leans on the same code:
+#   TabSwitcher::test_row_close_button_click
+Totals: 73 passed, 3 failed, 0 skipped, 0 blacklisted
+
+## nds-qmltests, revert of src/PasswordsPanel.qml
+FAIL!  : nds_qml::RegressPasswords::test_8181fa4_aScreenReaderCanNameThePanelsControls() '8181fa4: the close control is a named button' returned FALSE. ()
+Totals: 75 passed, 1 failed, 0 skipped, 0 blacklisted

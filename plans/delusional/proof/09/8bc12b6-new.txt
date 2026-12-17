@@ -1,7 +1,7 @@
 checks: 6420 passed, 0 failed (125 themes, 5125 contrast pairs)
 
 # ---- second part: page-script and QML checks (plan 09, regress B) ----
-# 8bc12b6, real tree at HEAD
+# 8bc12b6, real tree at HEAD bee5b75
 
 ## nds-checks (tests/regress_qml.inc)
-checks: 6374 passed, 0 failed (125 themes, 5125 contrast pairs)
+checks: 6375 passed, 0 failed (125 themes, 5125 contrast pairs)
