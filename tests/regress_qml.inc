@@ -575,16 +575,21 @@ void regressHintsChecks() {
                     "8bc12b6: when no input item takes the real click, the hinted element gets exactly one script click");
     }
     {
+        // A cover laid over the first link after its label was drawn.
         RegressPage page(kHintsPage, hints);
-        page.run("var results = [];"
+        page.run("var results = {};"
                  "['open', 'newTab', 'yank'].forEach(function (mode) {"
                  "  H().start({ mode: mode });"
                  "  var cover = __el('div', {}, null, [0, 0, 400, 40]); cover.z = 10;"
-                 "  results.push(pick('a'));"
+                 "  results[mode] = pick('a');"
+                 "  H().clickPending();"
                  "  cover.remove();"
-                 "});");
-        page.expect("results.every(function (r) { return r.status === 'refused' && r.reason === 'covered'; }) && linkA.clickCount === 0",
-                    "013a0a3: a link covered after its label was drawn is refused, never clicked, opened or copied");
+                 "});"
+                 "function refused(r) { return r.status === 'refused' && r.reason === 'covered'; }");
+        page.expect("refused(results.open) && linkA.clickCount === 0",
+                    "013a0a3: a link covered after its label was drawn is refused, never script-clicked instead");
+        page.expect("refused(results.newTab) && refused(results.yank)",
+                    "b670b68: a covered link is refused in the new-tab and copy modes too, never opened or copied");
     }
     {
         RegressPage page(kHintsPage, hints);
