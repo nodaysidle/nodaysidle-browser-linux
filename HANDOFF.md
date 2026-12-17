@@ -24,6 +24,9 @@ Done: every plan's result is in its file under `plans/delusional/` and in the ra
   from +24.1 MB to -1.0 MB per round. 02: 75 dead lines deleted. 08: skipped. 10: the skill
   `.claude/skills/measure-and-prove`.
 - Branch `delusional/04-launcher` was fast-forwarded into `master` and both were pushed. No tag.
+- Found while checking the install: a browser started with `--private` always said
+  "settings.json could not be read" (since `d03a858`, in v0.7.0). Fixed in `src/prefs.cpp`, with
+  two checks that fail on the old code (`plans/delusional/proof/install/`).
 
 Installed for the owner: `sudo` needs a password here, so the install is the user-level one,
 `scripts/install-desktop.sh`: `~/.local/bin/nodaysidle-browser`,

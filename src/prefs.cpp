@@ -28,8 +28,6 @@ Preferences::Preferences(const QString &path, QObject *parent, bool privateSessi
     m_save.setInterval(400);
     connect(&m_save, &QTimer::timeout, this, &Preferences::flush);
     load();
-    if (m_privateSession)
-        m_readOnly = true;
 }
 
 Preferences::~Preferences() {
@@ -301,7 +299,9 @@ void Preferences::markChanged() {
 
 void Preferences::flush() {
     m_save.stop();
-    if (!m_dirty || m_readOnly)
+    // A private session never writes the file; readOnly() is kept for a file that could not be read,
+    // which the start-up notice reports.
+    if (!m_dirty || m_readOnly || m_privateSession)
         return;
     QJsonArray zoom;
     for (const QString &host : std::as_const(m_zoomOrder))

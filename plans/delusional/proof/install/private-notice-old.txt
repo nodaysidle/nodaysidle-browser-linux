@@ -1,0 +1,10 @@
+# A private start always said "settings.json could not be read" (since d03a858, in v0.7.0).
+# Found while checking the installed build on a private seat: scripts/ui-browser.sh <installed launcher> <dir> --private
+# showed the notice on a fresh profile with no settings file.
+# Cause: Preferences set m_readOnly for a private session to stop saving, and main.cpp shows the
+# "could not be read" notice whenever readOnly() is true; prefs.h documents readOnly() as
+# "the file was there but unreadable".
+# Command: QT_QPA_PLATFORM=offscreen ./nds-checks (tests/checks.pro build), checks added first, src unchanged
+FAIL a private start that read its settings does not say settings.json could not be read
+FAIL a private start with no settings file does not say settings.json could not be read
+checks: 6641 passed, 2 failed (125 themes, 5125 contrast pairs)

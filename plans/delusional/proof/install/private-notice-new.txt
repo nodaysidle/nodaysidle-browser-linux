@@ -1,0 +1,6 @@
+# After the fix: Preferences no longer marks a private session read-only; flush() skips a private session.
+# Command: QT_QPA_PLATFORM=offscreen ./nds-checks (tests/checks.pro build)
+checks: 6643 passed, 0 failed (125 themes, 5125 contrast pairs)
+# bash scripts/validate.sh: exit 0 (checks 6643 passed, nds_qml 76 passed)
+# Seat: scripts/ui-browser.sh <build>/nodaysidle-browser <dir> --private on a fresh profile:
+# no notice after 6 s (the old build showed it at the same moment), 0 files written under data and config.

@@ -524,6 +524,11 @@ void privateSessionChecks(const QString &dataDir) {
         b.flushHistory();
         Preferences p(dataDir + "/settings.json", nullptr, true);
         checkEq(p.searchEngine(), "kagi", "a private window reads the normal settings");
+        check(!p.readOnly(), "a private start that read its settings does not say settings.json could not be read");
+        {
+            Preferences fresh(dataDir + "/no-such-dir/settings.json", nullptr, true);
+            check(!fresh.readOnly(), "a private start with no settings file does not say settings.json could not be read");
+        }
         p.setZoomFor("https://zoom.example/", 2.0);
         p.setSearchEngine("brave");
         checkEq(p.searchEngine(), "brave", "a setting changes in the private window itself");
