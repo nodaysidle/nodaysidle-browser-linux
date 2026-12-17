@@ -4,6 +4,7 @@
 
 #include "adblock.h"
 #include "backend.h"
+#include "handoff.h"
 #include "importer.h"
 #include "launch.h"
 #include "listupdater.h"
@@ -35,6 +36,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJSEngine>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -72,6 +75,10 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 namespace {
 
@@ -272,6 +279,135 @@ void argumentChecks() {
     // Omarchy's launcher greps --help for MOZ_LOG to spot Firefox-family browsers.
     check(!text.isEmpty() && !text.contains("MOZ_LOG"), "the help never says MOZ_LOG, so the launcher passes --incognito");
     check(QString::fromLatin1(Launch::version).count('.') == 2, "a version number");
+}
+
+// --- Handoff: the launcher's way to the running window --------------------------------
+
+namespace {
+
+// Runs Handoff::send on a thread while this one serves a QLocalServer at path, which writes
+// the protocol-2 greeting when greet is set. Returns what the window received.
+QByteArray handOver(const QString &path, bool greet, const std::vector<std::string> &lines, bool newWindow,
+                    Handoff::Result *result) {
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    if (!server.listen(path)) {
+        check(false, "fixture: listen on " + path + ": " + server.errorString());
+        return {};
+    }
+    QByteArray received;
+    bool closed = false;
+    QObject::connect(&server, &QLocalServer::newConnection, [&] {
+        QLocalSocket *socket = server.nextPendingConnection();
+        QObject::connect(socket, &QLocalSocket::readyRead, [&received, socket] { received += socket->readAll(); });
+        QObject::connect(socket, &QLocalSocket::disconnected, [&closed, &received, socket] {
+            received += socket->readAll();
+            closed = true;
+        });
+        if (greet)
+            socket->write("nodaysidle 2\n");
+    });
+    std::atomic<bool> done{false};
+    std::thread client([&] {
+        *result = Handoff::send(path.toStdString(), lines, newWindow);
+        done = true;
+    });
+    QElapsedTimer timer;
+    timer.start();
+    while ((!done || (*result == Handoff::Result::Sent && !closed)) && timer.elapsed() < 3000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    client.join();
+    return received;
+}
+
+}  // namespace
+
+void handoffChecks() {
+    // The bytes on the socket are the protocol the running window (and a v0.6.0 one) reads.
+    checkEq(QString::fromStdString(Handoff::payload({}, false, true)), "\n", "no addresses: a lone line break, a new window");
+    checkEq(QString::fromStdString(Handoff::payload({"https://a.example/", "b c"}, true, true)),
+            "nodaysidle:new-window\nhttps://a.example/\nb c\n", "protocol 2: the new-window line, then one line each");
+    checkEq(QString::fromStdString(Handoff::payload({"https://a.example/"}, true, false)), "https://a.example/\n",
+            "a v0.6.0 window never gets the new-window line");
+
+    // The launcher hands addresses over without the window's Qt, so it must send lines the
+    // window opens exactly as it opened the lines the app used to send (Backend::addressFor).
+    QTemporaryDir dir;
+    const QString root = QFileInfo(dir.path()).canonicalFilePath();
+    QDir().mkpath(root + "/sub");
+    QDir().mkpath(root + "/home");
+    for (const QString &name : QStringList{"/page.html", "/sub/x.html", "/home/h.html"}) {
+        QFile f(root + name);
+        check(f.open(QIODevice::WriteOnly), "fixture: " + name);
+    }
+    const QString oldCwd = QDir::currentPath();
+    const QByteArray oldHome = qgetenv("HOME");
+    QDir::setCurrent(root + "/sub");
+    qputenv("HOME", (root + "/home").toUtf8());
+    const QString tmpl = "https://search.example/?q=%s";
+    for (const QString &input : QStringList{"./x.html", "../page.html", " ./x.html ", "./x.html\n", "./missing.html",
+                                 "../sub/./x.html", "~/h.html", "~/missing.html", root + "/page.html",
+                                 root + "/nothing", "https://a.example/x?y=1", "HTTP://A.example", "example.com",
+                                 "two words", "a\nb", "localhost:8080/x", "file:///etc/hostname", "", "about:blank",
+                                 "javascript:alert(1)", "../", "."}) {
+        const QString address = Backend::addressFor(input);
+        const QString oldLine = address.isEmpty() ? Backend::cleanInput(input) : address;
+        const QString newLine = QString::fromStdString(
+            Handoff::lineFor(input.toStdString(), (root + "/sub").toStdString(), (root + "/home").toStdString()));
+        check(!newLine.contains('\n') && !newLine.contains('\r'), "a handed-over line holds no line break: " + input);
+        checkEq(Backend::normalizeAddress(newLine, tmpl, false), Backend::normalizeAddress(oldLine, tmpl, false),
+                "the window opens the same address from the launcher's line for '" + input + "'");
+    }
+    QDir::setCurrent(oldCwd);
+    qputenv("HOME", oldHome);
+
+    // Where the launcher looks for the window: only a 0700 folder of this user's.
+    check(Handoff::socketPath(nullptr).empty(), "no XDG_RUNTIME_DIR: the launcher leaves it to the app");
+    check(Handoff::socketPath("run/user/1000").empty(), "a relative XDG_RUNTIME_DIR is not trusted");
+    const QString run = root + "/run";
+    QDir().mkpath(run);
+    QFile::setPermissions(run, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    checkEq(QString::fromStdString(Handoff::socketPath(run.toUtf8().constData())), run + "/nodaysidle-browser.sock",
+            "a 0700 runtime folder: the same socket the app listens on");
+    checkEq(QString::fromStdString(Handoff::socketPath(run.toUtf8().constData())),
+            Launch::instanceSocketPath(run, root + "/data"), "the launcher and the app agree on the socket");
+    QFile::setPermissions(run, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup
+                                   | QFile::ReadOther | QFile::ExeOther);
+    check(Handoff::socketPath(run.toUtf8().constData()).empty(), "a 0755 runtime folder is not trusted");
+    QFile::setPermissions(run, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    const QString deep = root + "/" + QString(std::max<qsizetype>(1, 104 - root.size() - 23), 'd');
+    QDir().mkpath(deep);
+    QFile::setPermissions(deep, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    check((deep + "/nodaysidle-browser.sock").toUtf8().size() > 104 && Handoff::socketPath(deep.toUtf8().constData()).empty(),
+          "a socket path over 104 bytes is left to the app");
+
+    // On the wire: what a window receives from Handoff::send.
+    const QString socket = run + "/nodaysidle-browser.sock";
+    Handoff::Result result = Handoff::Result::Unavailable;
+    QByteArray got = handOver(socket, true, {"https://a.example/", root.toStdString() + "/page.html"}, true, &result);
+    check(result == Handoff::Result::Sent, "protocol-2 window: sent");
+    checkEq(QString::fromUtf8(got), "nodaysidle:new-window\nhttps://a.example/\n" + root + "/page.html\n",
+            "protocol-2 window gets the new-window line and every address");
+    got = handOver(socket, true, {}, false, &result);
+    check(result == Handoff::Result::Sent && got == "\n", "no addresses: the window gets a lone line break");
+    got = handOver(socket, false, {"https://a.example/"}, true, &result);
+    check(result == Handoff::Result::Sent && got == "https://a.example/\n",
+          "a v0.6.0 window (no greeting) gets the addresses without the new-window line, got " + QString::fromUtf8(got));
+
+    QElapsedTimer timer;
+    timer.start();
+    check(Handoff::send(socket.toStdString(), {"https://a.example/"}, false) == Handoff::Result::Unavailable,
+          "nothing listening: unavailable, so the launcher starts the app");
+    // A socket file left behind by a crash: connect is refused at once.
+    const int stale = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::strncpy(address.sun_path, socket.toUtf8().constData(), sizeof address.sun_path - 1);
+    check(::bind(stale, reinterpret_cast<sockaddr *>(&address), sizeof address) == 0, "fixture: a stale socket file");
+    ::close(stale);
+    check(QFileInfo::exists(socket) && Handoff::send(socket.toStdString(), {"https://a.example/"}, false) == Handoff::Result::Unavailable,
+          "a stale socket file: unavailable");
+    check(timer.elapsed() < 150, QString("an absent window costs no wait, took %1 ms").arg(timer.elapsed()));
 }
 
 // --- History -------------------------------------------------------------------------
@@ -3947,6 +4083,7 @@ int main(int argc, char **argv) {
     }
     launchChecks();
     argumentChecks();
+    handoffChecks();
     corruptFileCheck(dataDir);
     privateSessionChecks(dataDir);
     unreadableFileCheck(dataDir);

@@ -9,7 +9,11 @@ cd "${ROOT}"
 # gets its own build folders: make goes by file times, so a folder shared by two trees can
 # link objects compiled from the other one.
 tree="$(printf '%s' "$ROOT" | md5sum | cut -c1-8)"
-BUILD_DIR="${BUILD_DIR:-/tmp/nds-browser-validate-$tree}" ./bin/build
+BUILD_DIR="${BUILD_DIR:-/tmp/nds-browser-validate-$tree}"
+BUILD_DIR="$BUILD_DIR" ./bin/build
+
+# The nodaysidle-browser command in front of the app: no Qt, same answers, safe handoff.
+tests/launcher.sh "$BUILD_DIR"
 
 # qmllint's "unqualified" warnings are context-property noise here (theme, backend,
 # vault and importer are context properties), so only real findings gate.

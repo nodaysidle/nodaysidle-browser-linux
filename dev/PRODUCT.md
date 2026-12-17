@@ -37,7 +37,7 @@ It focuses on:
 
 ## Actual Project Commands
 
-Setup: `./bin/build` (qmake6 + make into `build/nodaysidle-browser`)
+Setup: `./bin/build` (qmake6 + make into `build/nodaysidle-browser`, the launcher, and `build/nodaysidle-browser-app`)
 Start: `./bin/run [URL]`
 Unit/Integration Checks: `bash scripts/validate.sh` (out-of-tree build, qmllint, `tests/checks.cpp` window-less checks, and `tests/qml/` QML tests)
 Release Validation: `bash scripts/validate.sh` plus headless UI testing on a private Wayland seat (`scripts/ui-seat.sh`) with sealed test browsers (`scripts/ui-browser.sh`)

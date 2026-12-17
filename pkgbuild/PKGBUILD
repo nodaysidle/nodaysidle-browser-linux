@@ -26,7 +26,9 @@ build() {
 
 package() {
   local src="$startdir/.."
+  # The command is a small launcher (no Qt) that hands addresses to a running window or runs the app.
   install -Dm755 "$srcdir/b/nodaysidle-browser" "$pkgdir/usr/bin/nodaysidle-browser"
+  install -Dm755 "$srcdir/b/nodaysidle-browser-app" "$pkgdir/usr/lib/nodaysidle-browser/nodaysidle-browser-app"
   install -Dm644 "$src/desktop/com.nodaysidle.Browser.desktop" \
     "$pkgdir/usr/share/applications/com.nodaysidle.Browser.desktop"
   install -Dm644 "$src/assets/icon.svg" \

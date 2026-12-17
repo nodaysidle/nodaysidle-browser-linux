@@ -352,7 +352,8 @@ competitor research is committed as `docs/research/competition-2026-12.md`.
 | `src/ShortcutsOverlay.qml` | F1 shortcut list |
 | `src/login.js` | login detection, fill, masked save |
 | `src/importer.{h,cpp}` | bookmarks, history and passwords from other browsers |
-| `src/main.cpp`, `src/launch.{h,cpp}` | instance lock and socket; flags, usage text and the version string |
+| `src/launcher.cpp`, `src/handoff.{h,cpp}` | the `nodaysidle-browser` command: no Qt; flags, usage text, version string and the fast handoff to a running window; otherwise execs `nodaysidle-browser-app` (sibling, or `../lib/nodaysidle-browser/`). Tested by `tests/launcher.sh` and `handoffChecks` |
+| `src/main.cpp`, `src/launch.{h,cpp}` | the app: instance lock and socket, the slow handoff (private, Qt flags, no trusted runtime dir); `Launch::` wraps `Handoff::` |
 | `src/safetext.js` | download names and link labels made safe to show |
 | `src/vault.{h,cpp}` | passwords |
 | `tests/checks.cpp`, `tests/qml/`, `scripts/validate.sh` | test suite |

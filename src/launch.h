@@ -3,11 +3,13 @@
 #include <QString>
 #include <QStringList>
 
+#include "handoff.h"
+
 // Decisions main() makes before the window exists, kept free of side effects so the checks
 // can run them.
 namespace Launch {
 
-inline constexpr char version[] = "0.7.0";
+using Handoff::version;
 
 // What the command line asks for.
 struct Options {
@@ -21,7 +23,7 @@ struct Options {
     QStringList unknownFlags;
 };
 
-// arguments: argv without the program name.
+// arguments: argv without the program name. Handoff::parse, in Qt types.
 Options parseArguments(const QStringList &arguments);
 // The --help text.
 QString usage();

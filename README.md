@@ -38,7 +38,7 @@ Or build from source:
 ```sh
 git clone https://github.com/nodaysidle/nodaysidle-browser-linux.git
 cd nodaysidle-browser-linux
-./bin/build     # qmake6 + make, writes build/nodaysidle-browser
+./bin/build     # qmake6 + make, writes build/nodaysidle-browser (the command) and build/nodaysidle-browser-app
 ./bin/install   # makepkg -fsi: install the package so it shows in the launcher
 ```
 
@@ -62,7 +62,7 @@ Type or click
   -> ask         optional DeepSeek page Q&A and TypeSafe scam check — only when you press a button
 ```
 
-Colors follow your live Omarchy theme and corner radius follows Hyprland. A second launch hands its URLs to the running window, so links from other apps open as tabs.
+Colors follow your live Omarchy theme and corner radius follows Hyprland. A second launch hands its URLs to the running window, so links from other apps open as tabs. The `nodaysidle-browser` command is a small launcher without Qt: it hands the URLs over in a few milliseconds and starts the app (`nodaysidle-browser-app`) only when no window is running.
 
 ## Privacy
 
