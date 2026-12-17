@@ -1,0 +1,30 @@
+# plan 01 after: the search stops at the rows it shows; same command, machine and fixture
+# 7.3.6-17-omarchy | 22 | model name	: Intel(R) Core(TM) Ultra 7 155H
+# command: NDS_PERF_GATE=1 NDS_PERF_ONLY=1 QT_QPA_PLATFORM=offscreen ./nds-checks  (tests/checks.pro build, fixture 42e99b9a179d)
+
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 27 us  p95 128 us  p99 335 us  max 2981 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 75 us  p95 103 us
+exit 0
+--
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 26 us  p95 126 us  p99 327 us  max 2882 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 75 us  p95 114 us
+exit 0
+--
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 26 us  p95 126 us  p99 329 us  max 2892 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 71 us  p95 107 us
+exit 0
+--
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 26 us  p95 125 us  p99 327 us  max 2988 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 77 us  p95 113 us
+exit 0
+--
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 26 us  p95 134 us  p99 342 us  max 2912 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 77 us  p95 123 us
+exit 0
+
+# full checks: checks: 6638 passed, 0 failed (125 themes, 5125 contrast pairs)

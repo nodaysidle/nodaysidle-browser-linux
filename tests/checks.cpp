@@ -2453,6 +2453,62 @@ void historySearchEquivalenceChecks(const QString &dataDir) {
         QFile::remove(dataDir + "/" + QString::fromLatin1(name));
 }
 
+// suggest() keeps each bookmark's folded text between calls. Adding, removing and restoring a
+// bookmark must show in the very next suggestion, with the same needle searched just before.
+void bookmarkSuggestFreshnessChecks(const QString &dataDir) {
+    Backend b;
+    b.clearHistory();
+    b.recordVisit("https://zebra-history.example/", "Zebra history");
+    b.flushHistory();
+    QVariantList marks;
+    for (int i = 0; i < 5; ++i)
+        marks.append(QVariantMap{{"url", QString("https://mark%1.example/").arg(i)}, {"title", QString("Mark %1").arg(i)}});
+    b.addImportedBookmarks("F01", marks);
+
+    int differ = 0;
+    const auto same = [&](const QString &q, const char *step) {
+        const QVariantList got = b.suggest(q, 8);
+        if (got == referenceSuggest(b.bookmarks(), historyFromFile(dataDir), q, 8))
+            return got;
+        ++differ;
+        std::fprintf(stderr, "FAIL suggest after %s differs for \"%s\"\n", step, qPrintable(q));
+        return got;
+    };
+    const auto hasUrl = [](const QVariantList &rows, const QString &url) {
+        for (const QVariant &row : rows)
+            if (row.toMap()["url"].toString() == url)
+                return true;
+        return false;
+    };
+
+    same("zebra", "the first search");
+    b.toggleBookmark("Zebra mark", "https://zebra-mark.example/");
+    check(hasUrl(same("zebra", "adding a bookmark"), "https://zebra-mark.example/"),
+          "suggest shows a bookmark added after the same search");
+    b.removeBookmark("https://zebra-mark.example/");
+    check(!hasUrl(same("zebra", "removing it"), "https://zebra-mark.example/"),
+          "suggest drops a removed bookmark at once");
+    b.undoRemoveBookmark();
+    check(hasUrl(same("ZEBRA", "restoring it"), "https://zebra-mark.example/"),
+          "suggest shows a restored bookmark at once");
+    b.addImportedBookmarks("F01", QVariantList{QVariantMap{{"url", "https://imported.example/"}, {"title", "Zebra import"}}});
+    check(hasUrl(same("zebra", "an import"), "https://imported.example/"), "suggest shows an imported bookmark at once");
+    b.removeBookmark("https://mark0.example/");
+    same("mark", "removing the first bookmark");
+    // One removed and one added: the same number of bookmarks, other text.
+    same("quagga", "the search before a swap");
+    b.removeBookmark("https://mark1.example/");
+    b.toggleBookmark("Quagga mark", "https://quagga.example/");
+    check(hasUrl(same("quagga", "a swap"), "https://quagga.example/"),
+          "suggest shows a bookmark swapped in, with as many bookmarks as before");
+    check(differ == 0, QString("suggest matches the reference after every bookmark change, %1 differ").arg(differ));
+
+    b.clearHistory();
+    b.flushHistory();
+    for (const char *name : {"history.json", "bookmarks.json", ".bookmarks_unseeded"})
+        QFile::remove(dataDir + "/" + QString::fromLatin1(name));
+}
+
 // --- History writes off the GUI thread (F12) -------------------------------------------------
 
 // What the writer thread reports through Backend's test hooks.
@@ -4232,6 +4288,8 @@ int main(int argc, char **argv) {
         return 1;
     QDir().mkpath(dataDir);
     perfBenches(dataDir);  // first, so its fixture does not depend on what other checks leave
+    if (qEnvironmentVariableIsSet("NDS_PERF_ONLY"))
+        return failures == 0 ? 0 : 1;
 
     const QString fixtures = QString::fromUtf8(NDS_TESTS_DIR) + "/themes";
 
@@ -4259,6 +4317,7 @@ int main(int argc, char **argv) {
     vaultStoreChecks(dataDir);
     importedHistoryChecks(dataDir);
     historySearchEquivalenceChecks(dataDir);
+    bookmarkSuggestFreshnessChecks(dataDir);
     historyWriteChecks(dataDir);
     historyUndoChecks(dataDir);
     listUpdaterChecks(dataDir);

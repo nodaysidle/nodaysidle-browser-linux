@@ -1,0 +1,24 @@
+# plan 01 baseline: code at 34bb2ac, gate limits of this commit (median 60 us, p95 400 us)
+# 2026-12-17 7.3.6-17-omarchy | 22 | model name	: Intel(R) Core(TM) Ultra 7 155H
+# command: NDS_PERF_GATE=1 NDS_PERF_ONLY=1 QT_QPA_PLATFORM=offscreen ./nds-checks  (tests/checks.pro build, fixture 42e99b9a179d)
+
+FAIL perf: suggest() median 102 us, limit 60 us
+FAIL perf: suggest() p95 1304 us, limit 400 us
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 102 us  p95 1304 us  p99 1486 us  max 3555 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 108 us  p95 188 us
+exit 1
+--
+FAIL perf: suggest() median 104 us, limit 60 us
+FAIL perf: suggest() p95 1304 us, limit 400 us
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 104 us  p95 1304 us  p99 1473 us  max 3440 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 105 us  p95 149 us
+exit 1
+--
+FAIL perf: suggest() median 101 us, limit 60 us
+FAIL perf: suggest() p95 1301 us, limit 400 us
+bench-suggest: fixture 42e99b9a179d, history entries 5000, keystrokes 1000
+bench-suggest: suggest()  median 101 us  p95 1301 us  p99 1471 us  max 3417 us
+bench-history: recordVisit+saveHistoryAsync at 5,000 entries (GUI thread)  median 102 us  p95 155 us
+exit 1

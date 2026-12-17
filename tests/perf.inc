@@ -5,15 +5,18 @@
 //   NDS_BENCH_SUGGEST=1   address-bar suggest() over a 5,000-entry history, 1,000 keystrokes
 //   NDS_BENCH_HISTORY=1   the GUI-thread cost of a visit-triggered history save at 5,000 entries
 //   NDS_PERF_GATE=1       turns both into checks that fail past their limit (scripts/validate.sh --perf)
+//   NDS_PERF_ONLY=1       stops after these, before every other check (for profiling)
 //
 // The limits are about 2x the slowest of 5 runs on the 22-core development machine (2026-12-17);
 // see plans/delusional/proof/05/.
 
 namespace {
 
-// Slowest of the 5 runs: suggest median 106 us, p95 1,329 us; history save median 104 us.
-constexpr qint64 suggestMedianLimitUs = 250;
-constexpr qint64 suggestP95LimitUs = 2800;
+// Plan 05, slowest of 5 runs: suggest median 106 us, p95 1,329 us; history save median 104 us.
+// Plan 01 (the search stops at the rows it shows), slowest of 5 runs: suggest median 28 us,
+// p95 132 us. The suggest limits are about 2x and 3x that, and the plan 05 code fails both.
+constexpr qint64 suggestMedianLimitUs = 60;
+constexpr qint64 suggestP95LimitUs = 400;
 constexpr qint64 historyMedianLimitUs = 250;
 
 struct BenchStats {

@@ -418,20 +418,27 @@ void Backend::historyLastEdited() {
         m_historyFolded.last() = foldedKey(m_history.last().toMap());
 }
 
+// The index joins URL and title with a NUL, and Qt's case-insensitive contains() treats half a
+// surrogate pair differently from the folded text: a text with either is searched field by field.
+bool Backend::foldedSearchable(const QString &needle) const {
+    return !needle.contains(QChar(0)) && !hasLoneSurrogate(needle);
+}
+
 // The rows of m_history, newest first, whose URL or title contains the text, ignoring case.
-// Typing usually extends the text before it, and then only the rows that matched before can match.
-QList<int> Backend::historyMatches(const QString &needle) {
-    QList<int> rows;
-    if (needle.contains(QChar(0)) || hasLoneSurrogate(needle)) {
-        // The index joins URL and title with a NUL, so a text holding one could match across
-        // the join; such a text is searched field by field, like one with half a surrogate pair.
+// The search stops once it has `want` rows and goes on from there when asked for more, so a
+// keystroke costs the rows it shows, not the whole history. Typing usually extends the text
+// before it, and then only the rows that matched before can match, and the rows not looked at
+// yet are looked at with the longer text.
+Backend::HistoryMatches Backend::historyMatches(const QString &needle, qsizetype want) {
+    HistoryMatches out;
+    if (!foldedSearchable(needle)) {
         for (int i = m_history.size() - 1; i >= 0; --i) {
             const QVariantMap entry = m_history[i].toMap();
             if (entry["url"].toString().contains(needle, Qt::CaseInsensitive)
                 || entry["title"].toString().contains(needle, Qt::CaseInsensitive))
-                rows.append(i);
+                out.rows.append(i);
         }
-        return rows;
+        return out;
     }
     if (!m_historyFoldedValid) {
         m_historyFolded.clear();
@@ -441,23 +448,53 @@ QList<int> Backend::historyMatches(const QString &needle) {
         m_historyFoldedValid = true;
     }
     const QString folded = needle.toCaseFolded();
-    const bool current = m_matchGen == m_historyGen;
-    if (current && folded == m_matchNeedle)
-        return m_matchRows;
     const QStringMatcher matcher(folded, Qt::CaseSensitive);
-    if (current && !m_matchNeedle.isEmpty() && folded.contains(m_matchNeedle)) {
-        for (int row : std::as_const(m_matchRows))
-            if (matcher.indexIn(m_historyFolded.at(row)) >= 0)
-                rows.append(row);
-    } else {
-        for (int i = m_history.size() - 1; i >= 0; --i)
-            if (matcher.indexIn(m_historyFolded.at(i)) >= 0)
-                rows.append(i);
+    const bool current = m_matchGen == m_historyGen;
+    if (!current || folded != m_matchNeedle) {
+        if (current && !m_matchNeedle.isEmpty() && folded.contains(m_matchNeedle)) {
+            QList<int> kept;
+            for (int row : std::as_const(m_matchRows))
+                if (matcher.indexIn(m_historyFolded.at(row)) >= 0)
+                    kept.append(row);
+            m_matchRows = kept;
+        } else {
+            m_matchRows.clear();
+            m_matchNext = int(m_history.size()) - 1;
+        }
+        m_matchGen = m_historyGen;
+        m_matchNeedle = folded;
     }
-    m_matchGen = m_historyGen;
-    m_matchNeedle = folded;
-    m_matchRows = rows;
-    return rows;
+    while (m_matchRows.size() < want && m_matchNext >= 0) {
+        if (matcher.indexIn(m_historyFolded.at(m_matchNext)) >= 0)
+            m_matchRows.append(m_matchNext);
+        --m_matchNext;
+    }
+    out.rows = m_matchRows;
+    out.complete = m_matchNext < 0;
+    return out;
+}
+
+// Appends history rows matching the text, newest first, one per URL not in `seen`, until
+// `result` holds `limit` rows. Rows are fetched a few at a time, as many as the result still needs.
+void Backend::appendHistoryMatches(const QString &needle, int limit, QSet<QString> &seen, QVariantList &result) {
+    if (result.size() >= limit)
+        return;
+    HistoryMatches matches = historyMatches(needle, limit - result.size());
+    for (qsizetype i = 0; result.size() < limit; ++i) {
+        if (i == matches.rows.size()) {
+            if (matches.complete)
+                break;
+            matches = historyMatches(needle, i + (limit - result.size()) + 8);
+            if (i == matches.rows.size())
+                break;
+        }
+        const QVariantMap entry = m_history[matches.rows.at(i)].toMap();
+        const QString url = entry["url"].toString();
+        if (!seen.contains(url)) {
+            seen.insert(url);
+            result.append(entry);
+        }
+    }
 }
 
 QVariantList Backend::searchHistory(const QString &query, int limit) {
@@ -469,16 +506,7 @@ QVariantList Backend::searchHistory(const QString &query, int limit) {
         return result;
     }
     QSet<QString> seen;
-    for (int row : historyMatches(needle)) {
-        if (result.size() >= limit)
-            break;
-        const QVariantMap entry = m_history[row].toMap();
-        const QString url = entry["url"].toString();
-        if (!seen.contains(url)) {
-            seen.insert(url);
-            result.append(entry);
-        }
-    }
+    appendHistoryMatches(needle, limit, seen, result);
     return result;
 }
 
@@ -489,26 +517,37 @@ QVariantList Backend::suggest(const QString &query, int limit) {
         return result;
     QSet<QString> seen;
     // Bookmarks first, as they are few; then the history from the newest page.
-    for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i) {
-        const QVariantMap entry = m_bookmarks[i].toMap();
-        const QString url = entry["url"].toString();
-        if (seen.contains(url))
-            continue;
-        if (url.contains(needle, Qt::CaseInsensitive) || entry["title"].toString().contains(needle, Qt::CaseInsensitive)) {
-            seen.insert(url);
-            result.append(entry);
+    if (foldedSearchable(needle)) {
+        if (m_bookmarksFoldedFor.constData() != m_bookmarks.constData() || m_bookmarksFolded.size() != m_bookmarks.size()) {
+            m_bookmarksFoldedFor = m_bookmarks;
+            m_bookmarksFolded.clear();
+            for (const auto &entry : std::as_const(m_bookmarks))
+                m_bookmarksFolded.append(foldedKey(entry.toMap()));
+        }
+        const QStringMatcher matcher(needle.toCaseFolded(), Qt::CaseSensitive);
+        for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i) {
+            if (matcher.indexIn(m_bookmarksFolded.at(i)) < 0)
+                continue;
+            const QVariantMap entry = m_bookmarks[i].toMap();
+            const QString url = entry["url"].toString();
+            if (!seen.contains(url)) {
+                seen.insert(url);
+                result.append(entry);
+            }
+        }
+    } else {
+        for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i) {
+            const QVariantMap entry = m_bookmarks[i].toMap();
+            const QString url = entry["url"].toString();
+            if (seen.contains(url))
+                continue;
+            if (url.contains(needle, Qt::CaseInsensitive) || entry["title"].toString().contains(needle, Qt::CaseInsensitive)) {
+                seen.insert(url);
+                result.append(entry);
+            }
         }
     }
-    for (int row : historyMatches(needle)) {
-        if (result.size() >= limit)
-            break;
-        const QVariantMap entry = m_history[row].toMap();
-        const QString url = entry["url"].toString();
-        if (!seen.contains(url)) {
-            seen.insert(url);
-            result.append(entry);
-        }
-    }
+    appendHistoryMatches(needle, limit, seen, result);
     return result;
 }
 

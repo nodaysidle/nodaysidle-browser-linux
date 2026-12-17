@@ -175,7 +175,14 @@ private:
     void historyReplaced();
     void historyAppended();
     void historyLastEdited();
-    QList<int> historyMatches(const QString &needle);
+    // Rows of m_history, newest first, that match; at least `want` of them unless complete.
+    struct HistoryMatches {
+        QList<int> rows;
+        bool complete = true;
+    };
+    HistoryMatches historyMatches(const QString &needle, qsizetype want);
+    bool foldedSearchable(const QString &needle) const;
+    void appendHistoryMatches(const QString &needle, int limit, QSet<QString> &seen, QVariantList &result);
     void abortAskInternal();
     void abortScamInternal();
     QString findKeyInFish(const QString &target);
@@ -196,6 +203,13 @@ private:
     quint64 m_matchGen = 0;
     QString m_matchNeedle;
     QList<int> m_matchRows;
+    // The next row (counting down) that the search for m_matchNeedle has not looked at; below 0
+    // once every row was looked at. The rows above it that are not in m_matchRows do not match.
+    int m_matchNext = -1;
+    // Folded "url NUL title" of each bookmark, built for m_bookmarksFoldedFor. That copy shares
+    // m_bookmarks' data, so any change to m_bookmarks detaches it and the pointers differ.
+    QVariantList m_bookmarksFoldedFor;
+    QStringList m_bookmarksFolded;
     // Names of damaged data files that were moved aside while loading.
     QStringList m_setAside;
     // Files that are there but could not be read: never saved over this run, or a passing
