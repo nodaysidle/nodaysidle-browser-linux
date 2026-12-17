@@ -362,7 +362,7 @@ void Backend::historyAppended() {
     ++m_historyGen;
     if (!m_historyFoldedValid)
         return;
-    m_historyFolded.append(foldedKey(m_history.last().toMap()));
+    m_historyFolded.append(foldedKey(m_history.constLast().toMap()));
     while (m_historyFolded.size() > m_history.size())
         m_historyFolded.removeFirst();
 }
@@ -370,7 +370,7 @@ void Backend::historyAppended() {
 void Backend::historyLastEdited() {
     ++m_historyGen;
     if (m_historyFoldedValid)
-        m_historyFolded.last() = foldedKey(m_history.last().toMap());
+        m_historyFolded.last() = foldedKey(m_history.constLast().toMap());
 }
 
 // The index joins URL and title with a NUL, and Qt's case-insensitive contains() treats half a
@@ -388,7 +388,7 @@ Backend::HistoryMatches Backend::historyMatches(const QString &needle, qsizetype
     HistoryMatches out;
     if (!foldedSearchable(needle)) {
         for (int i = m_history.size() - 1; i >= 0; --i) {
-            const QVariantMap entry = m_history[i].toMap();
+            const QVariantMap entry = m_history.at(i).toMap();
             if (entry["url"].toString().contains(needle, Qt::CaseInsensitive)
                 || entry["title"].toString().contains(needle, Qt::CaseInsensitive))
                 out.rows.append(i);
@@ -443,7 +443,7 @@ void Backend::appendHistoryMatches(const QString &needle, int limit, QSet<QStrin
             if (i == matches.rows.size())
                 break;
         }
-        const QVariantMap entry = m_history[matches.rows.at(i)].toMap();
+        const QVariantMap entry = m_history.at(matches.rows.at(i)).toMap();
         const QString url = entry["url"].toString();
         if (!seen.contains(url)) {
             seen.insert(url);
@@ -457,7 +457,7 @@ QVariantList Backend::searchHistory(const QString &query, int limit) {
     const QString needle = query.trimmed();
     if (needle.isEmpty()) {
         for (int i = m_history.size() - 1; i >= 0 && result.size() < limit; --i)
-            result.append(m_history[i].toMap());
+            result.append(m_history.at(i).toMap());
         return result;
     }
     QSet<QString> seen;
@@ -483,7 +483,7 @@ QVariantList Backend::suggest(const QString &query, int limit) {
         for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i) {
             if (matcher.indexIn(m_bookmarksFolded.at(i)) < 0)
                 continue;
-            const QVariantMap entry = m_bookmarks[i].toMap();
+            const QVariantMap entry = m_bookmarks.at(i).toMap();
             const QString url = entry["url"].toString();
             if (!seen.contains(url)) {
                 seen.insert(url);
@@ -492,7 +492,7 @@ QVariantList Backend::suggest(const QString &query, int limit) {
         }
     } else {
         for (int i = 0; i < m_bookmarks.size() && result.size() < limit; ++i) {
-            const QVariantMap entry = m_bookmarks[i].toMap();
+            const QVariantMap entry = m_bookmarks.at(i).toMap();
             const QString url = entry["url"].toString();
             if (seen.contains(url))
                 continue;
@@ -694,11 +694,11 @@ void Backend::toggleBookmark(const QString &title, const QString &url) {
         return;
     }
     const QString norm = url.trimmed().toLower();
-    if (norm.isEmpty() || norm == "about:blank" || norm.startsWith("qrc:"))
+    if (norm.isEmpty() || norm.startsWith("about:") || norm.startsWith("qrc:"))
         return;
 
     for (int i = 0; i < m_bookmarks.size(); ++i) {
-        if (m_bookmarks[i].toMap()["url"].toString().trimmed().toLower() == norm) {
+        if (m_bookmarks.at(i).toMap()["url"].toString().trimmed().toLower() == norm) {
             m_bookmarks.removeAt(i);
             saveBookmarks();
             emit bookmarksChanged();
@@ -721,8 +721,8 @@ void Backend::removeBookmark(const QString &url) {
     }
     const QString norm = url.trimmed().toLower();
     for (int i = 0; i < m_bookmarks.size(); ++i) {
-        if (m_bookmarks[i].toMap()["url"].toString().trimmed().toLower() == norm) {
-            m_bookmarkBackup = m_bookmarks[i].toMap();
+        if (m_bookmarks.at(i).toMap()["url"].toString().trimmed().toLower() == norm) {
+            m_bookmarkBackup = m_bookmarks.at(i).toMap();
             m_bookmarkBackupValid = true;
             m_bookmarks.removeAt(i);
             saveBookmarks();
@@ -777,8 +777,18 @@ QString Backend::downloadDir() const {
     return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
 }
 
-void Backend::openPath(const QString &path) const {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+bool Backend::openPath(const QString &path) {
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        emit notice(m_privateSession
+            ? QStringLiteral("Folder does not exist yet (not created in a private window)")
+            : QStringLiteral("Folder does not exist yet"));
+        return false;
+    }
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+        emit notice(QStringLiteral("Could not open folder"));
+        return false;
+    }
+    return true;
 }
 
 // Types whose desktop handler runs code or launches something: programs, scripts (every

@@ -112,8 +112,9 @@ public:
     Q_INVOKABLE QString pdfPath(const QString &title) const;
     Q_INVOKABLE QString readResource(const QString &path) const;
     Q_INVOKABLE QString downloadDir() const;
-    // Opens a folder or file with the desktop's handler (xdg-open).
-    Q_INVOKABLE void openPath(const QString &path) const;
+    // Opens a folder or file with the desktop's handler (xdg-open). Returns false and emits
+    // a notice if the path does not exist (e.g. an uncreated folder in a private window).
+    Q_INVOKABLE bool openPath(const QString &path);
     // A finished download may be opened only if the saved file cannot run code or launch
     // anything (no exec bit; not a program, script, desktop entry, AppImage or installer by
     // its name or its content). openDownload checks again and returns false when it refuses.

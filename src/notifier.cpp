@@ -264,7 +264,11 @@ void Notifier::onNotifyReply(quint64 token, const QDBusPendingCall &pending) {
     const QDBusPendingReply<uint> reply = pending;
     if (reply.isError()) {
         const bool unreachable = isUnreachable(reply.error().type());
+        const bool wasClosed = it->pageClosed && !it->superseded;
+        const QString key = it->key;
         fail(token);
+        if (wasClosed && !unreachable && !key.isEmpty())
+            closeReplaced(key);
         if (unreachable)
             failAll();
         pump();
@@ -377,12 +381,14 @@ void Notifier::closeReplaced(const QString &key) {
             replaced.append(e.key());
     }
     for (const quint64 old : replaced) {
-        Entry &entry = m_entries[old];
-        if (entry.state == State::Live) {
-            closeOnDesktop(entry.id);
+        const auto it = m_entries.find(old);
+        if (it == m_entries.end())
+            continue;
+        if (it->state == State::Live) {
+            closeOnDesktop(it->id);
             end(old);
         } else {
-            entry.pageClosed = true;
+            it->pageClosed = true;
         }
     }
 }

@@ -333,7 +333,7 @@ QStringList ListUpdater::linkTwins() {
 }
 
 QString ListUpdater::statusText(const Entry &entry) const {
-    if (!entry.sameAs.isEmpty() && entry.state != State::Failed)
+    if (!entry.sameAs.isEmpty())
         return QStringLiteral("Same address as ") + entry.sameAs + QStringLiteral(", downloaded there");
     switch (entry.state) {
     case State::Never:
@@ -368,7 +368,7 @@ QVariantList ListUpdater::lists() const {
                                {"name", entry.name},
                                {"named", entry.named},
                                {"checked", isChecked(entry)},
-                               {"state", stateName(entry.state)},
+                               {"state", entry.sameAs.isEmpty() ? stateName(entry.state) : QStringLiteral("never")},
                                {"status", statusText(entry)}});
     return out;
 }
@@ -417,10 +417,26 @@ void ListUpdater::setChecked(const QString &id, bool on) {
         ids.append(id);
         m_prefs->setFilterLists(ids);
         linkTwins();
-        if (entry->sameAs.isEmpty())
+        // A row that just became a twin of this list no longer downloads the address itself.
+        for (Entry &other : m_entries) {
+            if (other.sameAs.isEmpty())
+                continue;
+            bool stopped = m_queue.removeAll(other.id) > 0;
+            if (m_current == other.id) {
+                dropReply();
+                m_current.clear();
+                m_body.clear();
+                stopped = true;
+            }
+            if (stopped && other.state == State::Fetching)
+                other.state = (other.saved && other.updated.isValid()) ? State::Updated : State::Never;
+        }
+        if (entry->sameAs.isEmpty()) {
             enqueue(id);
-        else
+        } else {
             changed();
+            startNext();
+        }
         return;
     }
     QStringList leaning;  // rows that relied on this one's download

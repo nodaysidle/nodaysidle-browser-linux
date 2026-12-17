@@ -46,16 +46,16 @@ bool exists(const std::string &path) {
     return ::stat(path.c_str(), &st) == 0;
 }
 
-int msLeft(std::chrono::steady_clock::time_point deadline) {
-    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-    return left.count() > 0 ? int(left.count()) : 0;
-}
-
 // Waits for fd to be ready for events until deadline; false on timeout or error.
 bool waitFor(int fd, short events, std::chrono::steady_clock::time_point deadline) {
     for (;;) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            return false;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+        const int timeoutMs = left.count() > 0 ? int(left.count()) : 1;
         pollfd p{fd, events, 0};
-        const int n = ::poll(&p, 1, msLeft(deadline));
+        const int n = ::poll(&p, 1, timeoutMs);
         if (n > 0)
             return (p.revents & events) != 0;
         if (n == 0 || errno != EINTR)
@@ -184,11 +184,16 @@ Result send(const std::string &socketPath, const std::vector<std::string> &lines
 
     // Read the greeting before writing, so the window never hits EPIPE before draining the
     // payload; a v0.6.0 window writes nothing, and then the new-window line is left out.
+    constexpr std::size_t maxGreetingBytes = 64;
     std::string received;
     const auto greetingDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
-    while (received.find('\n') == std::string::npos && waitFor(fd, POLLIN, greetingDeadline)) {
-        char buffer[64];
-        const ssize_t n = ::read(fd, buffer, sizeof buffer);
+    while (received.size() < maxGreetingBytes
+           && received.find('\n') == std::string::npos
+           && std::chrono::steady_clock::now() < greetingDeadline
+           && waitFor(fd, POLLIN, greetingDeadline)) {
+        char buffer[maxGreetingBytes];
+        const std::size_t want = maxGreetingBytes - received.size();
+        const ssize_t n = ::read(fd, buffer, want);
         if (n > 0)
             received.append(buffer, std::size_t(n));
         else if (n == 0 || (errno != EINTR && errno != EAGAIN))

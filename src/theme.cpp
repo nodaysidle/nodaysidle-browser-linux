@@ -246,8 +246,8 @@ void Theme::reload() {
     m_linkText = ensureContrast(QColor(m_accent), panels, 4.5).name();
     m_inputBorder = ensureContrast(QColor(m_line), surfaceOnly, 3.0).name();
     // The status colours are text too ("Delete", import errors, the scam verdict).
-    m_red = ensureContrast(QColor(m_red), surfaceOnly, 4.5).name();
-    m_green = ensureContrast(QColor(m_green), surfaceOnly, 4.5).name();
+    m_red = ensureContrast(QColor(m_red), panels, 4.5).name();
+    m_green = ensureContrast(QColor(m_green), panels, 4.5).name();
 
     // Tinted states sit on any of the three surfaces. Only the two ends of the tint range
     // are checked: every channel moves one way between them, so contrast does too.

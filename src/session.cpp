@@ -3,7 +3,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
+#include <QObject>
 #include <QSaveFile>
+#include <QVariant>
+#include <QVariantMap>
 #include <algorithm>
 
 namespace Session {
@@ -138,6 +142,39 @@ bool save(const QString &path, const State &state) {
         return false;
     }
     return file.commit();
+}
+
+bool saveWindows(const QString &path, const QList<QObject *> &windows, bool privateSession) {
+    if (privateSession || path.isEmpty())
+        return false;
+    State state;
+    // Save in MRU order, recording active=0 (the first window).
+    for (QObject *window : windows) {
+        if (!window)
+            continue;
+        QVariant raw;
+        if (!QMetaObject::invokeMethod(window, "sessionState", Q_RETURN_ARG(QVariant, raw)))
+            continue;
+        const QVariantMap map = raw.toMap();
+        if (map.isEmpty())
+            continue;
+        Window sw;
+        for (const QVariant &v : map.value("urls").toList()) {
+            const QString u = v.toString();
+            if (!u.isEmpty())
+                sw.urls.append(u);
+        }
+        if (sw.urls.isEmpty())
+            continue;
+        sw.index = map.value("index").toInt();
+        sw.width = map.value("width").toInt();
+        sw.height = map.value("height").toInt();
+        state.windows.append(sw);
+    }
+    if (state.windows.isEmpty())
+        return false;
+    state.active = 0;
+    return save(path, state);
 }
 
 }  // namespace Session

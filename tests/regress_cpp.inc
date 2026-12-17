@@ -158,6 +158,34 @@ void rcBookmarkChecks() {
         check(kept.size() == 1 && p.read(kept.value(0)) == "{damaged",
               "3a48a1b: a damaged bookmarks.json is kept as bookmarks.json.corrupt-*");
     }
+    {
+        // Unbookmarkable internal URLs are ignored; openPath checks existence cleanly without creating files.
+        RcProfile p;
+        Backend b;
+        b.toggleBookmark("Empty", "");
+        b.toggleBookmark("Blank", "about:blank");
+        b.toggleBookmark("Srcdoc", "about:srcdoc");
+        b.toggleBookmark("Home", "qrc:/home.html");
+        check(!b.isBookmarked("") && !b.isBookmarked("about:blank") && !b.isBookmarked("about:srcdoc")
+                  && !b.isBookmarked("qrc:/home.html"),
+              "toggleBookmark ignores empty, about:* and qrc:* URLs");
+
+        QStringList normalNotices;
+        QObject::connect(&b, &Backend::notice, [&](const QString &msg) { normalNotices << msg; });
+        const QString missingDir = p.data + "/missing-blocklists";
+        check(!b.openPath(missingDir), "openPath returns false for missing directory");
+        check(!QFileInfo::exists(missingDir), "openPath does not create missing directory");
+        check(normalNotices == QStringList{"Folder does not exist yet"},
+              "openPath emits honest notice for missing directory in normal mode");
+
+        Backend priv(true);
+        QStringList privNotices;
+        QObject::connect(&priv, &Backend::notice, [&](const QString &msg) { privNotices << msg; });
+        check(!priv.openPath(missingDir), "private openPath returns false for missing directory");
+        check(!QFileInfo::exists(missingDir), "private openPath never creates files or directories");
+        check(privNotices == QStringList{"Folder does not exist yet (not created in a private window)"},
+              "private openPath emits honest private-mode notice");
+    }
 }
 
 // A file replaced by rename leaves a reader that opened the old one with the old bytes; a file

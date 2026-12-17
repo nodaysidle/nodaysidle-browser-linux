@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -26,7 +27,8 @@ std::string appPath() {
     dir.erase(dir.rfind('/'));
     for (const std::string &candidate : {dir + "/nodaysidle-browser-app",
                                          dir + "/../lib/nodaysidle-browser/nodaysidle-browser-app"}) {
-        if (::access(candidate.c_str(), X_OK) == 0)
+        struct stat st;
+        if (::stat(candidate.c_str(), &st) == 0 && S_ISREG(st.st_mode) && ::access(candidate.c_str(), X_OK) == 0)
             return candidate;
     }
     return {};

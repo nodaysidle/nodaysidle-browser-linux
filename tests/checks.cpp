@@ -36,6 +36,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJSEngine>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QJsonObject>
@@ -75,8 +77,12 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -422,6 +428,69 @@ void handoffChecks() {
     check(QFileInfo::exists(socket) && Handoff::send(socket.toStdString(), {"https://a.example/"}, false) == Handoff::Result::Unavailable,
           "a stale socket file: unavailable");
     check(timer.elapsed() < 150, QString("an absent window costs no wait, took %1 ms").arg(timer.elapsed()));
+
+    // A peer streaming bytes without '\n' past the greeting cap/deadline must not make
+    // Handoff::send() hang past the deadline or grow received without bound.
+    {
+        const QString floodSock = run + "/flood.sock";
+        QFile::remove(floodSock);
+        const int listenFd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        check(listenFd >= 0, "fixture: flood listen socket");
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy(addr.sun_path, floodSock.toUtf8().constData(), sizeof addr.sun_path - 1);
+        check(::bind(listenFd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 && ::listen(listenFd, 4) == 0,
+              "fixture: flood socket listening");
+        QByteArray receivedPayload;
+        std::thread server([&] {
+            pollfd lp{listenFd, POLLIN, 0};
+            if (::poll(&lp, 1, 2000) <= 0)
+                return;
+            const int cfd = ::accept4(listenFd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (cfd < 0)
+                return;
+            const std::string chunk(1024, 'x');
+            QElapsedTimer floodTimer;
+            floodTimer.start();
+            bool writing = true;
+            bool peerOpen = true;
+            while (peerOpen && floodTimer.elapsed() < 2000) {
+                if (floodTimer.elapsed() >= 1200)
+                    writing = false;
+                pollfd p{cfd, short(POLLIN | (writing ? POLLOUT : 0)), 0};
+                const int r = ::poll(&p, 1, 50);
+                if (r <= 0)
+                    continue;
+                if (p.revents & POLLIN) {
+                    char buf[256];
+                    const ssize_t n = ::read(cfd, buf, sizeof buf);
+                    if (n > 0)
+                        receivedPayload.append(buf, int(n));
+                    else if (n == 0)
+                        peerOpen = false;
+                }
+                if (writing && (p.revents & POLLOUT)) {
+                    const ssize_t w = ::send(cfd, chunk.data(), chunk.size(), MSG_NOSIGNAL);
+                    if (w < 0 && errno != EAGAIN && errno != EINTR)
+                        writing = false;
+                }
+                if (p.revents & (POLLHUP | POLLERR))
+                    writing = false;
+            }
+            ::close(cfd);
+        });
+        QElapsedTimer sendTimer;
+        sendTimer.start();
+        const Handoff::Result floodResult = Handoff::send(floodSock.toStdString(), {"https://a.example/"}, true);
+        const qint64 floodMs = sendTimer.elapsed();
+        server.join();
+        ::close(listenFd);
+        QFile::remove(floodSock);
+        check(floodResult == Handoff::Result::Sent, "flooding peer: Handoff::send still sends payload");
+        check(floodMs < 500, QString("flooding peer: Handoff::send returned promptly in %1 ms (must be < 500)").arg(floodMs));
+        checkEq(QString::fromUtf8(receivedPayload), "https://a.example/\n",
+                "flooding peer: invalid greeting omits new-window line");
+    }
 }
 
 // --- History -------------------------------------------------------------------------
@@ -509,6 +578,20 @@ void privateSessionChecks(const QString &dataDir) {
     put("settings.json", R"({"zoom":[["zoom.example",1.5]],"searchEngine":"kagi"})");
     put(".bookmarks_unseeded", "");
     const auto before = snapshot(dataDir);
+    QQmlEngine sessionEngine;
+    QQmlComponent mockWindowComp(&sessionEngine);
+    mockWindowComp.setData(
+        "import QtQml\n"
+        "QtObject {\n"
+        "    function sessionState() {\n"
+        "        return { urls: ['https://private-tab.example/'], index: 0, width: 1280, height: 800 };\n"
+        "    }\n"
+        "}\n",
+        QUrl());
+    std::unique_ptr<QObject> mockWindow(mockWindowComp.create());
+    check(mockWindow != nullptr, "fixture: mock window with sessionState()");
+    const QString freshSession = dataDir + "/private-session.json";
+    QFile::remove(freshSession);
     {
         Backend b(true);
         check(b.privateSession(), "the backend knows it is private");
@@ -522,6 +605,11 @@ void privateSessionChecks(const QString &dataDir) {
         b.toggleBookmark("Private", "https://private.example/");
         check(!b.isBookmarked("https://private.example/"), "a private window does not add a bookmark");
         b.flushHistory();
+        check(!Session::saveWindows(dataDir + "/session.json", {mockWindow.get()}, /*privateSession=*/true),
+              "a private window does not overwrite an existing session.json");
+        check(!Session::saveWindows(freshSession, {mockWindow.get()}, /*privateSession=*/true),
+              "a private window does not create a new session.json");
+        check(!QFileInfo::exists(freshSession), "no session.json file is created in a private session");
         Preferences p(dataDir + "/settings.json", nullptr, true);
         checkEq(p.searchEngine(), "kagi", "a private window reads the normal settings");
         check(!p.readOnly(), "a private start that read its settings does not say settings.json could not be read");
@@ -546,10 +634,25 @@ void privateSessionChecks(const QString &dataDir) {
     check(!QDir(dataDir + "/blocklists").exists(), "a private window's filter-list reload creates no folder");
     {
         // The same steps in a normal window do write, so the checks above can fail: a normal
-        // blocker creates the filter-list folder, and a visit is written to history.json.
+        // blocker creates the filter-list folder, a visit is written to history.json, and
+        // Session::saveWindows writes session.json.
         Backend b;
         b.recordVisit("https://normal.example/", "Normal");
         b.flushHistory();
+        check(Session::saveWindows(freshSession, {mockWindow.get()}, /*privateSession=*/false),
+              "a normal window does write session.json (non-vacuous)");
+        QFile writtenSession(freshSession);
+        const Session::State savedState = Session::decode(
+            writtenSession.open(QIODevice::ReadOnly) ? writtenSession.readAll() : QByteArray());
+        check(savedState.windows.size() == 1
+                  && savedState.windows[0].urls == QStringList{"https://private-tab.example/"}
+                  && savedState.windows[0].width == 1280 && savedState.windows[0].height == 800,
+              "a normal window saves its sessionState() tabs and geometry");
+        check((QFile::permissions(freshSession)
+               & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther))
+                  == 0,
+              "saved session.json is 0600");
+        QFile::remove(freshSession);
         AdBlocker ab(dataDir + "/blocklists", nullptr, /*createDirectory=*/true);
         ab.reloadLists();
         ab.waitForLists();
@@ -697,6 +800,40 @@ void prefsChecks(const QString &dataDir) {
     }
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
     QFile::remove(path);
+
+    // A settings source whose size is unknown ahead of time (FIFO) is still bounded at 64 MiB:
+    // marked read-only and never renamed aside as corrupt.
+    {
+        const QString fifoPath = dataDir + "/settings-fifo.json";
+        QFile::remove(fifoPath);
+        check(::mkfifo(fifoPath.toUtf8().constData(), 0600) == 0, "fixture: create settings FIFO");
+        std::thread writer([fifoPath] {
+            const int fd = ::open(fifoPath.toUtf8().constData(), O_WRONLY);
+            if (fd < 0)
+                return;
+            const QByteArray chunk(64 * 1024, 'a');
+            qint64 remaining = 64 * 1024 * 1024 + 1;
+            while (remaining > 0) {
+                const ssize_t want = ssize_t(std::min<qint64>(chunk.size(), remaining));
+                const ssize_t n = ::write(fd, chunk.constData(), size_t(want));
+                if (n <= 0) {
+                    if (n < 0 && errno == EINTR)
+                        continue;
+                    break;
+                }
+                remaining -= n;
+            }
+            ::close(fd);
+        });
+        Preferences p(fifoPath);
+        writer.join();
+        check(p.readOnly(), "settings FIFO over 64 MiB is read-only");
+        check(p.setAside().isEmpty() && QFileInfo::exists(fifoPath),
+              "settings FIFO over 64 MiB is not renamed aside as corrupt");
+        QFile::remove(fifoPath);
+        for (const QString &name : QDir(dataDir).entryList({"settings-fifo.json.corrupt-*"}, QDir::Files))
+            QFile::remove(dataDir + "/" + name);
+    }
 }
 
 // --- Search engine (F08) -------------------------------------------------------------
@@ -2507,6 +2644,25 @@ void bookmarkSuggestFreshnessChecks(const QString &dataDir) {
           "suggest shows a bookmark swapped in, with as many bookmarks as before");
     check(differ == 0, QString("suggest matches the reference after every bookmark change, %1 differ").arg(differ));
 
+    // Repeated bookmark-matching suggest() calls must not detach m_bookmarks (which would
+    // invalidate m_bookmarksFoldedFor and rebuild the folded cache on every keystroke).
+    {
+        const QVariantList firstSnap = b.bookmarks();
+        check(!b.suggest("quagga", 8).isEmpty(), "bookmark suggest hit (first)");
+        check(b.bookmarks().constData() == firstSnap.constData(),
+              "first bookmark-matching suggest() does not detach m_bookmarks");
+        const QVariantList secondSnap = b.bookmarks();
+        check(!b.suggest("quagga", 8).isEmpty(), "bookmark suggest hit (second)");
+        check(b.bookmarks().constData() == secondSnap.constData(),
+              "repeated bookmark-matching suggest() does not detach m_bookmarks");
+        b.suggest(QString(QChar(0xD800)), 8);
+        check(b.bookmarks().constData() == firstSnap.constData(),
+              "non-folded suggest() does not detach m_bookmarks");
+        b.removeBookmark("https://never-bookmarked.example/");
+        check(b.bookmarks().constData() == firstSnap.constData(),
+              "removeBookmark() miss does not detach m_bookmarks");
+    }
+
     b.clearHistory();
     b.flushHistory();
     for (const char *name : {"history.json", "bookmarks.json", ".bookmarks_unseeded"})
@@ -2859,10 +3015,10 @@ void themeChecks(const QString &dir) {
         need(t.text(), panel, 4.5, "text");
         need(t.mutedText(), panel, 4.5, "mutedText");
         need(t.linkText(), panel, 4.5, "linkText");
+        need(t.red(), panel, 4.5, "red");
+        need(t.green(), panel, 4.5, "green");
     }
     need(t.inputBorder(), surface, 3.0, "inputBorder");
-    need(t.red(), surface, 4.5, "red");
-    need(t.green(), surface, 4.5, "green");
     for (const QColor &base : {surface, chrome, bg}) {
         for (double a : {tintMin, tintMax})
             need(t.onTintStrong(), mix(base, accent, a), 4.5, "onTintStrong");
@@ -3150,7 +3306,7 @@ void listUpdaterChecks(const QString &dataDir) {
     const auto writeSources = [&](const QString &text) {
         QDir().mkpath(folder);
         QFile f(folder + "/sources.txt");
-        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "write sources.txt");
         f.write(text.toUtf8());
     };
 
@@ -3237,7 +3393,7 @@ void listUpdaterChecks(const QString &dataDir) {
     // Unticking removes the file and only the file this updater saved.
     {
         QFile mine(folder + "/list-b.txt");
-        mine.open(QIODevice::WriteOnly);
+        check(mine.open(QIODevice::WriteOnly), "write user list-b.txt");
         mine.write("||mine.example^\n");
     }
     updater->setChecked("b", true);
@@ -3383,11 +3539,11 @@ void listUpdaterChecks(const QString &dataDir) {
         const QString privRoot = root + "/private";
         QDir().mkpath(privRoot + "/blocklists");
         QFile sources(privRoot + "/blocklists/sources.txt");
-        sources.open(QIODevice::WriteOnly);
+        check(sources.open(QIODevice::WriteOnly), "write private sources.txt");
         sources.write((server.url("/a.txt") + "\n").toUtf8());
         sources.close();
         QFile ticked(privRoot + "/settings.json");
-        ticked.open(QIODevice::WriteOnly);
+        check(ticked.open(QIODevice::WriteOnly), "write private settings.json");
         ticked.write(R"({"filterLists":["a"]})");
         ticked.close();
         const auto snap = snapshot(privRoot);
@@ -3416,7 +3572,7 @@ void listUpdaterChecks(const QString &dataDir) {
         QDir(twinRoot).removeRecursively();
         QDir().mkpath(twinRoot + "/blocklists");
         QFile sources(twinRoot + "/blocklists/sources.txt");
-        sources.open(QIODevice::WriteOnly);
+        check(sources.open(QIODevice::WriteOnly), "write twin sources.txt");
         sources.write((server.url("/a.txt") + "\n").toUtf8());
         sources.close();
         Preferences twinPrefs(twinRoot + "/settings.json");
@@ -3482,6 +3638,143 @@ void listUpdaterChecks(const QString &dataDir) {
         pair.setChecked("b", false);
         settle(pair);
         check(statusOf("b") == "Not downloaded", "List B turned off says Not downloaded: " + statusOf("b"));
+    }
+    // Enabling a built-in list while a matching sources.txt row is queued or in-flight removes
+    // the twin from the queue / aborts the in-flight fetch, and hides any stale Failed status.
+    {
+        const auto savedHandler = server.handler;
+        const QString raceRoot = dataDir + "/list-twin-race";
+        QDir(raceRoot).removeRecursively();
+        const QString raceFolder = raceRoot + "/blocklists";
+        QDir().mkpath(raceFolder);
+
+        // 1. Queued twin is removed from m_queue so /a.txt is fetched only once.
+        {
+            QFile s(raceFolder + "/sources.txt");
+            check(s.open(QIODevice::WriteOnly | QIODevice::Truncate), "write queued twin sources.txt");
+            s.write((server.url("/slow-gate") + "\n" + server.url("/a.txt") + "\n").toUtf8());
+            s.close();
+            QPointer<QSslSocket> heldSlow;
+            server.handler = [&](QSslSocket *socket, const ListRequest &r) {
+                if (r.path == "/slow-gate") {
+                    heldSlow = socket;
+                } else if (r.path == "/a.txt") {
+                    TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", listA);
+                } else {
+                    TlsServer::respond(socket, 404, {}, {});
+                }
+            };
+            Preferences racePrefs(raceRoot + "/settings-queued.json");
+            ListUpdater race(raceFolder, raceRoot + "/state-queued.json", &racePrefs, false,
+                             {{"a", "List A", server.url("/a.txt")}});
+            race.setTlsConfiguration(server.clientConfig());
+            const int beforeA = server.countFor("/a.txt");
+            race.updateNow();
+            check(waitFor([&] { return heldSlow != nullptr; }, 3000), "queued twin: slow-gate is in flight");
+            race.setChecked("a", true);
+            if (heldSlow)
+                TlsServer::respond(heldSlow, 200, "Content-Type: text/plain\r\n", listB);
+            settle(race);
+            check(server.countFor("/a.txt") - beforeA == 1,
+                  QString("queued twin: /a.txt fetched once, not twice (%1 GETs)").arg(server.countFor("/a.txt") - beforeA));
+            QVariantMap srcA;
+            for (const QVariant &row : race.lists())
+                if (!row.toMap().value("named").toBool() && row.toMap().value("name").toString().endsWith("/a.txt"))
+                    srcA = row.toMap();
+            check(srcA.value("state") != "fetching" && srcA.value("status").toString().contains("List A"),
+                  "queued twin: source row shows List A and is not fetching: " + srcA.value("status").toString());
+        }
+
+        // 2. In-flight twin is aborted immediately so it does not write source-*.txt or fetch twice.
+        {
+            QDir(raceFolder).removeRecursively();
+            QDir().mkpath(raceFolder);
+            QFile s(raceFolder + "/sources.txt");
+            check(s.open(QIODevice::WriteOnly | QIODevice::Truncate), "write inflight twin sources.txt");
+            s.write((server.url("/a.txt") + "\n").toUtf8());
+            s.close();
+            QPointer<QSslSocket> heldFirst;
+            bool firstAnswered = false;
+            bool firstAborted = false;
+            int aCalls = 0;
+            Preferences racePrefs(raceRoot + "/settings-inflight.json");
+            ListUpdater race(raceFolder, raceRoot + "/state-inflight.json", &racePrefs, false,
+                             {{"a", "List A", server.url("/a.txt")}});
+            race.setTlsConfiguration(server.clientConfig());
+            server.handler = [&](QSslSocket *socket, const ListRequest &r) {
+                if (r.path == "/a.txt") {
+                    if (++aCalls == 1) {
+                        heldFirst = socket;
+                        QObject::connect(socket, &QSslSocket::disconnected, &race, [&firstAborted, &firstAnswered] {
+                            if (!firstAnswered)
+                                firstAborted = true;
+                        });
+                    } else {
+                        TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", listA);
+                    }
+                } else {
+                    TlsServer::respond(socket, 404, {}, {});
+                }
+            };
+            race.updateNow();
+            check(waitFor([&] { return heldFirst != nullptr; }, 3000), "in-flight twin: source fetch is in flight");
+            // If old code fails to abort heldFirst, release it after 200 ms so the check still terminates cleanly.
+            QTimer::singleShot(200, &race, [&] {
+                if (heldFirst && heldFirst->state() == QAbstractSocket::ConnectedState) {
+                    firstAnswered = true;
+                    TlsServer::respond(heldFirst, 200, "Content-Type: text/plain\r\n", listA);
+                }
+            });
+            race.setChecked("a", true);
+            settle(race);
+            check(firstAborted, "in-flight twin: original source request was aborted when built-in list was ticked");
+            check(QDir(raceFolder).entryList({"source-*"}, QDir::Files).isEmpty(),
+                  "in-flight twin: aborted source wrote no source-*.txt file");
+            check(fileBytes(raceFolder + "/list-a.txt") == listA, "in-flight twin: built-in list-a.txt was saved");
+        }
+
+        // 3. A failed source row that becomes a twin of an enabled list no longer shows stale Failed status.
+        {
+            QDir(raceFolder).removeRecursively();
+            QDir().mkpath(raceFolder);
+            QFile s(raceFolder + "/sources.txt");
+            check(s.open(QIODevice::WriteOnly | QIODevice::Truncate), "write failed twin sources.txt");
+            s.write((server.url("/a.txt") + "\n").toUtf8());
+            s.close();
+            bool failA = true;
+            server.handler = [&](QSslSocket *socket, const ListRequest &r) {
+                if (r.path == "/a.txt") {
+                    if (failA)
+                        TlsServer::respond(socket, 500, "Content-Type: text/plain\r\n", "error");
+                    else
+                        TlsServer::respond(socket, 200, "Content-Type: text/plain\r\n", listA);
+                } else {
+                    TlsServer::respond(socket, 404, {}, {});
+                }
+            };
+            Preferences racePrefs(raceRoot + "/settings-failed.json");
+            ListUpdater race(raceFolder, raceRoot + "/state-failed.json", &racePrefs, false,
+                             {{"a", "List A", server.url("/a.txt")}});
+            race.setTlsConfiguration(server.clientConfig());
+            race.updateNow();
+            settle(race);
+            const auto sourceRow = [&race] {
+                for (const QVariant &row : race.lists())
+                    if (!row.toMap().value("named").toBool())
+                        return row.toMap();
+                return QVariantMap();
+            };
+            check(sourceRow().value("state") == "failed" && sourceRow().value("status").toString().startsWith("Failed:"),
+                  "failed twin fixture: source starts failed: " + sourceRow().value("status").toString());
+            failA = false;
+            race.setChecked("a", true);
+            settle(race);
+            check(!sourceRow().value("status").toString().startsWith("Failed:")
+                      && sourceRow().value("status").toString().contains("List A")
+                      && sourceRow().value("state") != "failed",
+                  "failed twin: enabling List A replaces stale Failed status: " + sourceRow().value("status").toString());
+        }
+        server.handler = savedHandler;
     }
     updater.reset();
 }
@@ -3647,6 +3940,12 @@ public:
             const uint replaces = m.arguments().value(1).toUInt();
             conn.send(m.createReply(QVariant::fromValue(replaces != 0 ? replaces : nextId++)));
         }
+    }
+    void failHeld(QDBusError::ErrorType err = QDBusError::Failed) {
+        const QList<QDBusMessage> waiting = held;
+        held.clear();
+        for (const QDBusMessage &m : waiting)
+            conn.send(m.createErrorReply(err, QStringLiteral("rejected")));
     }
     QList<Call> callsTo(const QString &member) const {
         QList<Call> out;
@@ -4111,6 +4410,32 @@ void notifierChecks(const QString &scratch, const QByteArray &ownerBus) {
         check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == firstId, "with the id its answer gave");
         check(first.shown == 0 && second.shown == 0 && first.released == 1 && second.released == 1, "closed replacement in flight: neither shown, both released");
         check(fake.callsTo("Notify").size() == 1, "closed replacement in flight: the closed one was never sent");
+    }
+    fake.clearCalls();
+
+    // Page closes a Sending replacement, and Notify then fails with a non-unreachable D-Bus error:
+    // the superseded Live notification must still be closed on the desktop instead of stranded open.
+    {
+        Notifier notifier(notifyConn, false);
+        QStringList toasts;
+        QObject::connect(&notifier, &Notifier::fallback, &notifier, [&](const QString &title, const QString &from) { toasts << title + "|" + from; });
+        Probe first, second;
+        notifier.present(content("one", "1", "err-close"), first.hooks());
+        check(waitNotify([&] { return first.shown == 1; }), "failed closed replacement: first is shown");
+        const uint firstId = fake.nextId - 1;
+        fake.clearCalls();
+        fake.mode = FakeNotifications::Mode::HoldNotify;
+        const quint64 token2 = notifier.present(content("two", "2", "err-close"), second.hooks());
+        check(waitNotify([&] { return fake.held.size() == 1; }), "failed closed replacement: replacement is in flight");
+        notifier.pageClosed(token2);
+        fake.mode = FakeNotifications::Mode::Answer;
+        fake.failHeld(QDBusError::Failed);
+        check(waitNotify([&] { return !fake.callsTo("CloseNotification").isEmpty(); }, 1500),
+              "failed closed replacement: superseded live notification is closed on the desktop");
+        check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == firstId,
+              "failed closed replacement: closed with the superseded notification's id");
+        check(first.released == 1 && second.released == 1 && second.shown == 0 && toasts.isEmpty(),
+              "failed closed replacement: both released, replacement never shown or toasted");
     }
     fake.clearCalls();
 

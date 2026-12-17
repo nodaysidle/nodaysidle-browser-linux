@@ -49,13 +49,19 @@ void Preferences::load() {
     constexpr qint64 maxSettingsBytes = 64 * 1024 * 1024;
     if (file.size() > maxSettingsBytes) {
         qWarning("nodaysidle: %s is over 64 MiB; defaults used and it will not be saved over", qPrintable(m_path));
+        file.close();
         m_readOnly = true;
         return;
     }
-    const QByteArray bytes = file.readAll();
+    const QByteArray bytes = file.read(maxSettingsBytes + 1);
     const bool readFailed = file.error() != QFileDevice::NoError;
     file.close();
     if (readFailed) {
+        m_readOnly = true;
+        return;
+    }
+    if (bytes.size() > maxSettingsBytes) {
+        qWarning("nodaysidle: %s is over 64 MiB; defaults used and it will not be saved over", qPrintable(m_path));
         m_readOnly = true;
         return;
     }

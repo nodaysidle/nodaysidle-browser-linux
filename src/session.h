@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+class QObject;
+
 namespace Session {
 
 struct Window {
@@ -29,5 +31,9 @@ State decode(const QByteArray &json, const QString &defaultUrl = {});
 
 // Writes the state to path atomically, readable by the owner only. False when it could not.
 bool save(const QString &path, const State &state);
+
+// Collects open windows' sessionState() maps (MRU order, active = 0) and writes path atomically.
+// No-op (returns false without touching disk) in private mode, with an empty path, or with no tabs.
+bool saveWindows(const QString &path, const QList<QObject *> &windows, bool privateSession);
 
 }  // namespace Session

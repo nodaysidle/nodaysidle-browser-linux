@@ -237,37 +237,12 @@ void Windows::setSiteClearOwner(QObject *owner) {
 }
 
 void Windows::save() {
-    if (m_privateSession || m_sessionPath.isEmpty())
-        return;
-    Session::State state;
-    // Save in oldest-to-newest or MRU order, recording active=0 (m_mru.first()).
-    for (const auto &entry : std::as_const(m_mru)) {
-        QQuickWindow *window = entry.data();
-        if (!window)
-            continue;
-        QVariant raw;
-        if (!QMetaObject::invokeMethod(window, "sessionState", Q_RETURN_ARG(QVariant, raw)))
-            continue;
-        const QVariantMap map = raw.toMap();
-        if (map.isEmpty())
-            continue;
-        Session::Window sw;
-        for (const QVariant &v : map.value("urls").toList()) {
-            const QString u = v.toString();
-            if (!u.isEmpty())
-                sw.urls.append(u);
-        }
-        if (sw.urls.isEmpty())
-            continue;
-        sw.index = map.value("index").toInt();
-        sw.width = map.value("width").toInt();
-        sw.height = map.value("height").toInt();
-        state.windows.append(sw);
-    }
-    if (state.windows.isEmpty())
-        return;
-    state.active = 0;
-    Session::save(m_sessionPath, state);
+    QList<QObject *> windows;
+    windows.reserve(m_mru.size());
+    for (const auto &entry : std::as_const(m_mru))
+        if (entry)
+            windows.append(entry.data());
+    Session::saveWindows(m_sessionPath, windows, m_privateSession);
 }
 
 void Windows::quit() {
