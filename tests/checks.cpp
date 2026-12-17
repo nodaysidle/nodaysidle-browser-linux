@@ -286,8 +286,9 @@ void argumentChecks() {
 namespace {
 
 // Runs Handoff::send on a thread while this one serves a QLocalServer at path, which writes
-// the protocol-2 greeting when greet is set. Returns what the window received.
-QByteArray handOver(const QString &path, bool greet, const std::vector<std::string> &lines, bool newWindow,
+// the protocol-2 greeting greetAfterMs after the connection (never when it is negative).
+// Returns what the window received.
+QByteArray handOver(const QString &path, int greetAfterMs, const std::vector<std::string> &lines, bool newWindow,
                     Handoff::Result *result) {
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -304,8 +305,10 @@ QByteArray handOver(const QString &path, bool greet, const std::vector<std::stri
             received += socket->readAll();
             closed = true;
         });
-        if (greet)
+        if (greetAfterMs == 0)
             socket->write("nodaysidle 2\n");
+        else if (greetAfterMs > 0)
+            QTimer::singleShot(greetAfterMs, socket, [socket] { socket->write("nodaysidle 2\n"); });
     });
     std::atomic<bool> done{false};
     std::thread client([&] {
@@ -390,15 +393,20 @@ void handoffChecks() {
     // On the wire: what a window receives from Handoff::send.
     const QString socket = run + "/nodaysidle-browser.sock";
     Handoff::Result result = Handoff::Result::Unavailable;
-    QByteArray got = handOver(socket, true, {"https://a.example/", root.toStdString() + "/page.html"}, true, &result);
+    QByteArray got = handOver(socket, 0, {"https://a.example/", root.toStdString() + "/page.html"}, true, &result);
     check(result == Handoff::Result::Sent, "protocol-2 window: sent");
     checkEq(QString::fromUtf8(got), "nodaysidle:new-window\nhttps://a.example/\n" + root + "/page.html\n",
             "protocol-2 window gets the new-window line and every address");
-    got = handOver(socket, true, {}, false, &result);
+    got = handOver(socket, 0, {}, false, &result);
     check(result == Handoff::Result::Sent && got == "\n", "no addresses: the window gets a lone line break");
-    got = handOver(socket, false, {"https://a.example/"}, true, &result);
+    got = handOver(socket, -1, {"https://a.example/"}, true, &result);
     check(result == Handoff::Result::Sent && got == "https://a.example/\n",
           "a v0.6.0 window (no greeting) gets the addresses without the new-window line, got " + QString::fromUtf8(got));
+    // A window too busy to greet within 150 ms is read as a v0.6.0 one, as the app's own client
+    // (waitForReadyRead(150) at 7776c91) did: the addresses arrive, the new-window line does not.
+    got = handOver(socket, 400, {"https://a.example/"}, true, &result);
+    check(result == Handoff::Result::Sent && got == "https://a.example/\n",
+          "a window that greets after 400 ms gets the addresses as from the old client, got " + QString::fromUtf8(got));
 
     QElapsedTimer timer;
     timer.start();

@@ -18,6 +18,14 @@ case " $needed" in *" libQt"*) fail "links Qt, so every launch loads it: $needed
 [ -n "$needed" ] || fail "readelf found no libraries in $launcher"
 ok
 [ -x "$app" ] || fail "no nodaysidle-browser-app next to $launcher"
+
+# The launcher links with the Makefile's LFLAGS, so makepkg's -z relro -z now reach it as they
+# reach the app (a link line fixed when qmake ran would drop them).
+if [ -f "$build/Makefile" ]; then
+  link="$(make -n -B -C "$build" nodaysidle-browser LFLAGS=-Wl,--nds-lflags-marker 2>&1)" || fail "make -n: $link"
+  case "$link" in *--nds-lflags-marker*) ;; *) fail "the launcher ignores LFLAGS, so makepkg's RELRO/BIND_NOW miss it" ;; esac
+  ok
+fi
 ok
 [ "$("$launcher" --version)" = "$(prlimit --core=1:1 -- "$app" --version)" ] || fail "--version differs from the app's"
 ok
