@@ -65,7 +65,9 @@ if [ "$perf" = 1 ]; then
         echo "perf handoff: FAIL (limit: median under 25000 us, 20/20 arrived)" >&2
         exit 1
     fi
-    # Zero telemetry: idle on a local page for 15 s, the browser holds no socket to anywhere.
+    # Zero telemetry: idle on a local page for 15 s, the browser opens no socket to anywhere.
+    # The measure itself is checked first, with stand-in apps (a crash, a short connection).
+    tests/idle-net.sh
     idle="$(scripts/measure-idle-net.sh "$BUILD_DIR/nodaysidle-browser-app" "$BUILD_DIR/perf-idle" 15)"
     echo "perf idle network: $(printf '%s\n' "$idle" | tail -1)"
     if ! printf '%s\n' "$idle" | tail -1 | grep -q ' remote_sockets=0$'; then
