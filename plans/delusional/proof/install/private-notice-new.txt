@@ -4,3 +4,10 @@ checks: 6643 passed, 0 failed (125 themes, 5125 contrast pairs)
 # bash scripts/validate.sh: exit 0 (checks 6643 passed, nds_qml 76 passed)
 # Seat: scripts/ui-browser.sh <build>/nodaysidle-browser <dir> --private on a fresh profile:
 # no notice after 6 s (the old build showed it at the same moment), 0 files written under data and config.
+# Screenshots: private-notice-old.png (installed 6f48888, notice at the bottom) and private-notice-new.png
+# (installed 1aa19e6 from scripts/install-desktop.sh, same seat, same 6 s wait, no notice).
+# The flush() guard has its own proof: with "|| m_privateSession" removed, checks fail with
+# "FAIL a private window writes nothing to the data folder (5 files before, 5 after)".
+# Installed 1aa19e6: measure-handoff 10 runs median 9999 us, 10/10 arrived; the desktop file's
+# New Private Window action runs ~/.local/bin/nodaysidle-browser --private %U.
+# Review: Gemini Pro (opencode run -m google/gemini-pro-latest) on the commit and the whole tree: no findings.
