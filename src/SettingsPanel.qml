@@ -79,10 +79,10 @@ Rectangle {
         Accessible.description: detail
         Accessible.checkable: true
         Accessible.checked: checked
-        Accessible.onPressAction: toggle.toggled(!toggle.checked)
-        Accessible.onToggleAction: toggle.toggled(!toggle.checked)
+        Accessible.onPressAction: if (toggle.enabled) toggle.toggled(!toggle.checked)
+        Accessible.onToggleAction: if (toggle.enabled) toggle.toggled(!toggle.checked)
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (toggle.enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                 event.accepted = true;
                 toggle.toggled(!toggle.checked);
             }
@@ -141,8 +141,8 @@ Rectangle {
             id: toggleArea
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: toggle.toggled(!toggle.checked)
+            cursorShape: toggle.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (toggle.enabled) toggle.toggled(!toggle.checked)
         }
     }
 
@@ -161,14 +161,17 @@ Rectangle {
     PanelScroller {
         id: scroller
         anchors.fill: parent
-        anchors.margins: 14
+        anchors.topMargin: 14
+        anchors.bottomMargin: 14
+        anchors.leftMargin: 14
+        anchors.rightMargin: 4
         content: panelContent
     }
 
     ColumnLayout {
         id: panelContent
         parent: scroller.contentItem
-        width: scroller.width
+        width: Math.max(0, scroller.width - 10)
         height: scroller.contentHeight
         spacing: 3
 
@@ -288,6 +291,8 @@ Rectangle {
                 placeholderText: "Custom: https://…?q=%s"
                 placeholderTextColor: theme.mutedText
                 color: theme.textStrong
+                selectionColor: theme.accent
+                selectedTextColor: theme.accentForeground
                 font.pixelSize: 12
                 selectByMouse: true
                 background: Rectangle {
@@ -304,9 +309,8 @@ Rectangle {
                 label: prefs.searchEngine === "custom" && customField.text === prefs.customSearch ? "In use" : "Use"
                 accessibleName: active ? "Custom search address in use" : "Use the custom search address"
                 active: prefs.searchEngine === "custom" && customField.text === prefs.customSearch
+                bordered: true
                 cornerRadius: root.cornerRadius
-                // Clear of the panel's scroll bar.
-                Layout.rightMargin: 6
                 onClicked: root.useCustom()
             }
         }
@@ -384,6 +388,7 @@ Rectangle {
             Layout.fillWidth: true
             label: "Open filter list folder"
             accessibleName: "Open the folder the ad blocker reads filter lists from"
+            bordered: true
             cornerRadius: root.cornerRadius
             onClicked: backend.openPath(adBlocker.listsDirectory)
         }
@@ -463,6 +468,7 @@ Rectangle {
             accessibleName: listUpdater.busy ? "Updating lists, please wait" : "Download the ticked lists and your own lists again"
             enabled: listUpdater.available && !listUpdater.busy
             opacity: enabled ? 1 : 0.5
+            bordered: true
             cornerRadius: root.cornerRadius
             onClicked: listUpdater.updateNow()
         }

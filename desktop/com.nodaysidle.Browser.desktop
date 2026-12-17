@@ -9,9 +9,13 @@ Terminal=false
 Categories=Network;WebBrowser;
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=com.nodaysidle.Browser
-Keywords=browser;web;nodaysidle;
+Keywords=browser;web;
 StartupNotify=true
-Actions=new-private-window;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=nodaysidle-browser --new-window %U
 
 [Desktop Action new-private-window]
 Name=New Private Window

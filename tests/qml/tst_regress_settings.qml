@@ -38,8 +38,9 @@ Item {
         property var namedIds: []
         property var lists: []
         property string sourcesNote: ""
+        property var toggledCalls: []
         function refresh() {}
-        function setChecked(id, on) {}
+        function setChecked(id, on) { toggledCalls = toggledCalls.concat([{ id: id, on: on }]); }
         function updateNow() {}
     }
 
@@ -99,6 +100,10 @@ Item {
         function init() {
             prefs.searchEngine = "duckduckgo";
             prefs.customSearch = "";
+            listUpdater.available = false;
+            listUpdater.namedIds = [];
+            listUpdater.lists = [];
+            listUpdater.toggledCalls = [];
             panel.open();
         }
 
@@ -125,6 +130,76 @@ Item {
             compare(panel.customError, "");
             verify(use.active, "the custom address is chosen");
             compare(use.accessibleName, "Custom search address in use", "c84f73b: a screen reader hears that the custom address is in use");
+        }
+
+        function test_customFieldUsesThemedSelectionColors() {
+            const field = customField();
+            verify(field !== null);
+            verify(Qt.colorEqual(field.selectionColor, theme.accent), "customField uses theme.accent selectionColor");
+            verify(Qt.colorEqual(field.selectedTextColor, theme.accentForeground), "customField uses theme.accentForeground selectedTextColor");
+        }
+
+        function test_disabledToggleRowIgnoresActivation() {
+            listUpdater.available = false;
+            listUpdater.namedIds = ["easylist"];
+            listUpdater.lists = [{ id: "easylist", name: "EasyList", named: true, checked: false, status: "Off" }];
+            wait(0);
+            const row = find(panel, function(i) { return i.Accessible.role === Accessible.CheckBox && String(i.Accessible.name) === "EasyList"; });
+            verify(row !== null, "disabled filter list ToggleRow exists");
+            compare(row.enabled, false);
+            row.Accessible.pressAction();
+            row.Accessible.toggleAction();
+            compare(listUpdater.toggledCalls.length, 0, "disabled ToggleRow must ignore Accessible press/toggle actions");
+        }
+
+        function test_panelContentClearsScrollbarTrack() {
+            host.height = 420;
+            wait(0);
+            const scroller = find(panel, function(i) { return i instanceof PanelScroller; });
+            verify(scroller !== null, "SettingsPanel uses PanelScroller");
+            verify(scroller.content !== null, "PanelScroller has content item");
+            verify(scroller.interactive, "short window makes SettingsPanel scrollable");
+            verify(scroller.content.width <= scroller.width - 10,
+                   "panelContent width (" + scroller.content.width + ") clears 3px scrollbar in scroller (" + scroller.width + ")");
+            const use = useButton();
+            const openFolder = find(panel, function(i) { return i instanceof IconButton && i.label === "Open filter list folder"; });
+            const updateBtn = find(panel, function(i) { return i instanceof IconButton && i.label === "Update lists now"; });
+            verify(use !== null && openFolder !== null && updateBtn !== null);
+            const buttons = [use, openFolder, updateBtn];
+            for (let idx = 0; idx < buttons.length; ++idx) {
+                const b = buttons[idx];
+                const rightInScroller = b.mapToItem(scroller, b.width, 0).x;
+                verify(rightInScroller <= scroller.width - 10 + 0.5,
+                       "button '" + b.label + "' right edge (" + rightInScroller + ") clears scrollbar track at " + (scroller.width - 3));
+            }
+            host.height = 900;
+        }
+
+        function test_actionButtonsHaveVisibleBorderedStylingAndHoverFeedback() {
+            listUpdater.available = true;
+            wait(0);
+            const use = useButton();
+            const openFolder = find(panel, function(i) { return i instanceof IconButton && i.label === "Open filter list folder"; });
+            const updateBtn = find(panel, function(i) { return i instanceof IconButton && i.label === "Update lists now"; });
+            verify(use !== null && openFolder !== null && updateBtn !== null);
+            const buttons = [use, openFolder, updateBtn];
+            for (let idx = 0; idx < buttons.length; ++idx) {
+                const b = buttons[idx];
+                compare(b.bordered, true, "Settings button '" + b.label + "' uses bordered secondary styling");
+                compare(b.border.width, 1);
+                verify(Qt.colorEqual(b.border.color, theme.line), "resting border uses theme.line on '" + b.label + "'");
+                verify(b.color.a > 0, "resting fill is visible on '" + b.label + "'");
+            }
+            // Hovering a bordered button on SettingsPanel (theme.surface) switches to theme.chrome + theme.inputBorder.
+            mouseMove(openFolder, openFolder.width / 2, openFolder.height / 2);
+            tryVerify(function() { return Qt.colorEqual(openFolder.color, theme.chrome); }, 500,
+                      "hovered Settings button uses theme.chrome (distinct from theme.surface)");
+            verify(!Qt.colorEqual(openFolder.color, panel.color), "hover fill differs from panel surface");
+            verify(Qt.colorEqual(openFolder.border.color, theme.inputBorder), "hovered border strengthens to theme.inputBorder");
+            // Focus ring remains theme.focusRing.
+            openFolder.forceActiveFocus();
+            verify(Qt.colorEqual(openFolder.border.color, theme.focusRing), "focused Settings button uses theme.focusRing");
+            mouseMove(host, 1, 1);
         }
     }
 }

@@ -177,5 +177,23 @@ Item {
             verify(none !== null, "the login with no username says so");
             verify(Qt.colorEqual(none.color, theme.mutedText), "4d9d153: its ink is mutedText");
         }
+
+        function test_upAtTopOfListReturnsFocusToSearch() {
+            const l = list();
+            const searchField = named("Search saved passwords");
+            verify(searchField !== null);
+            l.forceActiveFocus();
+            l.currentIndex = 0;
+            keyClick(Qt.Key_Up);
+            compare(l.currentIndex, -1, "Up at index 0 clears list selection");
+            verify(searchField.activeFocus, "Up at index 0 returns focus to search field");
+        }
+
+        function test_searchFieldUsesThemedSelectionColors() {
+            const searchField = named("Search saved passwords");
+            verify(searchField !== null);
+            verify(Qt.colorEqual(searchField.selectionColor, theme.accent), "search uses theme.accent selectionColor");
+            verify(Qt.colorEqual(searchField.selectedTextColor, theme.accentForeground), "search uses theme.accentForeground selectedTextColor");
+        }
     }
 }

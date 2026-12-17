@@ -38,6 +38,7 @@ Popup {
                 { keys: "Ctrl+Shift+R", desc: "Hard reload (bypass cache)" },
                 { keys: "Ctrl+Shift+C", desc: "Copy clean URL (tracking stripped)" },
                 { keys: "Ctrl+U", desc: "View page source" },
+                { keys: "F12 / Ctrl+Shift+I", desc: "Toggle DevTools" },
                 { keys: "Ctrl+P", desc: "Save page as PDF" },
                 { keys: "F11", desc: "Toggle window fullscreen" }
             ]
@@ -52,6 +53,7 @@ Popup {
                 { keys: "Ctrl+Tab / Shift", desc: "Next / previous tab" },
                 { keys: "Alt+1 .. Alt+8", desc: "Jump to tab 1–8" },
                 { keys: "Alt+9", desc: "Jump to last tab" },
+                { keys: "Ctrl+N", desc: "New browser window" },
                 { keys: "Ctrl+Shift+N", desc: "Open private window" },
                 { keys: "Ctrl+Q", desc: "Quit browser" }
             ]
@@ -63,6 +65,7 @@ Popup {
                 { keys: "Alt+Shift+F", desc: "Open link in new tab with hints" },
                 { keys: "Alt+Y", desc: "Copy clean link URL with hints" },
                 { keys: "Ctrl+F", desc: "Find in page (Ctrl+G / F3 next)" },
+                { keys: "Ctrl+Shift+G / Shift+F3", desc: "Previous match in page" },
                 { keys: "Ctrl++ / Ctrl+- / 0", desc: "Zoom in / out / reset (per-site)" },
                 { keys: "Esc", desc: "Close topmost popup, hints, find, or panel" }
             ]
@@ -172,18 +175,20 @@ Popup {
                 color: theme.line
             }
 
-            Flickable {
-                id: flick
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
-                contentWidth: width
-                contentHeight: bodyCol.implicitHeight
-                boundsBehavior: Flickable.StopAtBounds
+
+                PanelScroller {
+                    id: flick
+                    anchors.fill: parent
+                    content: bodyCol
+                }
 
                 ColumnLayout {
                     id: bodyCol
-                    width: flick.width - 8
+                    parent: flick.contentItem
+                    width: Math.max(0, flick.width - 10)
                     spacing: 14
 
                     GridLayout {

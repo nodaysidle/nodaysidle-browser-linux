@@ -263,6 +263,8 @@ Rectangle {
                     placeholderText: "https://example.com"
                     placeholderTextColor: theme.mutedText
                     color: theme.textStrong
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
                     font.pixelSize: 12
                     selectByMouse: true
                     background: Rectangle {
@@ -281,6 +283,8 @@ Rectangle {
                     placeholderText: "Username or email"
                     placeholderTextColor: theme.mutedText
                     color: theme.textStrong
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
                     font.pixelSize: 12
                     selectByMouse: true
                     background: Rectangle {
@@ -303,6 +307,8 @@ Rectangle {
                         placeholderText: "Password"
                         placeholderTextColor: theme.mutedText
                         color: theme.textStrong
+                        selectionColor: theme.accent
+                        selectedTextColor: theme.accentForeground
                         font.pixelSize: 12
                         selectByMouse: true
                         echoMode: root.addPassVisible ? TextInput.Normal : TextInput.Password
@@ -389,6 +395,8 @@ Rectangle {
             placeholderText: "Search passwords"
             placeholderTextColor: theme.mutedText
             color: theme.textStrong
+            selectionColor: theme.accent
+            selectedTextColor: theme.accentForeground
             font.pixelSize: 12
             selectByMouse: true
             background: Rectangle {
@@ -426,7 +434,14 @@ Rectangle {
             currentIndex: -1
             Accessible.role: Accessible.List
             Accessible.name: "Saved logins"
-            Keys.onUpPressed: if (currentIndex > 0) currentIndex--
+            Keys.onUpPressed: {
+                if (currentIndex > 0) {
+                    currentIndex--;
+                } else {
+                    currentIndex = -1;
+                    search.forceActiveFocus();
+                }
+            }
             Keys.onDownPressed: if (currentIndex < root.logins.length - 1) currentIndex++
             Keys.onReturnPressed: root.revealCurrent()
             Keys.onEnterPressed: root.revealCurrent()

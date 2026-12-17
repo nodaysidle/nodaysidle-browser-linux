@@ -4,6 +4,7 @@
 # fish's default file completion stays available.
 
 # Options
+complete -c nodaysidle-browser -l new-window -d 'Open a new browser window'
 complete -c nodaysidle-browser -l private -d 'Open a private window'
 complete -c nodaysidle-browser -l incognito -d 'Open a private window (same as --private)'
 complete -c nodaysidle-browser -l private-window -d 'Open a private window (same as --private)'

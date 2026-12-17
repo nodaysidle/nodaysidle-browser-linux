@@ -15,6 +15,8 @@ MenuItem {
         color: !root.enabled ? theme.mutedText : (root.highlighted ? theme.onTintStrong : theme.textStrong)
         verticalAlignment: Text.AlignVCenter
         leftPadding: 6
+        rightPadding: 6
+        elide: Text.ElideRight
     }
 
     background: Rectangle {

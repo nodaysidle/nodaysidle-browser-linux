@@ -573,6 +573,10 @@ ApplicationWindow {
     // Lives here and not in the bookmark chip: removing the bookmark destroys the chip, and
     // code in the chip stops there, before the Undo toast.
     function removeBookmarkWithUndo(url) {
+        if (backend.privateSession) {
+            backend.notice("Bookmarks cannot be changed in a private window");
+            return;
+        }
         backend.removeBookmark(url);
         showUndo("Bookmark deleted", function () { backend.undoRemoveBookmark(); });
         Qt.callLater(focusPage);
@@ -1328,12 +1332,19 @@ ApplicationWindow {
         return true;
     }
 
+    function isBookmarkableUrl(url) {
+        const norm = (url || "").trim().toLowerCase();
+        return norm.length > 0 && !norm.startsWith("qrc:") && !norm.startsWith("about:");
+    }
+
     // Ctrl+D and the star. Says what happened, and a removal can be undone from the toast.
     function toggleCurrentBookmark() {
         var v = activeView;
         if (!v)
             return;
         var url = v.url.toString();
+        if (!isBookmarkableUrl(url))
+            return;
         if (backend.privateSession) {
             backend.notice("Bookmarks cannot be changed in a private window");
             return;
@@ -1996,7 +2007,10 @@ ApplicationWindow {
             height: 680
             visible: true
             color: theme.background
-            title: popupView.title && popupView.title.length > 0 ? popupView.title + " | nodaysidle" : "nodaysidle"
+            title: {
+                const app = backend.privateSession ? "nodaysidle (Private)" : "nodaysidle";
+                return popupView.title && popupView.title.length > 0 ? popupView.title + " | " + app : app;
+            }
             // A popup closed by the window manager must be destroyed, not just hidden.
             // A sign-in popup's save or account prompt goes with it.
             function clearPopupState() {
@@ -2014,6 +2028,15 @@ ApplicationWindow {
             // The tab whose page opened this popup.
             property Item openerView: null
 
+            // Guard against ambiguity with appWindow's Ctrl+W: Qt WindowShortcut walks
+            // transientParent, and Window.active stays true across transient families, while
+            // activeFocusItem is non-null only on the window holding keyboard focus.
+            Shortcut {
+                sequence: "Ctrl+W"
+                enabled: popupWin.activeFocusItem !== null
+                onActivated: popupWin.close()
+            }
+
             Shortcut {
                 sequence: "Escape"
                 enabled: accountChoices !== null && accountChoices.view === popupView
@@ -2030,14 +2053,35 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
                     color: theme.chrome
-                    Text {
+                    RowLayout {
                         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                        verticalAlignment: Text.AlignVCenter
-                        text: popupView.url.toString()
-                        textFormat: Text.PlainText
-                        color: theme.text
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
+                        spacing: 8
+                        Text {
+                            Layout.fillWidth: true
+                            verticalAlignment: Text.AlignVCenter
+                            text: popupView.url.toString()
+                            textFormat: Text.PlainText
+                            color: theme.text
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {
+                            visible: backend.privateSession
+                            Layout.preferredHeight: 20
+                            Layout.preferredWidth: popupPrivateLabel.implicitWidth + 14
+                            radius: 10
+                            color: theme.text
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: "Private window"
+                            Text {
+                                id: popupPrivateLabel
+                                anchors.centerIn: parent
+                                text: "Private"
+                                color: theme.background
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
                     }
                 }
 
@@ -2184,7 +2228,13 @@ ApplicationWindow {
     // Keyboard Shortcuts
     Shortcut { sequence: "Ctrl+T"; onActivated: newTab(backend.homeUrl) }
     // In the tab switcher, Ctrl+W closes the highlighted tab instead.
-    Shortcut { sequence: "Ctrl+W"; onActivated: tabSwitcher.visible ? tabSwitcher.closeSelected() : closeTab(currentTabIndex) }
+    // Guard against ambiguity with popupWin's Ctrl+W (Qt WindowShortcut walks transientParent,
+    // and Window.active stays true across transient families; activeFocusItem tracks focus).
+    Shortcut {
+        sequence: "Ctrl+W"
+        enabled: appWindow.activeFocusItem !== null
+        onActivated: tabSwitcher.visible ? tabSwitcher.closeSelected() : closeTab(currentTabIndex)
+    }
     Shortcut { sequence: "Ctrl+K"; onActivated: tabSwitcher.visible ? tabSwitcher.close() : tabSwitcher.openSwitcher() }
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: { var v = currentView(); if (v) v.reload(); } }
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
@@ -2206,10 +2256,10 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: zoomBy(0.1) }
     Shortcut { sequence: "Ctrl+-"; onActivated: zoomBy(-0.1) }
     Shortcut { sequence: "Ctrl+0"; onActivated: zoomBy(0) }
-    Shortcut { sequence: "F6"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
+    Shortcut { sequence: "F6"; enabled: !pageFullScreen; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll(); } }
     Shortcut { sequence: "F11"; enabled: !pageFullScreen; onActivated: appWindow.visibility = appWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
-    Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
-    Shortcut { sequence: "Alt+D"; onActivated: { urlInput.selectAll(); urlInput.forceActiveFocus(); } }
+    Shortcut { sequence: "Ctrl+L"; enabled: !pageFullScreen; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll(); } }
+    Shortcut { sequence: "Alt+D"; enabled: !pageFullScreen; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll(); } }
     Shortcut { sequence: "Alt+F"; autoRepeat: false; onActivated: startHints("open") }
     Shortcut { sequence: "Alt+Shift+F"; autoRepeat: false; onActivated: startHints("newTab") }
     Shortcut { sequence: "Alt+Y"; autoRepeat: false; onActivated: startHints("yank") }
@@ -2385,13 +2435,31 @@ ApplicationWindow {
         }
         ThemedMenuItem {
             text: "Delete Bookmark"
+            enabled: !backend.privateSession
             onTriggered: appWindow.removeBookmarkWithUndo(bookmarkContextMenu.bookmarkUrl)
         }
+    }
+
+    FontMetrics {
+        id: bookmarkFolderMetrics
+        font.pixelSize: 12
     }
 
     ThemedMenu {
         id: bookmarkFolderMenu
         property var folderItems: []
+        width: {
+            let maxText = 0;
+            const items = folderItems || [];
+            for (let i = 0; i < items.length; ++i) {
+                const title = (items[i] && items[i].title) ? String(items[i].title) : "";
+                const measured = Math.max(bookmarkFolderMetrics.advanceWidth(title),
+                                          bookmarkFolderMetrics.boundingRect(title).width);
+                maxText = Math.max(maxText, Math.ceil(measured));
+            }
+            // Menu left/rightPadding + ThemedMenuItem padding (12) + Text left/rightPadding (12) + 2px buffer.
+            return Math.min(320, Math.max(200, maxText + leftPadding + rightPadding + 26));
+        }
 
         Repeater {
             model: bookmarkFolderMenu.folderItems
@@ -2796,7 +2864,6 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 color: index === currentTabIndex ? theme.textStrong
                                        : (model.unloaded ? theme.mutedText : theme.text)
-                                opacity: model.unloaded && index !== currentTabIndex ? 0.72 : 1.0
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
@@ -2864,7 +2931,8 @@ ApplicationWindow {
                     icon: "back"
                     accessibleName: "Back"
                     cornerRadius: appWindow.cornerRadius
-                    opacity: (activeView && activeView.canGoBack) ? 1.0 : 0.4
+                    enabled: activeView !== null && activeView.canGoBack
+                    opacity: enabled ? 1.0 : 0.4
                     onClicked: { var v = currentView(); if (v && v.canGoBack) v.goBack(); }
                 }
 
@@ -2872,7 +2940,8 @@ ApplicationWindow {
                     icon: "forward"
                     accessibleName: "Forward"
                     cornerRadius: appWindow.cornerRadius
-                    opacity: (activeView && activeView.canGoForward) ? 1.0 : 0.4
+                    enabled: activeView !== null && activeView.canGoForward
+                    opacity: enabled ? 1.0 : 0.4
                     onClicked: { var v = currentView(); if (v && v.canGoForward) v.goForward(); }
                 }
 
@@ -3087,22 +3156,27 @@ ApplicationWindow {
 
                         // Star Bookmark Button (vector canvas)
                         Rectangle {
+                            id: bookmarkStarButton
+                            readonly property bool canBookmark: activeView !== null && appWindow.isBookmarkableUrl(addressBar.activeUrlStr)
+                            enabled: canBookmark
+                            opacity: enabled ? 1.0 : 0.4
                             Layout.preferredWidth: 24
                             Layout.preferredHeight: 24
                             radius: appWindow.cornerRadius
-                            color: starHover.containsMouse ? Qt.alpha(theme.text, 0.1) : "transparent"
+                            color: enabled && starHover.containsMouse ? Qt.alpha(theme.text, 0.1) : "transparent"
                             border.width: 1
                             border.color: activeFocus ? theme.focusRing : "transparent"
 
-                            activeFocusOnTab: true
+                            activeFocusOnTab: enabled
                             Accessible.role: Accessible.Button
                             // bookmarksTick is read so this is worked out again when the list changes,
                             // without copying every bookmark into JavaScript to find that out.
-                            readonly property bool starred: (activeView && appWindow.bookmarksTick >= 0) ? backend.isBookmarked(activeView.url.toString()) : false
-                            Accessible.name: starred ? "Remove bookmark" : "Bookmark this page"
-                            Accessible.onPressAction: toggleCurrentBookmark()
+                            readonly property bool starred: (canBookmark && appWindow.bookmarksTick >= 0) ? backend.isBookmarked(addressBar.activeUrlStr) : false
+                            Accessible.name: !enabled ? "This page cannot be bookmarked"
+                                             : (starred ? "Remove bookmark" : "Bookmark this page")
+                            Accessible.onPressAction: if (enabled) toggleCurrentBookmark()
                             Keys.onPressed: function(event) {
-                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                if (enabled && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
                                     toggleCurrentBookmark();
                                     event.accepted = true;
                                 }
@@ -3142,9 +3216,13 @@ ApplicationWindow {
                                 id: starHover
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: toggleCurrentBookmark()
+                                cursorShape: bookmarkStarButton.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: if (bookmarkStarButton.enabled) toggleCurrentBookmark()
                             }
+
+                            ToolTip.visible: bookmarkStarButton.enabled && starHover.containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: starred ? "Remove bookmark (Ctrl+D)" : "Bookmark this page (Ctrl+D)"
                         }
                     }
 
@@ -3493,81 +3571,103 @@ ApplicationWindow {
                 model: bookmarkBarItems
                 clip: true
 
-                delegate: Rectangle {
-                    id: bmItem
+                delegate: Item {
+                    id: bmDelegate
                     required property var modelData
-                    readonly property bool isFolder: modelData.children !== undefined
-                    height: 24
-                    width: bmText.implicitWidth + 16
-                    y: Math.round((bookmarksBarList.height - height) / 2)
-                    radius: appWindow.cornerRadius
-                    color: bmHover.containsMouse ? theme.surface : "transparent"
-                    border.color: activeFocus ? theme.focusRing : (bmHover.containsMouse ? theme.line : "transparent")
-                    activeFocusOnTab: true
-                    Accessible.role: isFolder ? Accessible.Button : Accessible.Link
-                    Accessible.name: (isFolder ? "Bookmark folder " : "Bookmark ") + modelData.title
-                    Accessible.onPressAction: {
-                        if (isFolder) openFolder();
-                        else { let v = currentView(); if (v) v.url = modelData.url; }
-                    }
-                    // A folder's list hangs under its chip, also when opened from the keyboard.
-                    function openFolder() {
-                        bookmarkFolderMenu.folderItems = modelData.children || [];
-                        bookmarkFolderMenu.popup(bmItem, 0, bmItem.height);
-                    }
-                    Keys.onPressed: function(event) {
-                        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
-                            if (isFolder) {
-                                openFolder();
-                            } else {
-                                bookmarkContextMenu.bookmarkUrl = modelData.url;
-                                bookmarkContextMenu.popup(bmItem, 0, bmItem.height);
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Delete && !isFolder) {
-                            event.accepted = true;
-                            // Last: this chip is gone once the call returns.
-                            appWindow.removeBookmarkWithUndo(modelData.url);
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                            if (isFolder) {
-                                openFolder();
-                            } else if (event.modifiers & Qt.ControlModifier) {
-                                newTab(modelData.url);
-                            } else {
-                                let v = currentView();
-                                if (v) { v.url = modelData.url; v.forceActiveFocus(); }
-                            }
-                            event.accepted = true;
+                    height: bookmarksBarList.height
+                    width: bmItem.width
+
+                    Rectangle {
+                        id: bmItem
+                        readonly property var itemData: bmDelegate.modelData
+                        readonly property bool isFolder: itemData.children !== undefined
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 24
+                        width: Math.min(180, bmText.implicitWidth + 16)
+                        radius: appWindow.cornerRadius
+                        color: bmHover.containsMouse ? theme.surface : "transparent"
+                        border.color: activeFocus ? theme.focusRing : (bmHover.containsMouse ? theme.line : "transparent")
+                        activeFocusOnTab: true
+                        Accessible.role: isFolder ? Accessible.Button : Accessible.Link
+                        Accessible.name: (isFolder ? "Bookmark folder " : "Bookmark ") + itemData.title
+                        Accessible.onPressAction: {
+                            if (isFolder) openFolder();
+                            else { let v = currentView(); if (v) v.url = itemData.url; }
                         }
-                    }
-
-                    Text {
-                        id: bmText
-                        anchors.centerIn: parent
-                        text: bmItem.isFolder ? bmItem.modelData.title + " ▾" : bmItem.modelData.title
-                        textFormat: Text.PlainText
-                        color: bmHover.containsMouse || bmItem.activeFocus ? theme.textStrong : theme.text
-                        font.pixelSize: 12
-                    }
-
-                    MouseArea {
-                        id: bmHover
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                        onClicked: function(mouse) {
-                            if (bmItem.isFolder) {
-                                if (mouse.button === Qt.LeftButton) bmItem.openFolder();
-                            } else if (mouse.button === Qt.MiddleButton || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier))) {
-                                newTab(bmItem.modelData.url);
-                            } else if (mouse.button === Qt.LeftButton) {
-                                let v = currentView();
-                                if (v) v.url = bmItem.modelData.url;
-                            } else if (mouse.button === Qt.RightButton) {
-                                bookmarkContextMenu.bookmarkUrl = bmItem.modelData.url;
-                                bookmarkContextMenu.popup();
+                        // A folder's list hangs under its chip, also when opened from the keyboard.
+                        function openFolder() {
+                            bookmarkFolderMenu.folderItems = itemData.children || [];
+                            bookmarkFolderMenu.popup(bmItem, 0, bmItem.height);
+                        }
+                        Keys.onPressed: function(event) {
+                            if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                                if (isFolder) {
+                                    openFolder();
+                                } else {
+                                    bookmarkContextMenu.bookmarkUrl = itemData.url;
+                                    bookmarkContextMenu.popup(bmItem, 0, bmItem.height);
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Delete && !isFolder) {
+                                event.accepted = true;
+                                // Last: this chip is gone once the call returns.
+                                appWindow.removeBookmarkWithUndo(itemData.url);
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                if (isFolder) {
+                                    openFolder();
+                                } else if (event.modifiers & Qt.ControlModifier) {
+                                    newTab(itemData.url);
+                                } else {
+                                    let v = currentView();
+                                    if (v) { v.url = itemData.url; v.forceActiveFocus(); }
+                                }
+                                event.accepted = true;
                             }
+                        }
+
+                        Text {
+                            id: bmText
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: bmItem.isFolder ? bmItem.itemData.title + " ▾" : bmItem.itemData.title
+                            textFormat: Text.PlainText
+                            color: bmHover.containsMouse || bmItem.activeFocus ? theme.textStrong : theme.text
+                            font.pixelSize: 12
+                        }
+
+                        MouseArea {
+                            id: bmHover
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                            onClicked: function(mouse) {
+                                if (bmItem.isFolder) {
+                                    if (mouse.button === Qt.LeftButton) bmItem.openFolder();
+                                } else if (mouse.button === Qt.MiddleButton || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier))) {
+                                    newTab(bmItem.itemData.url);
+                                } else if (mouse.button === Qt.LeftButton) {
+                                    let v = currentView();
+                                    if (v) v.url = bmItem.itemData.url;
+                                } else if (mouse.button === Qt.RightButton) {
+                                    bookmarkContextMenu.bookmarkUrl = bmItem.itemData.url;
+                                    bookmarkContextMenu.popup();
+                                }
+                            }
+                        }
+
+                        ToolTip.visible: bmHover.containsMouse && (bmText.truncated || (!bmItem.isFolder && bmItem.itemData.url))
+                        ToolTip.delay: 600
+                        ToolTip.text: bmItem.isFolder ? bmItem.itemData.title : (bmItem.itemData.title + "\n" + bmItem.itemData.url)
+                        Component.onCompleted: {
+                            const tipText = ToolTip.toolTip.contentItem as Text;
+                            if (tipText)
+                                tipText.textFormat = Text.PlainText;
                         }
                     }
                 }
@@ -3607,8 +3707,13 @@ ApplicationWindow {
                     readonly property string detail: {
                         if (pending)
                             return "from " + SafeText.cleanLabel(modelData.origin) + "  ·  " + appWindow.formatBytes(req.totalBytes);
-                        if (running)
-                            return "downloading  ·  " + appWindow.formatBytes(req.receivedBytes) + " of " + appWindow.formatBytes(req.totalBytes);
+                        if (running) {
+                            if (req.totalBytes > 0)
+                                return "downloading  ·  " + (req.receivedBytes > 0 ? appWindow.formatBytes(req.receivedBytes) : "0 B") + " of " + appWindow.formatBytes(req.totalBytes);
+                            return req.receivedBytes > 0
+                                   ? "downloading  ·  " + appWindow.formatBytes(req.receivedBytes)
+                                   : "downloading  ·  starting…";
+                        }
                         if (done)
                             return openable ? "saved to Downloads" : "saved to Downloads  ·  it can run code, so open it from the folder";
                         if (failed)
@@ -3988,10 +4093,15 @@ ApplicationWindow {
                 TextField {
                     id: findInput
                     Accessible.name: "Find in page"
+                    Layout.fillWidth: true
                     Layout.preferredWidth: 260
+                    Layout.maximumWidth: 260
+                    Layout.minimumWidth: 100
                     placeholderText: "Find in page"
                     placeholderTextColor: theme.mutedText
                     color: theme.textStrong
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
                     font.pixelSize: 12
                     selectByMouse: true
                     background: Rectangle {
@@ -4002,7 +4112,7 @@ ApplicationWindow {
                     onTextChanged: runFind(false)
                     onAccepted: runFind(false)
                     Keys.onPressed: function(event) {
-                        if (event.key === Qt.Key_Return && (event.modifiers & Qt.ShiftModifier)) {
+                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ShiftModifier)) {
                             runFind(true);
                             event.accepted = true;
                         }
@@ -4517,6 +4627,8 @@ ApplicationWindow {
                             placeholderText: "Search history"
                             placeholderTextColor: theme.mutedText
                             color: theme.textStrong
+                            selectionColor: theme.accent
+                            selectedTextColor: theme.accentForeground
                             font.pixelSize: 12
                             selectByMouse: true
                             background: Rectangle {
@@ -4552,7 +4664,14 @@ ApplicationWindow {
                             currentIndex: -1
                             Accessible.role: Accessible.List
                             Accessible.name: "History entries"
-                            Keys.onUpPressed: if (currentIndex > 0) currentIndex--
+                            Keys.onUpPressed: {
+                                if (currentIndex > 0) {
+                                    currentIndex--;
+                                } else {
+                                    currentIndex = -1;
+                                    historySearch.forceActiveFocus();
+                                }
+                            }
                             Keys.onDownPressed: if (currentIndex < historyItems.length - 1) currentIndex++
                             // Ctrl+Enter opens the entry in a new tab. These two handlers run before
                             // Keys.onPressed, so the modifier has to be read here.
@@ -5166,21 +5285,26 @@ ApplicationWindow {
         Rectangle {
             anchors.centerIn: parent
             width: 340
-            height: 138
+            height: Math.max(138, quitPromptCol.implicitHeight + 32)
             radius: appWindow.cornerRadius
             color: theme.surface
             border.color: theme.line
             Accessible.role: Accessible.Dialog
-            Accessible.name: "Close " + tabsModel.count + " tabs?"
+            Accessible.name: windows.count > 1
+                             ? "Close all " + quitTabCount + " tabs across " + windows.count + " windows?"
+                             : "Close all " + quitTabCount + " tabs?"
 
             ColumnLayout {
+                id: quitPromptCol
                 anchors.fill: parent
                 anchors.margins: 16
                 spacing: 10
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Close all " + tabsModel.count + " tabs?"
+                    text: windows.count > 1
+                          ? "Close all " + quitTabCount + " tabs across " + windows.count + " windows?"
+                          : "Close all " + quitTabCount + " tabs?"
                     color: theme.textStrong
                     font.pixelSize: 14
                     font.bold: true
@@ -5189,7 +5313,9 @@ ApplicationWindow {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "They reopen next time you start."
+                    text: backend.privateSession
+                          ? "Private tabs are not saved and will not reopen."
+                          : "They reopen next time you start."
                     color: theme.mutedText
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap

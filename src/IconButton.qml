@@ -12,6 +12,7 @@ Rectangle {
     // What pressing it will do, when the name alone does not say (read after the name).
     property string accessibleDescription: ""
     property bool active: false
+    property bool bordered: false
     property bool stealFocusOnClick: false
     property int cornerRadius: 4
     property int buttonSize: 28
@@ -28,9 +29,14 @@ Rectangle {
     color: area.pressed && root.enabled
            ? Qt.alpha(theme.accent, 0.34)
            : (active ? Qt.alpha(theme.accent, 0.22)
-                     : (area.containsMouse && root.enabled ? theme.surface : "transparent"))
+                     : (area.containsMouse && root.enabled
+                        ? (bordered ? theme.chrome : theme.surface)
+                        : (bordered ? Qt.alpha(theme.chrome, 0.45) : "transparent")))
     border.width: 1
-    border.color: activeFocus ? theme.focusRing : (active ? theme.linkText : "transparent")
+    border.color: activeFocus
+                  ? theme.focusRing
+                  : (active ? theme.linkText
+                            : (bordered ? (area.containsMouse && root.enabled ? theme.inputBorder : theme.line) : "transparent"))
 
     activeFocusOnTab: root.enabled
     Accessible.role: Accessible.Button

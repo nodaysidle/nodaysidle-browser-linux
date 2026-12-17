@@ -49,5 +49,45 @@ Item {
             tryCompare(overlay, "visible", false);
             compare(host.closedCount, 1);
         }
+
+        function test_listsWindowDevToolsAndReverseFindShortcuts() {
+            const keys = [];
+            for (let s = 0; s < overlay.sections.length; ++s) {
+                const rows = overlay.sections[s].rows;
+                for (let r = 0; r < rows.length; ++r)
+                    keys.push(rows[r].keys);
+            }
+            verify(keys.indexOf("Ctrl+N") >= 0, "Ctrl+N new window shortcut is listed");
+            verify(keys.indexOf("F12 / Ctrl+Shift+I") >= 0, "DevTools shortcut is listed");
+            verify(keys.indexOf("Ctrl+Shift+G / Shift+F3") >= 0, "Reverse find shortcut is listed");
+        }
+
+        function find(item, pred) {
+            if (pred(item))
+                return item;
+            const kids = item.children || [];
+            for (let i = 0; i < kids.length; ++i) {
+                const hit = find(kids[i], pred);
+                if (hit)
+                    return hit;
+            }
+            if (item.contentItem && kids.indexOf(item.contentItem) < 0) {
+                const hit = find(item.contentItem, pred);
+                if (hit)
+                    return hit;
+            }
+            return null;
+        }
+
+        function test_showsScrollIndicatorWhenBangsOverflowFold() {
+            const scroller = find(overlay.contentItem, function(i) { return i instanceof PanelScroller; });
+            verify(scroller !== null, "ShortcutsOverlay uses PanelScroller for scroll affordance");
+            verify(scroller.content !== null, "PanelScroller wraps shortcuts body");
+            tryVerify(function() { return scroller.interactive; }, 500, "overlay overflows vertically at 600px window height");
+            verify(scroller.content.width <= scroller.width - 10,
+                   "shortcuts body clears 3px scrollbar (" + scroller.content.width + " <= " + (scroller.width - 10) + ")");
+            const bar = find(scroller, function(i) { return i instanceof Rectangle && i.width === 3; });
+            verify(bar !== null && bar.visible, "visible 3px scrollbar indicator is shown when content overflows");
+        }
     }
 }

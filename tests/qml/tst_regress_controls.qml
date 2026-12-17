@@ -37,6 +37,15 @@ Item {
         onClicked: host.clicks++
     }
 
+    IconButton {
+        id: borderedBtn
+        x: 160
+        y: 40
+        label: "Action"
+        bordered: true
+        onClicked: host.clicks++
+    }
+
     ThemedMenuItem {
         id: item
         y: 100
@@ -114,6 +123,27 @@ Item {
         function test_4d9d153_aDisabledMenuItemUsesTheReadableMutedInk() {
             item.enabled = false;
             verify(Qt.colorEqual(item.contentItem.color, theme.mutedText), "4d9d153: a disabled menu item uses mutedText");
+        }
+
+        function test_menuItemElidesLongTitles() {
+            compare(item.contentItem.elide, Text.ElideRight, "ThemedMenuItem elides long page titles");
+            compare(item.contentItem.leftPadding, 6, "ThemedMenuItem keeps 6px leftPadding");
+            compare(item.contentItem.rightPadding, 6, "ThemedMenuItem keeps symmetric 6px rightPadding");
+        }
+
+        function test_borderedIconButtonStyling() {
+            compare(button.bordered, false);
+            verify(Qt.colorEqual(button.border.color, "transparent"), "default ghost IconButton has transparent border at rest");
+            compare(borderedBtn.bordered, true);
+            verify(Qt.colorEqual(borderedBtn.border.color, theme.line), "bordered IconButton shows theme.line border at rest");
+            verify(borderedBtn.color.a > 0, "bordered IconButton has subtle resting fill");
+            mouseMove(borderedBtn, borderedBtn.width / 2, borderedBtn.height / 2);
+            tryVerify(function() { return Qt.colorEqual(borderedBtn.color, theme.chrome); }, 500,
+                      "bordered IconButton hovers to theme.chrome");
+            verify(Qt.colorEqual(borderedBtn.border.color, theme.inputBorder), "bordered IconButton border strengthens on hover");
+            borderedBtn.forceActiveFocus();
+            verify(Qt.colorEqual(borderedBtn.border.color, theme.focusRing), "bordered IconButton keeps theme.focusRing on focus");
+            mouseMove(host, 1, 1);
         }
     }
 }
