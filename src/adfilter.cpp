@@ -414,7 +414,6 @@ void NetworkFilters::place(Index &index, std::uint32_t ruleIndex) {
     }
     if (bestStart < 0) {
         index.untokenized.push_back(ruleIndex);
-        ++m_untokenized;
         return;
     }
     index.byToken[tokenHash(pattern.constData() + bestStart, bestLen)].push_back(ruleIndex);
@@ -437,7 +436,6 @@ void NetworkFilters::finish() {
     }
     for (Index *index : {&m_block, &m_important, &m_exception, &m_importantException, &m_page})
         *index = Index();
-    m_untokenized = 0;
     for (std::uint32_t i = 0; i < m_rules.size(); ++i) {
         const Rule &rule = m_rules[i];
         if (rule.exception) {
@@ -683,7 +681,6 @@ bool CosmeticFilters::add(const QByteArray &line) {
             for (const QByteArray &site : sites)
                 m_siteExceptions[site].append({selector, exceptSites});
         }
-        ++m_count;
         return true;
     }
 
@@ -691,18 +688,15 @@ bool CosmeticFilters::add(const QByteArray &line) {
         if (!m_genericSeen.contains(selector)) {
             m_genericSeen.insert(selector);
             m_generic.append(selector);
-            ++m_count;
         }
         return true;
     }
     if (sites.isEmpty()) {
         m_negatedGeneric.append({selector, exceptSites});
-        ++m_count;
         return true;
     }
     for (const QByteArray &site : sites)
         m_bySite[site].append({selector, exceptSites});
-    ++m_count;
     return true;
 }
 

@@ -502,18 +502,6 @@ std::uint32_t AdBlocker::requestType(QWebEngineUrlRequestInfo::ResourceType type
     return adfilter::Other;
 }
 
-bool AdBlocker::wouldBlock(const QUrl &url, const QUrl &page, QWebEngineUrlRequestInfo::ResourceType type) const {
-    if (type == QWebEngineUrlRequestInfo::ResourceTypeMainFrame)
-        return false;
-    const QString pageHost = normalizeHost(page.host());
-    {
-        QMutexLocker locker(&m_mutex);
-        if (!pageHost.isEmpty() && m_allowedHosts.contains(pageHost))
-            return false;
-    }
-    return rules()->decide(adfilter::Request::make(url, page, requestType(type)));
-}
-
 void AdBlocker::reloadLists() {
     if (m_listsDirectory.isEmpty())
         return;

@@ -45,7 +45,6 @@ Backend::Backend(bool privateSession, QObject *parent) : QObject(parent), m_priv
         m_bookmarksReadOnly = true;
     } else {
         loadHistory();
-        loadSession();
     }
     m_historySave.setSingleShot(true);
     m_historySave.setInterval(2000);
@@ -117,50 +116,6 @@ static QJsonArray readArrayFile(const QString &path, QStringList *setAside, bool
 
 static QString historyPath() {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
-}
-
-static QString sessionPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/session.json";
-}
-
-void Backend::loadSession() {
-    QFile file(sessionPath());
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    m_lastSessionJson = file.readAll();
-    const QJsonObject root = QJsonDocument::fromJson(m_lastSessionJson).object();
-    for (const auto &value : root.value("urls").toArray()) {
-        const QString url = value.toString();
-        if (!url.isEmpty())
-            m_sessionTabs.append(url);
-    }
-    m_sessionIndex = root.value("index").toInt(0);
-}
-
-void Backend::saveSession(const QVariantList &urls, int current) {
-    if (m_privateSession)
-        return;
-    QJsonObject root;
-    root["urls"] = QJsonArray::fromVariantList(urls);
-    root["index"] = current;
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
-    // Tab switches and quit both save: skip the fsync when nothing changed.
-    if (payload == m_lastSessionJson)
-        return;
-    const QString path = sessionPath();
-    ensurePrivateDir(QFileInfo(path).absolutePath());
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return;
-    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    if (file.write(payload) != payload.size()) {
-        file.cancelWriting();
-        return;
-    }
-    if (file.commit()) {
-        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
-        m_lastSessionJson = payload;
-    }
 }
 
 void Backend::loadHistory() {

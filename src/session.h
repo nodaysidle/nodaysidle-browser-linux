@@ -27,4 +27,7 @@ QByteArray encode(const State &state);
 // window remains, returns one window with defaultUrl (when non-empty).
 State decode(const QByteArray &json, const QString &defaultUrl = {});
 
+// Writes the state to path atomically, readable by the owner only. False when it could not.
+bool save(const QString &path, const State &state);
+
 }  // namespace Session

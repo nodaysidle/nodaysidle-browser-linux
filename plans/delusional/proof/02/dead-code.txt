@@ -1,0 +1,30 @@
+Plan 02, dead code removed (2026-12-17, branch delusional/04-launcher)
+
+Command: git ls-files src tests scripts bin | xargs wc -l | tail -1 ; git ls-files src | xargs wc -l | tail -1
+Before (HEAD 3df9692): 27992 total / 19482 total
+After:                 27917 total / 19404 total
+
+cppcheck --enable=unusedFunction --library=qt -I src src: 30 names. A word grep of each over
+src (C++, QML, JS, HTML) and tests:
+- named in QML/JS or used by tests as seams: 25 (kept: test seams such as waitForLists,
+  linearMatch and setHistoryWriteHooks are the reference or the hook a check needs).
+- used nowhere but their own definition: removed.
+
+Removed:
+- Backend::initialUrls, setInitialUrls, sessionTabs, sessionIndex, saveSession, loadSession and
+  their members: the one-window session path from before multi-window (F15). Windows and
+  Session have read and written session.json since then; Backend still read the file at every
+  start and kept its tabs in memory for nobody.
+- BlockRules::ruleCount, untokenizedCount and the counter behind it; CosmeticFilters::ruleCount
+  and its counter (4 increments).
+- AdBlocker::wouldBlock (no caller since the request path calls decide directly).
+
+Moved: Windows::save's file write is now Session::save(path, state), so the 0600 session file
+is checked without a window (tests/regress_cpp.inc rcSessionChecks, 42a170d).
+
+Seeded fault: Session::save without setPermissions -> "FAIL 42a170d: session.json is 0600",
+checks exit 1. Restored -> 6638 passed, 0 failed.
+
+Seat check (scripts/ui-browser.sh on a private seat): two tabs, session.json written 0600 with
+both, restart restores both (the background one unloaded until shown, as before).
+bash scripts/validate.sh: exit 0 (checks 6638 passed, nds_qml 76 passed).

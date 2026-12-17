@@ -22,10 +22,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool hasJevKey READ hasJevKey CONSTANT)
     Q_PROPERTY(bool hasDeepSeekKey READ hasDeepSeekKey CONSTANT)
     Q_PROPERTY(QString homeUrl READ homeUrl CONSTANT)
-    Q_PROPERTY(QStringList initialUrls READ initialUrls CONSTANT)
-    Q_PROPERTY(QVariantList sessionTabs READ sessionTabs CONSTANT)
     Q_PROPERTY(bool privateSession READ privateSession CONSTANT)
-    Q_PROPERTY(int sessionIndex READ sessionIndex CONSTANT)
     // True while at least one clear of the history can be undone.
     Q_PROPERTY(bool canUndoClearHistory READ canUndoClearHistory NOTIFY historyUndoChanged)
 
@@ -44,14 +41,6 @@ public:
     bool hasJevKey() const { return !m_jevKey.isEmpty(); }
     bool hasDeepSeekKey() const { return !m_deepseekKey.isEmpty(); }
     QString homeUrl() const;
-    QStringList initialUrls() const { return m_initialUrls; }
-    void setInitialUrls(const QStringList &urls) { m_initialUrls = urls; }
-    QVariantList sessionTabs() const { return m_sessionTabs; }
-    int sessionIndex() const { return m_sessionIndex; }
-
-    // The open tabs from the last run, so a quit does not throw them away.
-    Q_INVOKABLE void saveSession(const QVariantList &urls, int current);
-
     Q_INVOKABLE QString normalizeUrl(const QString &input) { return normalizeAddress(input, m_searchTemplate); }
     // The same, without an instance: a second launch forwards its URLs before any is built.
     // Text that is no address becomes a search with searchTemplate (empty: the default engine).
@@ -165,7 +154,6 @@ private:
     void loadKeys();
     void loadBookmarks();
     void loadHistory();
-    void loadSession();
     void reindexBookmarks();
     void saveBookmarks();
     void markHistoryChanged();
@@ -225,15 +213,11 @@ private:
     quint64 m_historyWriteSeq = 0;
     QFuture<bool> m_historyFuture;
     QFutureWatcher<bool> m_historyWatcher;
-    QByteArray m_lastSessionJson;
     QVariantMap m_bookmarkBackup;
     bool m_bookmarkBackupValid = false;
-    QVariantList m_sessionTabs;
-    int m_sessionIndex = 0;
     QTimer m_historySave;
     QTimer m_secretClear;
     QString m_secretOnClipboard;
-    QStringList m_initialUrls;
     QString m_jevKey;
     QString m_deepseekKey;
     // Lower-cased bookmark URLs, so isBookmarked() is O(1).

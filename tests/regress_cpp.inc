@@ -187,14 +187,18 @@ void rcAtomicChecks() {
 }
 
 void rcSessionChecks() {
+    // The tabs are saved by Windows::save through Session::save, and read back at the next
+    // start by Session::decode (the old Backend::saveSession path is gone).
     RcProfile p;
-    {
-        Backend b;
-        b.saveSession({QString("https://tab-one.example/"), QString("https://tab-two.example/")}, 1);
-    }
-    Backend again;
-    check(again.sessionTabs() == QVariantList{QString("https://tab-one.example/"), QString("https://tab-two.example/")}
-              && again.sessionIndex() == 1,
+    Session::State st;
+    st.windows.append({{"https://tab-one.example/", "https://tab-two.example/"}, 1, 0, 0});
+    check(Session::save(p.data + "/session.json", st), "42a170d: the session file is written");
+    QFile saved(p.data + "/session.json");
+    const Session::State again = Session::decode(saved.open(QIODevice::ReadOnly) ? saved.readAll() : QByteArray(),
+                                                 "qrc:/home.html");
+    check(again.windows.size() == 1
+              && again.windows[0].urls == QStringList{"https://tab-one.example/", "https://tab-two.example/"}
+              && again.windows[0].index == 1,
           "42a170d: the open tabs and the current one come back at the next start");
     check(rcPrivateFile(p.data + "/session.json"), "42a170d: session.json is 0600");
 }

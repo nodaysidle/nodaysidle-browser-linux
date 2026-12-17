@@ -9,7 +9,6 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QSaveFile>
 #include <QVariantMap>
 
 Windows::Windows(QQmlEngine *engine, Backend *backend, const QString &sessionPath, bool privateSession, QObject *parent)
@@ -250,12 +249,7 @@ void Windows::save() {
     if (state.windows.isEmpty())
         return;
     state.active = 0;
-    QSaveFile file(m_sessionPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return;
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    file.write(Session::encode(state));
-    file.commit();
+    Session::save(m_sessionPath, state);
 }
 
 void Windows::quit() {

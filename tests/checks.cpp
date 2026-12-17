@@ -512,7 +512,6 @@ void privateSessionChecks(const QString &dataDir) {
     {
         Backend b(true);
         check(b.privateSession(), "the backend knows it is private");
-        check(b.sessionTabs().isEmpty(), "a private window does not restore the normal window's tabs");
         check(b.suggest("seen", 5).isEmpty(), "a private window does not suggest the normal history");
         b.recordVisit("https://private.example/", "Private");
         check(b.suggest("private", 5).isEmpty(), "a private visit is not recorded, not even in memory");
@@ -522,7 +521,6 @@ void privateSessionChecks(const QString &dataDir) {
               "a private window imports no history");
         b.toggleBookmark("Private", "https://private.example/");
         check(!b.isBookmarked("https://private.example/"), "a private window does not add a bookmark");
-        b.saveSession({QString("https://private.example/")}, 0);
         b.flushHistory();
         Preferences p(dataDir + "/settings.json", nullptr, true);
         checkEq(p.searchEngine(), "kagi", "a private window reads the normal settings");
@@ -543,9 +541,10 @@ void privateSessionChecks(const QString &dataDir) {
     check(!QDir(dataDir + "/blocklists").exists(), "a private window's filter-list reload creates no folder");
     {
         // The same steps in a normal window do write, so the checks above can fail: a normal
-        // blocker creates the filter-list folder, and saveSession writes session.json.
+        // blocker creates the filter-list folder, and a visit is written to history.json.
         Backend b;
-        b.saveSession({QString("https://normal.example/")}, 0);
+        b.recordVisit("https://normal.example/", "Normal");
+        b.flushHistory();
         AdBlocker ab(dataDir + "/blocklists", nullptr, /*createDirectory=*/true);
         ab.reloadLists();
         ab.waitForLists();

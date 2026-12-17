@@ -109,8 +109,6 @@ public:
     QByteArray cosmeticStylesheet(const QUrl &frameUrl, const QUrl &topUrl = {}) const;
     // The Adblock option a QtWebEngine resource type answers to (see interceptRequest).
     static std::uint32_t requestType(QWebEngineUrlRequestInfo::ResourceType type);
-    // Whether a request of this type from this page would be blocked now, pause included.
-    bool wouldBlock(const QUrl &url, const QUrl &page, QWebEngineUrlRequestInfo::ResourceType type) const;
     QString listsDirectory() const { return m_listsDirectory; }
     // Reads the lists again, off the GUI thread. The folder is also watched.
     Q_INVOKABLE void reloadLists();

@@ -109,9 +109,6 @@ public:
     // indexed matcher is checked against.
     bool linearMatch(const Request &request, bool exception) const;
 
-    int ruleCount() const { return int(m_rules.size()); }
-    int untokenizedCount() const { return m_untokenized; }
-
 private:
     using Bucket = std::vector<std::uint32_t>;
     struct Index {
@@ -130,7 +127,6 @@ private:
     Index m_exception;
     Index m_importantException;
     Index m_page;  // exceptions with document, generichide or elemhide
-    int m_untokenized = 0;
 };
 
 // Cosmetic element hiding ("##selector", "a.com,~b.a.com##selector", "#@#selector").
@@ -147,8 +143,6 @@ public:
     // Builds the CSS hiding sheet for a lower-case ASCII host (empty when nothing applies).
     QByteArray stylesheetFor(const QByteArray &host, bool genericHide = false) const;
 
-    int ruleCount() const { return m_count; }
-
 private:
     struct Entry {
         QByteArray selector;
@@ -161,7 +155,6 @@ private:
     QSet<QByteArray> m_globalExceptions;
     QList<Entry> m_negatedExceptions;
     QHash<QByteArray, QList<Entry>> m_siteExceptions;
-    int m_count = 0;
 };
 
 }  // namespace adfilter

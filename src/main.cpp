@@ -212,7 +212,6 @@ int main(int argc, char *argv[]) {
     }
     for (QString &url : urls)
         url = backend.normalizeUrl(url);
-    backend.setInitialUrls(urls);
 
     // The default QtWebEngine profile is off-the-record, so logins would vanish on exit.
     // A named profile with an explicit storage path keeps cookies, cache and site data on disk.
