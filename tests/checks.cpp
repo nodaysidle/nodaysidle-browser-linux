@@ -4205,7 +4205,6 @@ void sessionChecks() {
 #include "regress_cpp.inc"
 #include "perf.inc"
 #include "regress_qml.inc"
-
 }  // namespace
 
 int main(int argc, char **argv) {

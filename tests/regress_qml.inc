@@ -648,6 +648,21 @@ void regressHomeChecks() {
         grabs = grabs || autofocus.match(tag).hasMatch();
     }
     check(searchFound && !grabs, "1d0a796: the start page's search field does not take the keyboard (no autofocus), so Ctrl+T can type an address");
+
+    // The browser knows a search came from its own start page by this hidden field.
+    static const QRegularExpression form("<form\\b[^>]*>(.*?)</form>",
+                                         QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    bool marked = false;
+    for (auto it = form.globalMatch(html); it.hasNext();) {
+        const QString body = it.next().captured(1);
+        if (!body.contains("name=\"q\""))
+            continue;
+        for (auto in = inputTag.globalMatch(body); in.hasNext();) {
+            const QString tag = in.next().captured(0);
+            marked = marked || (tag.contains("type=\"hidden\"") && tag.contains("name=\"nd_home\"") && tag.contains("value=\"1\""));
+        }
+    }
+    check(marked, "c963f13: the start page's search form sends the hidden nd_home=1 that marks it as the browser's own");
 }
 
 void regressionQmlChecks() {
