@@ -1,0 +1,10 @@
+Code: src/ at 4d5f5c1 (before the fix), tests/checks.cpp with the new checks.
+Command: cd <checks build> && qmake6 tests/checks.pro && make && QT_QPA_PLATFORM=offscreen prlimit --core=1:1 -- ./nds-checks
+
+FAIL a 32M-character title is cut without reading it all: 454 ms, 101 chars
+FAIL closed replacement: the shown one it would have replaced is closed on the desktop
+FAIL with the shown one's id
+FAIL closed replacement in flight: the first is closed when its answer comes
+FAIL with the id its answer gave
+FAIL closed replacement in flight: neither shown, both released
+checks: 6430 passed, 6 failed (125 themes, 5125 contrast pairs)

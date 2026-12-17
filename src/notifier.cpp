@@ -53,7 +53,16 @@ Notifier::Notifier(const QDBusConnection &bus, bool privateSession, QObject *par
 
 QString Notifier::plainText(const QString &text, int maxChars, bool keepNewlines) {
     QString out;
-    out.reserve(qMin<qsizetype>(text.size(), maxChars * 2));
+    out.reserve(qMin<qsizetype>(text.size(), qsizetype(maxChars) * 2));
+    // Reading stops once a character that is not a space lands past maxChars: the kept part can no
+    // longer change, so a page's title of any length costs no more than a short one. Spaces at the
+    // start, or past maxChars, are never kept, so they are not added.
+    const auto add = [&](QChar c) {
+        if (c.isSpace() && (out.isEmpty() || out.size() > maxChars))
+            return false;
+        out += c;
+        return !c.isSpace() && out.size() > maxChars;
+    };
     for (qsizetype i = 0; i < text.size(); ++i) {
         QChar ch = text.at(i);
         const ushort u = ch.unicode();
@@ -66,16 +75,19 @@ QString Notifier::plainText(const QString &text, int maxChars, bool keepNewlines
         } else if (u == 0x2028 || u == 0x2029) {
             ch = QLatin1Char('\n');
         }
+        bool known = false;
         if (ch == QLatin1Char('\n')) {
             if (!keepNewlines)
-                out += QLatin1Char(' ');
+                known = add(QLatin1Char(' '));
             else if (!out.endsWith(QStringLiteral("\n\n")))
-                out += ch;
+                known = add(ch);
         } else if (ch.category() == QChar::Other_Control) {
-            out += QLatin1Char(' ');
+            known = add(QLatin1Char(' '));
         } else {
-            out += ch;
+            known = add(ch);
         }
+        if (known)
+            break;
     }
     out = out.trimmed();
     if (out.size() > maxChars) {
@@ -338,10 +350,16 @@ void Notifier::pageClosed(quint64 token) {
     if (it == m_entries.end() || it->superseded)
         return;
     switch (it->state) {
-    case State::Queued:
+    case State::Queued: {
         m_queue.erase(std::remove(m_queue.begin(), m_queue.end(), token), m_queue.end());
+        const QString key = it->key;
         end(token);
+        // Never sent, so what it was to replace is still on the desktop (or on its way there),
+        // showing what the page has now closed.
+        if (!key.isEmpty())
+            closeReplaced(key);
         break;
+    }
     case State::Sending:
         it->pageClosed = true;
         break;
@@ -349,6 +367,23 @@ void Notifier::pageClosed(quint64 token) {
         closeOnDesktop(it->id);
         end(token);
         break;
+    }
+}
+
+void Notifier::closeReplaced(const QString &key) {
+    QList<quint64> replaced;
+    for (auto e = m_entries.cbegin(); e != m_entries.cend(); ++e) {
+        if (e->superseded && e->key == key)
+            replaced.append(e.key());
+    }
+    for (const quint64 old : replaced) {
+        Entry &entry = m_entries[old];
+        if (entry.state == State::Live) {
+            closeOnDesktop(entry.id);
+            end(old);
+        } else {
+            entry.pageClosed = true;
+        }
     }
 }
 

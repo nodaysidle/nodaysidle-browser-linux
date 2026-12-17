@@ -1,0 +1,3 @@
+Code: src/ with the fix. Same command as notifier-old.txt.
+
+checks: 6435 passed, 1 failed (125 themes, 5125 contrast pairs)

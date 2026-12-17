@@ -98,6 +98,7 @@ private:
     Hooks detach(quint64 token);
     void end(quint64 token);
     void closeOnDesktop(uint id);
+    void closeReplaced(const QString &key);
     void onServiceOwnerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
 
     Q_SLOT void onActionInvoked(uint id, const QString &actionKey);

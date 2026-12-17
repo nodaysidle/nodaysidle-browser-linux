@@ -3523,7 +3523,7 @@ public:
 // The service side of org.freedesktop.Notifications, recording every call it is made.
 class FakeNotifications : public QDBusVirtualObject {
 public:
-    enum class Mode { Answer, SilentCaps, SilentNotify };
+    enum class Mode { Answer, SilentCaps, SilentNotify, HoldNotify };
     struct Call {
         QString member;
         QVariantList args;
@@ -3550,6 +3550,10 @@ public:
         } else if (m.member() == "Notify") {
             if (mode == Mode::SilentNotify)
                 return true;
+            if (mode == Mode::HoldNotify) {
+                held.append(m);
+                return true;
+            }
             const uint replaces = m.arguments().value(1).toUInt();
             const uint id = replaces != 0 ? replaces : nextId++;
             c.send(m.createReply(QVariant::fromValue(id)));
@@ -3572,6 +3576,15 @@ public:
         conn.send(m);
     }
     void clearCalls() { calls.clear(); }
+    // Answers the Notify calls held back, in the order they came.
+    void releaseHeld() {
+        const QList<QDBusMessage> waiting = held;
+        held.clear();
+        for (const QDBusMessage &m : waiting) {
+            const uint replaces = m.arguments().value(1).toUInt();
+            conn.send(m.createReply(QVariant::fromValue(replaces != 0 ? replaces : nextId++)));
+        }
+    }
     QList<Call> callsTo(const QString &member) const {
         QList<Call> out;
         for (const Call &c : calls)
@@ -3597,6 +3610,7 @@ public:
     Mode mode = Mode::Answer;
     uint nextId = 41;
     QList<Call> calls;
+    QList<QDBusMessage> held;
 };
 
 bool waitNotify(const std::function<bool()> &done, int milliseconds = 4000) {
@@ -3648,6 +3662,76 @@ void notifierTextChecks() {
     const QString emoji = QString::fromUtf8("\U0001F600");
     const QString cut = Notifier::plainText(QString("ab") + emoji + emoji, 3, false);
     check(!cut.isEmpty() && !cut.at(cut.size() - 1).isHighSurrogate() && QString::fromUtf8(cut.toUtf8()) == cut, "no split surrogate: " + cut);
+
+    // A page's title or body can be any length: the cut stops reading once the kept part is known,
+    // and gives what reading it all and cutting afterwards gave.
+    {
+        const auto reference = [](const QString &text, int maxChars, bool keepNewlines) {
+            QString out;
+            for (qsizetype i = 0; i < text.size(); ++i) {
+                QChar ch = text.at(i);
+                const ushort u = ch.unicode();
+                if ((u >= 0x202A && u <= 0x202E) || (u >= 0x2066 && u <= 0x2069) || u == 0x200E || u == 0x200F || u == 0x061C)
+                    continue;
+                if (u == '\r') {
+                    if (i + 1 < text.size() && text.at(i + 1) == '\n')
+                        continue;
+                    ch = QLatin1Char('\n');
+                } else if (u == 0x2028 || u == 0x2029) {
+                    ch = QLatin1Char('\n');
+                }
+                if (ch == QLatin1Char('\n')) {
+                    if (!keepNewlines)
+                        out += QLatin1Char(' ');
+                    else if (!out.endsWith(QStringLiteral("\n\n")))
+                        out += ch;
+                } else if (ch.category() == QChar::Other_Control) {
+                    out += QLatin1Char(' ');
+                } else {
+                    out += ch;
+                }
+            }
+            out = out.trimmed();
+            if (out.size() > maxChars) {
+                qsizetype cut = maxChars;
+                if (out.at(cut - 1).isHighSurrogate())
+                    --cut;
+                out = out.left(cut);
+                while (!out.isEmpty() && out.at(out.size() - 1).isSpace())
+                    out.chop(1);
+                out += QChar(0x2026);
+            }
+            return out;
+        };
+        const QStringList pieces{"a", "b", " ", "\n", "\r", "\r\n", "\t", QString(QChar(0x07)), QString(QChar(0x202E)),
+                                 QString(QChar(0x2028)), QString(QChar(0x00A0)), QString(QChar(0x2003)), QString::fromUtf8("\U0001F600"),
+                                 QString::fromUtf8("é")};
+        quint32 seed = 0x5eed;
+        const auto next = [&seed](quint32 bound) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % bound; };
+        int differ = 0;
+        QString firstDiffer;
+        for (int round = 0; round < 20000; ++round) {
+            QString text;
+            const quint32 length = next(40);
+            for (quint32 k = 0; k < length; ++k)
+                text += pieces.at(int(next(quint32(pieces.size()))));
+            const int maxChars = int(next(12)) + 1;
+            const bool keep = next(2) == 1;
+            if (Notifier::plainText(text, maxChars, keep) != reference(text, maxChars, keep)) {
+                if (differ++ == 0)
+                    firstDiffer = QString("%1 chars, max %2, keep %3").arg(text.size()).arg(maxChars).arg(keep);
+            }
+        }
+        check(differ == 0, QString("plainText gives what the full read gave on 20000 random inputs (%1 differ; first: %2)").arg(differ).arg(firstDiffer));
+
+        const QString huge(32 * 1024 * 1024, QLatin1Char('a'));
+        QElapsedTimer timer;
+        timer.start();
+        const QString title = Notifier::plainText(huge, 100, false);
+        const qint64 ms = timer.elapsed();
+        check(title.size() == 101 && ms < 20,
+              QString("a 32M-character title is cut without reading it all: %1 ms, %2 chars").arg(ms).arg(title.size()));
+    }
 
     checkEq(Notifier::hostLine(QUrl("https://example.com")), "example.com", "plain host");
     checkEq(Notifier::hostLine(QUrl("https://example.com:443/x")), "example.com", "default https port not shown");
@@ -3909,6 +3993,53 @@ void notifierChecks(const QString &scratch, const QByteArray &ownerBus) {
         for (const auto &call : fake.callsTo("Notify"))
             check(FakeNotifications::parse(call).replaces == 0, "a different origin, or no tag, never replaces");
         check(fake.callsTo("Notify").size() == 3, "three separate notifications");
+    }
+    fake.clearCalls();
+
+    // A replacement the page closes before it was sent: what it would have replaced is still on
+    // the desktop, and closes with it. The shown one is closed at once; one still on its way is
+    // closed when its answer comes.
+    {
+        Notifier notifier(notifyConn, false);
+        Probe first, blocker, second;
+        notifier.present(content("one", "1", "kept"), first.hooks());
+        check(waitNotify([&] { return first.shown == 1; }), "closed replacement: the first is shown");
+        const uint firstId = fake.nextId - 1;
+        fake.clearCalls();
+        fake.mode = FakeNotifications::Mode::HoldNotify;
+        notifier.present(content("busy", "b"), blocker.hooks());
+        check(waitNotify([&] { return fake.held.size() == 1; }), "closed replacement: another one is on its way");
+        const quint64 token = notifier.present(content("two", "2", "kept"), second.hooks());
+        notifier.pageClosed(token);
+        check(waitNotify([&] { return !fake.callsTo("CloseNotification").isEmpty(); }, 1500),
+              "closed replacement: the shown one it would have replaced is closed on the desktop");
+        check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == firstId, "with the shown one's id");
+        check(second.released == 1 && second.shown == 0, "closed replacement: released, never shown");
+        fake.mode = FakeNotifications::Mode::Answer;
+        fake.releaseHeld();
+        check(waitNotify([&] { return blocker.shown == 1; }), "closed replacement: the other one still shows");
+        check(fake.callsTo("Notify").size() == 1, QString("closed replacement: nothing more was sent, %1 Notify calls").arg(fake.callsTo("Notify").size()));
+    }
+    fake.clearCalls();
+    {
+        Notifier notifier(notifyConn, false);
+        Probe warm, first, second;
+        notifier.present(content("warm", "w"), warm.hooks());
+        check(waitNotify([&] { return warm.shown == 1; }), "closed replacement in flight: capabilities cached");
+        fake.clearCalls();
+        fake.mode = FakeNotifications::Mode::HoldNotify;
+        notifier.present(content("one", "1", "late"), first.hooks());
+        check(waitNotify([&] { return fake.held.size() == 1; }), "closed replacement in flight: the first is on its way");
+        const quint64 token = notifier.present(content("two", "2", "late"), second.hooks());
+        notifier.pageClosed(token);
+        fake.mode = FakeNotifications::Mode::Answer;
+        const uint firstId = fake.nextId;
+        fake.releaseHeld();
+        check(waitNotify([&] { return !fake.callsTo("CloseNotification").isEmpty(); }, 1500),
+              "closed replacement in flight: the first is closed when its answer comes");
+        check(fake.callsTo("CloseNotification").value(0).args.value(0).toUInt() == firstId, "with the id its answer gave");
+        check(first.shown == 0 && second.shown == 0 && first.released == 1 && second.released == 1, "closed replacement in flight: neither shown, both released");
+        check(fake.callsTo("Notify").size() == 1, "closed replacement in flight: the closed one was never sent");
     }
     fake.clearCalls();
 
