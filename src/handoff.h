@@ -9,7 +9,7 @@
 
 namespace Handoff {
 
-inline constexpr char version[] = "0.8.0";
+inline constexpr char version[] = "0.9.0";
 
 // The --help text.
 extern const char usage[];

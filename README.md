@@ -5,7 +5,7 @@
   <p>Qt 6 Quick on QtWebEngine (Chromium). Minimal chrome, saved passwords that stay on your machine, an assistant that reads the page only when you ask, no telemetry.</p>
 
   <p>
-    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.8.0"><img src="https://img.shields.io/badge/release-v0.8.0-FFD60A?style=flat-square&labelColor=1f2328" alt="Release v0.8.0"></a>
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/release-v0.9.0-FFD60A?style=flat-square&labelColor=1f2328" alt="Release v0.9.0"></a>
     <img src="https://img.shields.io/badge/Arch%20%2F%20Wayland%20%2F%20Hyprland-native-1f2328?style=flat-square&logo=archlinux&logoColor=1793d1" alt="Arch / Wayland / Hyprland">
     <img src="https://img.shields.io/badge/C%2B%2B17%20%2F%20QML%20%2F%20Qt%206-engine-41CD52?style=flat-square&logo=qt&logoColor=white" alt="C++17 / QML / Qt 6">
     <img src="https://img.shields.io/badge/telemetry-none-4c8c6b?style=flat-square" alt="No telemetry">
@@ -27,11 +27,11 @@
 
 ## Install
 
-Download the Arch package (505 KiB) or tarball (498 KiB) from the [v0.8.0 release](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.8.0), verify checksums, and install:
+Download the Arch package (505 KiB) or tarball (499 KiB) from the [v0.9.0 release](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0), verify checksums, and install:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-sudo pacman -U nodaysidle-browser-0.8.0-1-x86_64.pkg.tar.zst
+sudo pacman -U nodaysidle-browser-0.9.0-1-x86_64.pkg.tar.zst
 ```
 
 If you use the tarball instead of the Arch package, keep `nodaysidle-browser` and `nodaysidle-browser-app` side by side in the same folder: the launcher looks for `nodaysidle-browser-app` next to itself or in `../lib/nodaysidle-browser/`.
@@ -89,17 +89,16 @@ Colors follow your live Omarchy theme and corner radius follows Hyprland. The `n
 | Passwords | Encrypted at rest (AES-256-GCM); the key lives in your desktop keyring |
 | Private window | Writes nothing to disk: no cookies, cache, history or storage |
 
-## What is new in v0.8.0
+## What is new in v0.9.0
 
-Released 2026-12-17. Highlights:
+Released 2026-12-19. Highlights:
 
-- Pure-C++ launcher without Qt cuts second-launch handoff from 119.3 ms to 10.4 ms median (11.4x).
-- Closing windows reclaims heap memory with `malloc_trim(0)`, dropping 100-window soak growth from +24.1 MB/round to -1.0 MB/round.
-- Address-bar suggestions stop searching once the shown rows are filled (median 3.8x faster, p95 10x faster on 5,000 history entries).
-- `bash scripts/validate.sh --perf` gates suggestions, history saves, handoff latency, idle network (zero remote sockets), and window memory soak.
-- Fixes across private-window notices and guards, ad-blocker URL/list parsing, web notification stalls, session/settings/history recovery, and panel UI polish with WCAG 4.5:1 contrast across 125 themes.
+- Unified terminal monospace typography across the entire browser chrome using `JetBrainsMono Nerd Font` (`14 px`, `DemiBold`) set via `QGuiApplication::setFont` in `src/main.cpp`.
+- Identical font, size (`14 px`), and weight (`DemiBold`) across tabs, address bar, bookmarks bar, menus, Settings, Passwords, Shortcuts, Tab Switcher, Scam Check, and Ask/chat.
+- Taller tab strip (`44 px`), toolbar (`48 px`), address bar (`38 px`), bookmarks bar (`34 px`), popup bar (`34 px`), menus (`34 px`), and row heights so text never clips.
+- Updated `src/home.html` start page to match `JetBrainsMono Nerd Font` (`weight: 600`).
 
-Full list in [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md).
+Full list in [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md).
 
 ## Known limits
 
@@ -110,6 +109,7 @@ Full list in [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md).
 
 ## Documentation
 
+- [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md) — v0.9.0 release notes
 - [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md) — v0.8.0 release notes
 - [docs/releases/](docs/releases/) — previous release notes
 - [docs/](docs/) — screenshots, release notes and design docs
