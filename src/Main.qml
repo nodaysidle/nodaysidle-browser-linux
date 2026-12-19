@@ -2051,7 +2051,7 @@ ApplicationWindow {
                 Rectangle {
                     id: popupBar
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 28
+                    Layout.preferredHeight: 34
                     color: theme.chrome
                     RowLayout {
                         anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
@@ -2062,7 +2062,7 @@ ApplicationWindow {
                             text: popupView.url.toString()
                             textFormat: Text.PlainText
                             color: theme.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             elide: Text.ElideRight
                         }
                         Rectangle {
@@ -2078,7 +2078,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 text: "Private"
                                 color: theme.background
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }
                         }
@@ -2088,7 +2088,7 @@ ApplicationWindow {
                 // Multi-account login picker for sign-in popups
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
+                    Layout.preferredHeight: 40
                     visible: accountChoices !== null && accountChoices.view === popupView
                     color: theme.surface
                     Accessible.role: Accessible.AlertMessage
@@ -2108,7 +2108,7 @@ ApplicationWindow {
 
                         Text {
                             color: theme.textStrong
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             text: "Fill saved login:"
                         }
 
@@ -2141,7 +2141,7 @@ ApplicationWindow {
                 // Save/update password prompt for sign-in popups
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
+                    Layout.preferredHeight: 40
                     visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === popupView
                     color: theme.surface
                     Accessible.role: Accessible.AlertMessage
@@ -2163,7 +2163,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             color: theme.textStrong
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             textFormat: Text.PlainText
                             text: appWindow.loginOfferText(pendingLogin)
                         }
@@ -2442,7 +2442,7 @@ ApplicationWindow {
 
     FontMetrics {
         id: bookmarkFolderMetrics
-        font.pixelSize: 12
+        font.pixelSize: 14
     }
 
     ThemedMenu {
@@ -2753,7 +2753,7 @@ ApplicationWindow {
         // Top Chrome: Tab Strip
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
+            Layout.preferredHeight: 44
             visible: !pageFullScreen
             color: theme.chrome
 
@@ -2779,8 +2779,8 @@ ApplicationWindow {
                         id: tabPill
                         // Below ~90 px a pill shows only its icon and close button.
                         readonly property bool compact: width < 90
-                        width: Math.max(64, Math.min(220, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
-                        height: 30
+                        width: Math.max(72, Math.min(260, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
+                        height: 34
                         y: Math.round((tabsList.height - height) / 2)
                         radius: appWindow.cornerRadius
                         color: index === currentTabIndex ? theme.surface : (pillHover.hovered ? Qt.alpha(theme.surface, 0.5) : "transparent")
@@ -2864,7 +2864,7 @@ ApplicationWindow {
                                 textFormat: Text.PlainText
                                 color: index === currentTabIndex ? theme.textStrong
                                        : (model.unloaded ? theme.mutedText : theme.text)
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 elide: Text.ElideRight
                             }
 
@@ -2917,7 +2917,7 @@ ApplicationWindow {
         // Toolbar: Navigation buttons & URL Address Bar
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 42
+            Layout.preferredHeight: 48
             visible: !pageFullScreen
             color: theme.chrome
 
@@ -2969,7 +2969,7 @@ ApplicationWindow {
                 Rectangle {
                     id: addressBar
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 32
+                    Layout.preferredHeight: 38
                     radius: appWindow.cornerRadius
                     color: theme.surface
                     border.color: urlInput.activeFocus ? theme.focusRing : theme.inputBorder
@@ -3071,7 +3071,7 @@ ApplicationWindow {
                                 color: (!activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0) ? "transparent" : theme.textStrong
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.accentForeground
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 selectByMouse: true
                                 clip: true
                                 background: null
@@ -3125,19 +3125,19 @@ ApplicationWindow {
                                     text: addressBar.urlParts.scheme || ""
                                     textFormat: Text.PlainText
                                     color: theme.mutedText
-                                    font.pixelSize: 13
+                                    font.pixelSize: 14
                                 }
                                 Text {
                                     text: addressBar.urlParts.host || ""
                                     textFormat: Text.PlainText
                                     color: theme.textStrong
-                                    font.pixelSize: 13
+                                    font.pixelSize: 14
                                 }
                                 Text {
                                     text: addressBar.urlParts.rest || ""
                                     textFormat: Text.PlainText
                                     color: theme.mutedText
-                                    font.pixelSize: 13
+                                    font.pixelSize: 14
                                     elide: Text.ElideRight
                                     width: Math.max(0, parent.width - x)
                                 }
@@ -3266,8 +3266,8 @@ ApplicationWindow {
                                          : (addressBar.isHttp ? "Connection is not secure (HTTP)"
                                             : (addressBar.loadFailed ? "The page did not load" : "Internal page")))
                                 color: addressBar.secure ? theme.green : (addressBar.insecure ? theme.red : theme.textStrong)
-                                font.pixelSize: 12
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 wrapMode: Text.WordWrap
                             }
 
@@ -3277,7 +3277,7 @@ ApplicationWindow {
                                 text: addressBar.urlParts.host || ""
                                 textFormat: Text.PlainText
                                 color: theme.text
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 elide: Text.ElideRight
                             }
 
@@ -3287,7 +3287,7 @@ ApplicationWindow {
                                 text: certificateProblem ? "Certificate error: " + certificateProblem.description : ""
                                 textFormat: Text.PlainText
                                 color: theme.red
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 wrapMode: Text.WordWrap
                             }
 
@@ -3305,7 +3305,7 @@ ApplicationWindow {
                                       ? "Ad and tracker blocker is paused on this site."
                                       : "Ad and tracker blocker active (" + addressBar.blockedHere + " blocked on this site)."
                                 color: theme.mutedText
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 wrapMode: Text.WordWrap
                             }
 
@@ -3335,7 +3335,7 @@ ApplicationWindow {
                                       : "Built-in list only. Drop hosts files or Adblock Plus lists in the filter list folder to block more."
                                 textFormat: Text.PlainText
                                 color: theme.mutedText
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 wrapMode: Text.WordWrap
                             }
 
@@ -3366,7 +3366,7 @@ ApplicationWindow {
                                       : siteInfoPopup.cookies + (siteInfoPopup.cookies === 1 ? " cookie" : " cookies") + " stored by " + siteInfoPopup.site + "."
                                 textFormat: Text.PlainText
                                 color: siteInfoPopup.clearConfirm ? theme.textStrong : theme.mutedText
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 wrapMode: Text.WordWrap
                             }
 
@@ -3429,7 +3429,7 @@ ApplicationWindow {
                                 required property var modelData
                                 required property int index
                                 width: ListView.view.width
-                                height: 38
+                                height: 42
                                 radius: Math.min(appWindow.cornerRadius, 6)
                                 // The row Enter opens is the one picked with Up or Down. The pointer only
                                 // marks a row more lightly: it can rest there by accident while typing.
@@ -3449,7 +3449,7 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         color: sugRow.tinted ? theme.onTintStrong : theme.textStrong
-                                        font.pixelSize: 12
+                                        font.pixelSize: 14
                                     }
                                     Text {
                                         width: parent.width
@@ -3457,7 +3457,7 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         color: sugRow.tinted ? theme.onTintMuted : theme.mutedText
-                                        font.pixelSize: 11
+                                        font.pixelSize: 14
                                     }
                                 }
 
@@ -3496,7 +3496,7 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         text: "Private"
                         color: theme.background
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
                 }
@@ -3557,7 +3557,7 @@ ApplicationWindow {
         // Bookmarks Bar (Toggleable with Ctrl+B)
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 28 : 0
+            Layout.preferredHeight: visible ? 34 : 0
             visible: bookmarksBarVisible && bookmarkBarItems.length > 0 && !pageFullScreen
             color: theme.chrome
 
@@ -3582,8 +3582,8 @@ ApplicationWindow {
                         readonly property var itemData: bmDelegate.modelData
                         readonly property bool isFolder: itemData.children !== undefined
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 24
-                        width: Math.min(180, bmText.implicitWidth + 16)
+                        height: 28
+                        width: Math.min(220, bmText.implicitWidth + 18)
                         radius: appWindow.cornerRadius
                         color: bmHover.containsMouse ? theme.surface : "transparent"
                         border.color: activeFocus ? theme.focusRing : (bmHover.containsMouse ? theme.line : "transparent")
@@ -3637,7 +3637,7 @@ ApplicationWindow {
                             text: bmItem.isFolder ? bmItem.itemData.title + " ▾" : bmItem.itemData.title
                             textFormat: Text.PlainText
                             color: bmHover.containsMouse || bmItem.activeFocus ? theme.textStrong : theme.text
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                         }
 
                         MouseArea {
@@ -3733,7 +3733,7 @@ ApplicationWindow {
                             Layout.maximumWidth: implicitWidth
                             Layout.minimumWidth: Math.min(implicitWidth, 140)
                             elide: Text.ElideMiddle
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                             color: theme.textStrong
                             textFormat: Text.PlainText
@@ -3747,7 +3747,7 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             color: theme.mutedText
                             textFormat: Text.PlainText
                             text: dlRow.detail
@@ -3825,7 +3825,7 @@ ApplicationWindow {
         // Certificate failure: the connection stays rejected, and this says which host and why.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 34
+            Layout.preferredHeight: 38
             visible: certificateProblem !== null && activeView !== null && !activeView.certificateDismissed && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -3846,7 +3846,7 @@ ApplicationWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     color: theme.textStrong
                     textFormat: Text.PlainText
                     text: certificateProblem
@@ -3870,7 +3870,7 @@ ApplicationWindow {
             id: httpFallbackBar
             readonly property string fallbackUrl: activeView ? activeView.httpFallbackUrl : ""
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             visible: fallbackUrl.length > 0 && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -3891,7 +3891,7 @@ ApplicationWindow {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     color: theme.textStrong
                     textFormat: Text.PlainText
                     text: httpFallbackBar.visible
@@ -3932,7 +3932,7 @@ ApplicationWindow {
         // Permission prompt for the current tab only
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             visible: currentPermission !== null && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -3954,7 +3954,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     color: theme.textStrong
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     text: currentPermission ? currentPermission.origin.toString().replace(/\/$/, "") + " wants access to " + permissionLabel(currentPermission.permissionType) : ""
                     textFormat: Text.PlainText
                 }
@@ -3978,7 +3978,7 @@ ApplicationWindow {
         // Multi-account login picker bar when more than one saved login matches this site
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             visible: accountChoices !== null && accountChoices.view === activeView && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -3998,7 +3998,7 @@ ApplicationWindow {
 
                 Text {
                     color: theme.textStrong
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     text: "Fill saved login:"
                 }
 
@@ -4031,7 +4031,7 @@ ApplicationWindow {
         // Offer to save the login that was just used
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             visible: pendingLogin !== null && pendingLogin.ready && pendingLogin.view === activeView && !pageFullScreen
             color: theme.surface
             Accessible.role: Accessible.AlertMessage
@@ -4053,7 +4053,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     color: theme.textStrong
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     textFormat: Text.PlainText
                     text: appWindow.loginOfferText(pendingLogin)
                 }
@@ -4080,7 +4080,7 @@ ApplicationWindow {
         // Find in page (Ctrl+F)
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: 40
             visible: findVisible && !pageFullScreen
             color: theme.chrome
 
@@ -4102,7 +4102,7 @@ ApplicationWindow {
                     color: theme.textStrong
                     selectionColor: theme.accent
                     selectedTextColor: theme.accentForeground
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     selectByMouse: true
                     background: Rectangle {
                         radius: appWindow.cornerRadius
@@ -4159,7 +4159,7 @@ ApplicationWindow {
                     Accessible.role: Accessible.StaticText
                     Accessible.name: findStatus === "" ? "" : "Find: " + findStatus
                     color: findStatus === "No matches" ? theme.red : theme.text
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                 }
 
                 Item { Layout.fillWidth: true }
@@ -4496,7 +4496,7 @@ ApplicationWindow {
                                 wrapMode: Text.WordWrap
                                 color: theme.textStrong
                                 font.pixelSize: 14
-                                font.bold: true
+                                font.weight: Font.DemiBold
                                 text: "This page stopped"
                             }
 
@@ -4505,7 +4505,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.WordWrap
                                 color: theme.text
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 text: activeView
                                       ? "The renderer behind this tab ended (status " + activeView.crashStatus
                                         + ", exit code " + activeView.crashExitCode + "). Reload to try again."
@@ -4548,7 +4548,7 @@ ApplicationWindow {
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
                             color: theme.text
-                            font.pixelSize: 11
+                            font.pixelSize: 14
                         }
                     }
                 }
@@ -4571,8 +4571,8 @@ ApplicationWindow {
 
                             Text {
                                 text: "History"
-                                font.pixelSize: 15
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 color: theme.textStrong
                                 Layout.fillWidth: true
                             }
@@ -4583,8 +4583,8 @@ ApplicationWindow {
                                 Accessible.name: "Clear all history"
                                 Accessible.onPressAction: appWindow.clearHistoryWithUndo()
                                 activeFocusOnTab: true
-                                font.pixelSize: 12
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 font.underline: activeFocus
                                 color: theme.linkText
                                 visible: historyItems.length > 0
@@ -4629,7 +4629,7 @@ ApplicationWindow {
                             color: theme.textStrong
                             selectionColor: theme.accent
                             selectedTextColor: theme.accentForeground
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                             selectByMouse: true
                             background: Rectangle {
                                 radius: appWindow.cornerRadius
@@ -4651,7 +4651,7 @@ ApplicationWindow {
                             text: historySearch.text.length > 0 ? "Nothing matches."
                                 : (backend.canUndoClearHistory ? "History cleared. Undo clear brings it back." : "No history yet.")
                             color: theme.mutedText
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                         }
 
                         ListView {
@@ -4698,7 +4698,7 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         color: histRow.tinted ? theme.onTintStrong : theme.textStrong
-                                        font.pixelSize: 12
+                                        font.pixelSize: 14
                                     }
                                     Text {
                                         width: parent.width
@@ -4706,7 +4706,7 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         color: histRow.tinted ? theme.onTintMuted : theme.mutedText
-                                        font.pixelSize: 11
+                                        font.pixelSize: 14
                                     }
                                 }
 
@@ -4777,8 +4777,8 @@ ApplicationWindow {
 
                             Text {
                                 text: "Scam check"
-                                font.pixelSize: 15
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 color: theme.textStrong
                                 Layout.fillWidth: true
                             }
@@ -4808,7 +4808,7 @@ ApplicationWindow {
                                 text: backend.hasJevKey
                                       ? "Sends this page's text to TypeSafe (api.typesafe.ai, jev-latest)"
                                       : "TYPESAFE_API_KEY is not set, so the check is off"
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 color: theme.text
                             }
                         }
@@ -4817,7 +4817,7 @@ ApplicationWindow {
                         Rectangle {
                             id: scamActionBtn
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 32
+                            Layout.preferredHeight: 38
                             visible: backend.hasJevKey
                             radius: appWindow.cornerRadius
                             color: checkHover.pressed
@@ -4838,8 +4838,8 @@ ApplicationWindow {
                             Text {
                                 anchors.centerIn: parent
                                 text: scamBusy ? "Cancel check" : "Check this page"
-                                font.pixelSize: 12
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 color: checkHover.pressed ? theme.onTintStrong : (scamBusy ? theme.red : theme.textStrong)
                             }
 
@@ -4869,8 +4869,8 @@ ApplicationWindow {
                                 Text {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    font.pixelSize: 12
-                                    font.bold: true
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
                                     color: scamScores && (scamScores.imp >= 70 || scamScores.press >= 70) ? theme.red : theme.green
                                     text: scamScores ? scamScores.verdict : ""
                                 }
@@ -4878,7 +4878,7 @@ ApplicationWindow {
                                 Text {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
-                                    font.pixelSize: 11
+                                    font.pixelSize: 14
                                     color: theme.mutedText
                                     text: scamScores ? scamScores.host : ""
                                     textFormat: Text.PlainText
@@ -4903,13 +4903,13 @@ ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 text: meterRow.modelData.label
                                                 color: theme.text
-                                                font.pixelSize: 11
+                                                font.pixelSize: 14
                                             }
                                             Text {
                                                 text: meterRow.modelData.pct + "%"
                                                 color: meterRow.modelData.pct >= 70 ? theme.red : (meterRow.modelData.pct >= 40 ? theme.linkText : theme.green)
-                                                font.pixelSize: 11
-                                                font.bold: true
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
                                             }
                                         }
 
@@ -4952,7 +4952,7 @@ ApplicationWindow {
                                     wrapMode: TextArea.Wrap
                                     textFormat: TextEdit.PlainText
                                     color: theme.textStrong
-                                    font.pixelSize: 12
+                                    font.pixelSize: 14
                                     text: ""
                                     onTextChanged: cursorPosition = length
                                 }
@@ -4994,8 +4994,8 @@ ApplicationWindow {
 
                             Text {
                                 text: "Ask this page"
-                                font.pixelSize: 15
-                                font.bold: true
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
                                 color: theme.textStrong
                                 Layout.fillWidth: true
                             }
@@ -5035,7 +5035,7 @@ ApplicationWindow {
                                 text: backend.hasDeepSeekKey
                                       ? "Sends this page's text and your question to DeepSeek (api.deepseek.com, deepseek-flash)."
                                       : "Set DEEPSEEK_API_KEY in your shell to use this."
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                                 color: theme.text
                             }
                         }
@@ -5071,7 +5071,7 @@ ApplicationWindow {
                                     id: quickBtn
                                     required property var modelData
                                     Layout.fillWidth: true
-                                    height: 30
+                                    height: 34
                                     enabled: backend.hasDeepSeekKey && !askBusy
                                     opacity: enabled ? 1.0 : 0.4
                                     radius: appWindow.cornerRadius
@@ -5099,8 +5099,8 @@ ApplicationWindow {
                                     Text {
                                         anchors.centerIn: parent
                                         text: quickBtn.modelData.label
-                                        font.pixelSize: 12
-                                        font.bold: true
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
                                         color: quickHover.pressed && quickBtn.enabled ? theme.onTintStrong : theme.textStrong
                                     }
 
@@ -5164,8 +5164,8 @@ ApplicationWindow {
                                                 // The question and the error card are tinted; the answer card is not.
                                                 color: turnCard.role === "error" ? theme.onTintRed
                                                        : (turnCard.role === "user" ? theme.onTintMuted : theme.mutedText)
-                                                font.pixelSize: 11
-                                                font.bold: true
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
                                             }
 
                                             IconButton {
@@ -5191,7 +5191,7 @@ ApplicationWindow {
                                                    : (turnCard.role === "user" ? theme.onTintStrong : theme.textStrong)
                                             selectionColor: theme.accent
                                             selectedTextColor: theme.accentForeground
-                                            font.pixelSize: 12
+                                            font.pixelSize: 14
                                             text: turnCard.content
                                         }
                                     }
@@ -5216,7 +5216,7 @@ ApplicationWindow {
                                 color: theme.textStrong
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.accentForeground
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 selectByMouse: true
                                 background: Rectangle {
                                     radius: appWindow.cornerRadius
@@ -5307,7 +5307,7 @@ ApplicationWindow {
                           : "Close all " + quitTabCount + " tabs?"
                     color: theme.textStrong
                     font.pixelSize: 14
-                    font.bold: true
+                    font.weight: Font.DemiBold
                     wrapMode: Text.WordWrap
                 }
 
@@ -5317,7 +5317,7 @@ ApplicationWindow {
                           ? "Private tabs are not saved and will not reopen."
                           : "They reopen next time you start."
                     color: theme.mutedText
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     wrapMode: Text.WordWrap
                 }
 
@@ -5350,7 +5350,7 @@ ApplicationWindow {
         anchors.bottomMargin: 24
         // Never wider than the window: a long error or file name is cut, the Undo button is not.
         width: Math.min(parent.width - 32, toastRow.implicitWidth + 24)
-        height: 34
+        height: 38
         radius: appWindow.cornerRadius
         color: theme.surface
         border.color: theme.line
@@ -5372,7 +5372,7 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
                 color: theme.textStrong
-                font.pixelSize: 12
+                font.pixelSize: 14
             }
 
             IconButton {

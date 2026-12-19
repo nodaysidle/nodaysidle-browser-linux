@@ -170,7 +170,7 @@ Popup {
             color: theme.textStrong
             selectedTextColor: theme.accentForeground
             selectionColor: theme.accent
-            font.pixelSize: 13
+            font.pixelSize: 14
             Accessible.name: "Find an open tab by title or address"
             background: Rectangle {
                 color: theme.background
@@ -209,7 +209,7 @@ Popup {
         ListView {
             id: list
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 9 * 40)
+            Layout.preferredHeight: Math.min(contentHeight, 9 * 46)
             clip: true
             model: root.matches
             currentIndex: root.selected
@@ -222,7 +222,7 @@ Popup {
                 required property var modelData
                 required property int index
                 width: ListView.view.width
-                height: 40
+                height: 46
                 radius: Math.min(root.cornerRadius, 6)
                 readonly property bool picked: index === root.selected
                 readonly property bool tinted: picked || rowMouse.containsMouse
@@ -262,8 +262,8 @@ Popup {
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             color: row.tinted ? theme.onTintStrong : theme.textStrong
-                            font.pixelSize: 12
-                            font.bold: row.modelData.index === root.currentIndex
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                         }
                         Text {
                             width: parent.width
@@ -272,7 +272,7 @@ Popup {
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
                             color: row.tinted ? theme.onTintMuted : theme.mutedText
-                            font.pixelSize: 11
+                            font.pixelSize: 14
                         }
                     }
 
@@ -296,7 +296,7 @@ Popup {
             visible: root.matches.length === 0
             text: "No open tab matches"
             color: theme.mutedText
-            font.pixelSize: 12
+            font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter
             bottomPadding: 6
         }

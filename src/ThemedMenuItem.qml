@@ -3,9 +3,9 @@ import QtQuick.Controls
 
 MenuItem {
     id: root
-    implicitHeight: visible ? 30 : 0
+    implicitHeight: visible ? 34 : 0
     height: visible ? implicitHeight : 0
-    font.pixelSize: 12
+    font.pixelSize: 14
 
     contentItem: Text {
         // Bookmark menus show page titles.

@@ -147,15 +147,15 @@ Popup {
 
                 Text {
                     text: "Keyboard shortcuts"
-                    font.pixelSize: 15
-                    font.bold: true
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                     color: theme.textStrong
                     Layout.fillWidth: true
                 }
 
                 Text {
                     text: "F1 or Esc to close"
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     color: theme.mutedText
                 }
 
@@ -211,8 +211,8 @@ Popup {
                                     Layout.fillWidth: true
                                     text: secCol.modelData.title
                                     color: theme.mutedText
-                                    font.pixelSize: 11
-                                    font.bold: true
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
                                     font.capitalization: Font.AllUppercase
                                     Accessible.role: Accessible.Heading
                                     Accessible.name: text
@@ -228,7 +228,7 @@ Popup {
                                         spacing: 8
 
                                         Rectangle {
-                                            Layout.preferredHeight: 20
+                                            Layout.preferredHeight: 24
                                             Layout.preferredWidth: keyText.implicitWidth + 10
                                             radius: Math.min(root.cornerRadius, 4)
                                             color: theme.chrome
@@ -241,9 +241,8 @@ Popup {
                                                 text: scRow.modelData.keys
                                                 textFormat: Text.PlainText
                                                 color: theme.textStrong
-                                                font.family: "monospace"
-                                                font.pixelSize: 11
-                                                font.bold: true
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
                                             }
                                         }
 
@@ -252,7 +251,7 @@ Popup {
                                             text: scRow.modelData.desc
                                             textFormat: Text.PlainText
                                             color: theme.text
-                                            font.pixelSize: 12
+                                            font.pixelSize: 14
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -275,8 +274,8 @@ Popup {
                             Layout.fillWidth: true
                             text: "Local !bangs (address bar)"
                             color: theme.mutedText
-                            font.pixelSize: 11
-                            font.bold: true
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                             font.capitalization: Font.AllUppercase
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -286,7 +285,7 @@ Popup {
                             Layout.fillWidth: true
                             text: "Type a prefix and query in the address bar (for example !aw hyprland) for instant local search without a redirect hop. Press Alt+Enter to open in a new tab."
                             color: theme.mutedText
-                            font.pixelSize: 11
+                            font.pixelSize: 14
                             wrapMode: Text.WordWrap
                         }
 
@@ -316,15 +315,14 @@ Popup {
                                             text: bangChip.modelData.tag
                                             textFormat: Text.PlainText
                                             color: theme.linkText
-                                            font.family: "monospace"
-                                            font.pixelSize: 11
-                                            font.bold: true
+                                            font.pixelSize: 14
+                                            font.weight: Font.DemiBold
                                         }
                                         Text {
                                             text: bangChip.modelData.name
                                             textFormat: Text.PlainText
                                             color: theme.text
-                                            font.pixelSize: 11
+                                            font.pixelSize: 14
                                         }
                                     }
                                 }

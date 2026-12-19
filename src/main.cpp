@@ -1,4 +1,5 @@
 #include <QDBusConnection>
+#include <QFont>
 #include <QGuiApplication>
 #include <QRandomGenerator>
 #include <QLocalServer>
@@ -111,6 +112,12 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("com.nodaysidle.Browser");
 
     QQuickStyle::setStyle("Basic");
+
+    QFont uiFont(QStringLiteral("JetBrainsMono Nerd Font"));
+    uiFont.setStyleHint(QFont::Monospace);
+    uiFont.setWeight(QFont::DemiBold);
+    uiFont.setPixelSize(14);
+    app.setFont(uiFont);
 
     // Read again now that Qt has taken its own options (-platform, -style) out of argv, so their
     // values are not opened as addresses.

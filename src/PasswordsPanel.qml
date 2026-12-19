@@ -217,8 +217,8 @@ Rectangle {
 
             Text {
                 text: "Passwords"
-                font.pixelSize: 15
-                font.bold: true
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
                 color: theme.textStrong
                 Layout.fillWidth: true
             }
@@ -265,7 +265,7 @@ Rectangle {
                     color: theme.textStrong
                     selectionColor: theme.accent
                     selectedTextColor: theme.accentForeground
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     selectByMouse: true
                     background: Rectangle {
                         radius: root.cornerRadius
@@ -285,7 +285,7 @@ Rectangle {
                     color: theme.textStrong
                     selectionColor: theme.accent
                     selectedTextColor: theme.accentForeground
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     selectByMouse: true
                     background: Rectangle {
                         radius: root.cornerRadius
@@ -309,7 +309,7 @@ Rectangle {
                         color: theme.textStrong
                         selectionColor: theme.accent
                         selectedTextColor: theme.accentForeground
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         selectByMouse: true
                         echoMode: root.addPassVisible ? TextInput.Normal : TextInput.Password
                         background: Rectangle {
@@ -350,7 +350,7 @@ Rectangle {
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
                     color: theme.red
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     wrapMode: Text.WordWrap
                 }
 
@@ -376,7 +376,7 @@ Rectangle {
             text: vault.problem
             textFormat: Text.PlainText
             color: theme.red
-            font.pixelSize: 12
+            font.pixelSize: 14
         }
 
         Text {
@@ -385,7 +385,7 @@ Rectangle {
             wrapMode: Text.WordWrap
             text: "Logins are saved on this computer, encrypted, and filled in when you return to a site."
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
         }
 
         TextField {
@@ -397,7 +397,7 @@ Rectangle {
             color: theme.textStrong
             selectionColor: theme.accent
             selectedTextColor: theme.accentForeground
-            font.pixelSize: 12
+            font.pixelSize: 14
             selectByMouse: true
             background: Rectangle {
                 radius: root.cornerRadius
@@ -419,7 +419,7 @@ Rectangle {
             text: search.text.length > 0 ? "Nothing matches." : "No saved passwords yet. Sign in to a site and choose Save, or import below."
             wrapMode: Text.WordWrap
             color: theme.mutedText
-            font.pixelSize: 12
+            font.pixelSize: 14
         }
 
         ListView {
@@ -490,7 +490,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: row.tinted ? theme.onTintStrong : theme.textStrong
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                     }
                     Text {
                         width: parent.width
@@ -500,7 +500,7 @@ Rectangle {
                         elide: Text.ElideRight
                         color: row.shown ? (row.tinted ? theme.onTintLink : theme.linkText)
                                          : (row.tinted ? theme.onTintMuted : theme.mutedText)
-                        font.pixelSize: 11
+                        font.pixelSize: 14
                     }
                 }
 
@@ -542,8 +542,8 @@ Rectangle {
                             Accessible.role: Accessible.Button
                             Accessible.name: (armed ? "Confirm deleting" : verb) + " the password for " + row.modelData.origin.replace(/^https?:\/\//, "")
                             Accessible.onPressAction: activate()
-                            font.pixelSize: 11
-                            font.bold: true
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                             // Only shown on a tinted row.
                             color: modelData.act === "delete" ? theme.onTintRed : theme.onTintLink
 
@@ -595,8 +595,8 @@ Rectangle {
                     anchors.leftMargin: 4
                     text: "Never saved (" + root.neverSites.length + ") " + (root.neverExpanded ? "▴" : "▾")
                     color: neverToggleHover.containsMouse ? theme.onTintMuted : theme.mutedText
-                    font.pixelSize: 12
-                    font.bold: true
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                 }
 
                 MouseArea {
@@ -636,7 +636,7 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 color: theme.text
-                                font.pixelSize: 11
+                                font.pixelSize: 14
                             }
 
                             IconButton {
@@ -656,8 +656,8 @@ Rectangle {
 
         Text {
             text: "Import from another browser"
-            font.pixelSize: 13
-            font.bold: true
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
             color: theme.textStrong
         }
 
@@ -667,7 +667,7 @@ Rectangle {
             text: "No other browser was found on this computer."
             wrapMode: Text.WordWrap
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
         }
 
         Flickable {
@@ -718,7 +718,7 @@ Rectangle {
                             text: source.modelData.label
                             textFormat: Text.PlainText
                             color: sourceHover.containsMouse ? theme.onTintStrong : theme.textStrong
-                            font.pixelSize: 12
+                            font.pixelSize: 14
                         }
                         Text {
                             id: importWord
@@ -729,8 +729,8 @@ Rectangle {
                             color: importer.importing ? (sourceHover.containsMouse ? theme.onTintMuted : theme.mutedText)
                                    : (sourceHover.pressed ? theme.onTintStrong
                                       : (sourceHover.containsMouse ? theme.onTintLink : theme.linkText))
-                            font.pixelSize: 12
-                            font.bold: true
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                         }
                         MouseArea {
                             id: sourceHover
@@ -773,7 +773,7 @@ Rectangle {
                 text: importer.importing ? "Importing…" : "Import a passwords CSV file"
                 color: importer.importing ? (csvHover.containsMouse ? theme.onTintMuted : theme.mutedText)
                                           : (csvHover.containsMouse ? theme.onTintStrong : theme.textStrong)
-                font.pixelSize: 12
+                font.pixelSize: 14
             }
             MouseArea {
                 id: csvHover
@@ -794,7 +794,7 @@ Rectangle {
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: root.importFailed ? theme.red : theme.green
-            font.pixelSize: 11
+            font.pixelSize: 14
         }
     }
 }

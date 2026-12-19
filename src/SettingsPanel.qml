@@ -101,7 +101,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: toggle.title
                 color: theme.textStrong
-                font.pixelSize: 12
+                font.pixelSize: 14
                 wrapMode: Text.WordWrap
             }
 
@@ -110,7 +110,7 @@ Rectangle {
                 visible: toggle.detail.length > 0
                 text: toggle.detail
                 color: theme.mutedText
-                font.pixelSize: 11
+                font.pixelSize: 14
                 wrapMode: Text.WordWrap
             }
         }
@@ -150,8 +150,8 @@ Rectangle {
         Layout.fillWidth: true
         Layout.topMargin: 4
         color: theme.mutedText
-        font.pixelSize: 11
-        font.bold: true
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
         font.capitalization: Font.AllUppercase
         Accessible.role: Accessible.Heading
         Accessible.name: text
@@ -180,8 +180,8 @@ Rectangle {
 
             Text {
                 text: "Settings"
-                font.pixelSize: 15
-                font.bold: true
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
                 color: theme.textStrong
                 Layout.fillWidth: true
             }
@@ -202,7 +202,7 @@ Rectangle {
             Layout.minimumHeight: implicitHeight
             text: "Used for words typed in the address bar or on the start page."
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -265,7 +265,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: engineRow.modelData.name
                         color: theme.textStrong
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                     }
                 }
 
@@ -293,7 +293,7 @@ Rectangle {
                 color: theme.textStrong
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
-                font.pixelSize: 12
+                font.pixelSize: 14
                 selectByMouse: true
                 background: Rectangle {
                     radius: root.cornerRadius
@@ -324,7 +324,7 @@ Rectangle {
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
             color: theme.red
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -380,7 +380,7 @@ Rectangle {
                   : "Built-in list only. Tick a list below, or put hosts files or Adblock Plus lists in the filter list folder, to block more."
             textFormat: Text.PlainText
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -403,7 +403,7 @@ Rectangle {
                   : "Private window: lists are not downloaded or changed here."
             textFormat: Text.PlainText
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -430,7 +430,7 @@ Rectangle {
             text: "Your own lists: one https address per line in sources.txt in the filter list folder."
             textFormat: Text.PlainText
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -445,7 +445,7 @@ Rectangle {
                 text: modelData.name + ": " + modelData.status
                 textFormat: Text.PlainText
                 color: modelData.state === "failed" ? theme.red : theme.textStrong
-                font.pixelSize: 11
+                font.pixelSize: 14
                 wrapMode: Text.WrapAnywhere
             }
         }
@@ -458,7 +458,7 @@ Rectangle {
             text: listUpdater.sourcesNote.length > 0 ? listUpdater.sourcesNote : "No addresses of your own yet."
             textFormat: Text.PlainText
             color: theme.mutedText
-            font.pixelSize: 11
+            font.pixelSize: 14
             wrapMode: Text.WordWrap
         }
 
@@ -481,7 +481,7 @@ Rectangle {
             text: prefs.privateSession ? "Private window: changes last until it closes, and settings.json is not changed" : "Saved in " + prefs.path
             textFormat: Text.PlainText
             color: theme.mutedText
-            font.pixelSize: 10
+            font.pixelSize: 14
             // A path is cut in the middle; the private-window note wraps instead.
             elide: prefs.privateSession ? Text.ElideNone : Text.ElideMiddle
             wrapMode: prefs.privateSession ? Text.WordWrap : Text.NoWrap

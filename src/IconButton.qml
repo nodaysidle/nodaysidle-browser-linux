@@ -163,8 +163,8 @@ Rectangle {
         // Some labels are saved usernames.
         textFormat: Text.PlainText
         text: root.label
-        font.pixelSize: 12
-        font.bold: true
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
         color: root.inkColor
     }
 
