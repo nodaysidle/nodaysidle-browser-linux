@@ -5,31 +5,58 @@
   <p>Qt 6 Quick on QtWebEngine (Chromium). Minimal chrome, saved passwords that stay on your machine, an assistant that reads the page only when you ask, no telemetry.</p>
 
   <p>
-    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/release-v0.9.0-FFD60A?style=flat-square&labelColor=1f2328" alt="Release v0.9.0"></a>
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/release-v0.10.0-FFD60A?style=flat-square&labelColor=1f2328" alt="Release v0.10.0"></a>
     <img src="https://img.shields.io/badge/Arch%20%2F%20Wayland%20%2F%20Hyprland-native-1f2328?style=flat-square&logo=archlinux&logoColor=1793d1" alt="Arch / Wayland / Hyprland">
     <img src="https://img.shields.io/badge/C%2B%2B17%20%2F%20QML%20%2F%20Qt%206-engine-41CD52?style=flat-square&logo=qt&logoColor=white" alt="C++17 / QML / Qt 6">
     <img src="https://img.shields.io/badge/telemetry-none-4c8c6b?style=flat-square" alt="No telemetry">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT">
   </p>
+  <p>
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/nodaysidle-browser-0.10.0-1-x86_64.pkg.tar.zst"><strong>Download v0.10.0 for Arch Linux</strong></a> ·
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/nodaysidle-browser-0.10.0-linux-x86_64.tar.gz">Linux tarball</a> ·
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/SHA256SUMS">Checksums</a> ·
+    <a href="https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.10.0">Release notes</a>
+  </p>
 </div>
 
 ![nodaysidle: the start page, a tab bar, the omnibox and the toolbar, full screen on Omarchy](docs/assets/hero.png)
 
-## Try v0.10.0 from source
+## What's new in v0.10.0
 
-The changes below are in the development build. Run `./bin/build` and then `./bin/run` after quitting any older running instance.
+**Keep your workspace between sessions.** Pin the tabs you use every day, move a live page to a second window while you write, and find a tab again by typing part of its title. [Read the full release notes](docs/releases/v0.10.0.md) or [install v0.10.0](#downloads).
 
-- Pin a tab with **Ctrl+Alt+P**, drag it to reorder, or move it with **Ctrl+Shift+Page Up / Page Down**. Use **Ctrl+Alt+O** to pop out a live tab and return it without reloading.
-- Use **Ctrl+J** to search and manage downloads in this window. **Ctrl+Alt+D** toggles dark mode for the current host.
-- Choose **F10 → Open as web app** for a compact window. Run `bash scripts/install-omarchy-webapps.sh` for optional Omarchy integration if nodaysidle is your default. The script leaves system files and existing overrides alone.
-- Use **F10 → Import from another browser** to bring over bookmarks and up to 5,000 recent history entries per profile. Brave and Helium are supported. Passwords are opt-in for supported sources such as Brave. Helium imports browsing data only.
-- Press **Ctrl+L**, type part of a title or address, then select **Switch to tab** with Down and Enter to keep an existing page open in place. Plain Enter still navigates or searches. Alt+Enter opens a new tab.
-- Use **Tabs** or **Ctrl+K** to find open tabs and up to 20 recently closed pages in this window. Reopen loads the URL again. The closed list is kept in memory and discarded when you clear history or close the window. Restored background tabs use titles from local history when available.
-- Open the **shield** or press **Ctrl+Shift+P** for site protections, cookies and filter lists. Ask this page and Scam check are in the **F10** menu.
+| To do this | Use |
+| --- | --- |
+| Pin or unpin a tab | **Ctrl+Alt+P**. Pins stay on the left, survive normal session restore and stay open when you close other tabs. |
+| Reorder tabs | Drag a tab or press **Ctrl+Shift+Page Up / Page Down** within its pinned or unpinned group. |
+| Pop out a live page | **Ctrl+Alt+O**. Keep the parent window open. Closing the pop-out returns the same page with your unsent text intact. Choose **Open Copy in New Window** for a separate copy. |
+| Switch to an open page | **Ctrl+L**, type a title or address, then select **Switch to tab** with ↓ and Enter. Plain Enter searches or navigates. **Alt+Enter** opens a new tab. |
+| Find a recently closed page | **Ctrl+K** searches open tabs and up to 20 closed pages in this window. Reopening reloads the URL. Clearing history or closing the window clears the list. |
+| Manage downloads | **Ctrl+J** searches this window’s downloads by filename or source. Pause, resume, retry resumable transfers and open files or their folder. Saving requires approval. The list clears when the window closes. |
+| Adjust a site | **Ctrl+Alt+D** toggles dark colors for the current host in this window. **Ctrl+Shift+P** opens site protections, cookies and filter lists. |
 
-## More shortcuts
+### Move from Brave or Helium
 
-- Type an address or search in the omnibox; `!gh rust` searches GitHub, `!aw` the Arch Wiki.
+Choose **F10 → Import from another browser** to bring over bookmarks and up to 5,000 recent history entries per profile. Password import is optional for Brave. Helium supports bookmarks and history only.
+
+Security key prompts in tabs and sign-in popups let you select an account, enter a PIN, retry or cancel. Support depends on the website and authenticator.
+
+### Open a site as an Omarchy web app
+
+Choose **F10 → Open as web app** or run `nodaysidle-browser --app=https://github.com`. A single-tab app window keeps the address and site controls visible. It shares your browser profile and stays out of normal session restore.
+
+For existing Omarchy web-app shortcuts, run `bash scripts/install-omarchy-webapps.sh` from the [source checkout](#build-from-source). The optional user-local launcher routes shortcuts to nodaysidle when it is your default browser. Other defaults keep using Omarchy’s launcher.
+
+### Search from the address bar
+
+Type a shortcut followed by your query, such as `!gh qtwebengine` or `!drive meeting notes`.
+
+| GitHub | Google | Drive | Gmail | Reddit | X | YouTube | Arch Wiki |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `!gh` | `!g` | `!drive` | `!mail` | `!r` | `!x` | `!yt` | `!aw` |
+
+### More shortcuts
+
 - Press `Alt+F` for keyboard link hints — type the shown letters to click a link.
 - Press `Ctrl+K` then Enter to return to the previously active tab.
 - Press `Ctrl+N` for another window, or `Ctrl+Shift+N` for a private window that writes nothing to disk.
@@ -37,30 +64,51 @@ The changes below are in the development build. Run `./bin/build` and then `./bi
 - Press `Ctrl+,` for Settings and opt-in ad-blocker filter lists, or `Ctrl+Shift+K` for saved passwords.
 - Press `F1` (or `Ctrl+?`) for the full shortcuts and `!bangs` overlay.
 
-## Install
+## Downloads
 
-For the last published version, download the Arch package (505 KiB) or tarball (499 KiB) from the [v0.9.0 release](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0), verify checksums, and install:
+| Download for x86_64 | Size | What you get |
+| --- | ---: | --- |
+| [Arch package](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/nodaysidle-browser-0.10.0-1-x86_64.pkg.tar.zst) | 522 KiB | Install or upgrade with pacman. Includes the Omarchy app menu entry. |
+| [Linux tarball](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/nodaysidle-browser-0.10.0-linux-x86_64.tar.gz) | 516 KiB | Extract and run the browser without a system install. Requires the same Qt runtime. |
+| [SHA256SUMS](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/download/v0.10.0/SHA256SUMS) | 225 B | Checksums for both downloads. |
+
+Both builds use `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`, `openssl` and `libsecret`. Saving passwords also requires a Secret Service keyring such as `gnome-keyring`.
+
+### Install or upgrade on Arch Linux
+
+Save your work and quit the browser. Download the Arch package and `SHA256SUMS` to the same folder, then run these commands there.
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
-sudo pacman -U nodaysidle-browser-0.9.0-1-x86_64.pkg.tar.zst
+sha256sum -c --ignore-missing SHA256SUMS &&
+sudo pacman -U nodaysidle-browser-0.10.0-1-x86_64.pkg.tar.zst
 ```
 
-If you use the tarball instead of the Arch package, keep `nodaysidle-browser` and `nodaysidle-browser-app` side by side in the same folder: the launcher looks for `nodaysidle-browser-app` next to itself or in `../lib/nodaysidle-browser/`.
+Pacman replaces the previous package in place. Your profile and default browser setting stay intact.
 
-Dependencies: `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`, `openssl` and `libsecret`. Saved passwords also require a Secret Service keyring such as `gnome-keyring`. Without one, the Passwords panel tells you so and saves nothing.
+### Run the tarball
 
-Or build from source:
+Download the tarball and `SHA256SUMS` to the same folder. Keep the launcher and app executable together in the extracted directory.
 
 ```sh
-git clone https://github.com/nodaysidle/nodaysidle-browser-linux.git
+sha256sum -c --ignore-missing SHA256SUMS &&
+tar -xzf nodaysidle-browser-0.10.0-linux-x86_64.tar.gz &&
+./nodaysidle-browser-0.10.0-linux-x86_64/nodaysidle-browser
+```
+
+### Build from source
+
+```sh
+git clone --branch v0.10.0 https://github.com/nodaysidle/nodaysidle-browser-linux.git
 cd nodaysidle-browser-linux
-./bin/build                  # builds build/nodaysidle-browser (launcher) and build/nodaysidle-browser-app
-./bin/install                # makepkg -fsi: install the Arch package into /usr
-bash scripts/install-desktop.sh  # or install into ~/.local without sudo
+./bin/build
+./bin/run
 ```
 
-Set it as your default browser:
+For a system install, run `./bin/install`. For a user-only install under `~/.local`, run `bash scripts/install-desktop.sh`.
+
+### Optional setup
+
+To make nodaysidle your default browser, run the following command.
 
 ```sh
 xdg-settings set default-web-browser com.nodaysidle.Browser.desktop
@@ -102,27 +150,16 @@ Colors follow your live Omarchy theme and corner radius follows Hyprland. The `n
 | Passwords | Encrypted at rest (AES-256-GCM); the key lives in your desktop keyring |
 | Private window | Writes nothing to disk: no cookies, cache, history or storage |
 
-## What is new in v0.9.0
-
-Released 2026-12-19. Highlights:
-
-- Unified terminal monospace typography across the entire browser chrome using `JetBrainsMono Nerd Font` (`14 px`, `DemiBold`) set via `QGuiApplication::setFont` in `src/main.cpp`.
-- Identical font, size (`14 px`), and weight (`DemiBold`) across tabs, address bar, bookmarks bar, menus, Settings, Passwords, Shortcuts, Tab Switcher, Scam Check, and Ask/chat.
-- Taller tab strip (`44 px`), toolbar (`48 px`), address bar (`38 px`), bookmarks bar (`34 px`), popup bar (`34 px`), menus (`34 px`), and row heights so text never clips.
-- Updated `src/home.html` start page to match `JetBrainsMono Nerd Font` (`weight: 600`).
-
-Full list in [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md).
-
 ## Known limits
 
 - Arch Linux / Omarchy only; other distributions are untested.
 - Browser extensions are not supported (enabling an extension crashes inside QtWebEngine 6).
-- Sign-in depends on the provider, challenge and authenticator. Test your own account before switching.
+- Signed-out pages loaded on GitHub, Google, Reddit and X. Authenticated sessions, physical security keys and live calls still need real-world testing.
 - Cold start and page-load figures were measured on v0.3.0 and not re-measured since; see [docs/releases/v0.6.0.md](docs/releases/v0.6.0.md). `bash scripts/validate.sh --perf` gates address-bar suggestions, history saves, second-launch handoff, idle network, and window memory soak ([plans/delusional/README.md](plans/delusional/README.md)).
 
 ## Documentation
 
-- [docs/releases/v0.10.0.md](docs/releases/v0.10.0.md) — v0.10.0 checkout notes
+- [docs/releases/v0.10.0.md](docs/releases/v0.10.0.md) — v0.10.0 release notes
 - [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md) — v0.9.0 release notes
 - [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md) — v0.8.0 release notes
 - [docs/releases/](docs/releases/) — previous release notes
