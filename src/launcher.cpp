@@ -63,7 +63,7 @@ int main(int argc, char *argv[]) {
             std::vector<std::string> lines;
             for (const std::string &address : options.addresses)
                 lines.push_back(Handoff::lineFor(address, here, home ? home : ""));
-            if (Handoff::send(socket, lines, options.newWindow) == Handoff::Result::Sent)
+            if (Handoff::send(socket, lines, options.newWindow, options.webApp) == Handoff::Result::Sent)
                 return 0;
         }
     }

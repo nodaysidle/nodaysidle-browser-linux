@@ -89,5 +89,14 @@ Item {
             const bar = find(scroller, function(i) { return i instanceof Rectangle && i.width === 3; });
             verify(bar !== null && bar.visible, "visible 3px scrollbar indicator is shown when content overflows");
         }
+
+        function test_tiledWindowKeepsShortcutDescriptionsReadable() {
+            host.width = 640;
+            tryCompare(overlay, "width", 608);
+            const item = find(overlay.contentItem, i => i instanceof Text && i.text === "Open typed URL or search in new tab");
+            verify(item !== null);
+            tryVerify(() => item.width > 0 && !item.truncated && item.paintedWidth <= item.width + 1);
+            host.width = 800;
+        }
     }
 }

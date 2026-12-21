@@ -12,6 +12,7 @@ Item {
     ListModel { id: tabs }
 
     property var activated: []
+    property int reopened: -1
 
     TabSwitcher {
         id: switcher
@@ -19,6 +20,7 @@ Item {
         tabs: tabs
         currentIndex: 1
         onActivate: function(index) { host.activated.push(index); }
+        onReopen: function(position) { host.reopened = position; }
         onCloseTab: function(index) { tabs.remove(index); }
     }
 
@@ -36,6 +38,8 @@ Item {
             tabs.append({ title: "YouTube", url: "https://www.youtube.com/watch?v=x", icon: "", audible: true, muted: false });
             tabs.append({ title: "Hacker News", url: "https://news.ycombinator.com/", icon: "", audible: false, muted: false });
             host.activated = [];
+            host.reopened = -1;
+            switcher.recent = [];
             switcher.openSwitcher();
             tryCompare(switcher, "opened", true);
         }
@@ -82,6 +86,20 @@ Item {
             compare(switcher.matches[0].index, 1);
             keyClick(Qt.Key_Return);
             compare(host.activated, [1]);
+        }
+
+        function test_reopenOlderMatchingTabWithoutClosingAnother() {
+            switcher.recent = [{ title: "Work notes", url: "https://example.com/notes" },
+                               { title: "Work queue", url: "https://example.com/issues" }];
+            typeText("work");
+            compare(switcher.matches.length, 2);
+            compare(switcher.matches[0].position, 1);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Delete, Qt.ShiftModifier);
+            compare(tabs.count, 4);
+            keyClick(Qt.Key_Return);
+            compare(host.reopened, 0);
+            compare(host.activated, []);
         }
 
         function test_every_word_must_match() {

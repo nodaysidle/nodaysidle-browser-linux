@@ -117,6 +117,10 @@ out="$(run "$scratch/usr/bin/nodaysidle-browser" --new-window)"
 [ "$(received 2 | od -c | head -1)" = "$(printf 'nodaysidle:new-window\n\n' | od -c | head -1)" ] || fail "--new-window: $(received 2 | od -c)"
 ok
 
+out="$(run "$scratch/usr/bin/nodaysidle-browser" '--app=https://example.test/a?b=1&c=2')"
+[ "$(received 3)" = "$(printf 'nodaysidle:app-window\nhttps://example.test/a?b=1&c=2')" ] || fail "app handoff"
+ok
+
 # Never handed over, even with a window listening: a private launch (it must not reach the
 # normal profile), and an unknown flag (a Qt option may take the next word as its value).
 for args in "--private https://a.example/" "--incognito" "--private-window x" "-platform xcb" "--enable-features=X y"; do
@@ -124,13 +128,13 @@ for args in "--private https://a.example/" "--incognito" "--private-window x" "-
     expect_app "$args" "$scratch/usr/bin/nodaysidle-browser" $args >/dev/null
     ok
 done
-[ ! -e "$scratch/got.3" ] || fail "a private or flagged launch reached the window: $(cat "$scratch/got.3")"
+[ ! -e "$scratch/got.4" ] || fail "a private or flagged launch reached the window: $(cat "$scratch/got.4")"
 ok
 
 # A runtime folder others can read: the launcher does not trust the socket in it.
 chmod 755 "$scratch/run"
 expect_app "0755 runtime folder" "$scratch/usr/bin/nodaysidle-browser" https://a.example/ >/dev/null
-[ ! -e "$scratch/got.3" ] || fail "handed over through a 0755 runtime folder"
+[ ! -e "$scratch/got.4" ] || fail "handed over through a 0755 runtime folder"
 ok
 
 echo "launcher: $passed passed"

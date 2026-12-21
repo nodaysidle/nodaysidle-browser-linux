@@ -18,6 +18,7 @@ const char usage[] =
     "An address is a URL, a local file or words to search for.\n"
     "\n"
     "Options:\n"
+    "  --app=URL       Open a compact web app window for an HTTP or HTTPS address\n"
     "  --new-window    Open a new browser window (with any addresses as its tabs)\n"
     "  --private, --incognito, --private-window\n"
     "                  Open a private window: its own process on an off-the-record\n"
@@ -77,6 +78,9 @@ Options parse(const std::vector<std::string> &arguments) {
             optionsEnded = true;
         } else if (argument == "--private" || argument == "--incognito" || argument == "--private-window") {
             options.privateWindow = true;
+        } else if (startsWith(argument, "--app=https://") || startsWith(argument, "--app=http://")) {
+            options.webApp = true;
+            options.addresses.push_back(argument.substr(6));
         } else if (argument == "--new-window") {
             options.newWindow = true;
         } else if (argument == "--help" || argument == "-h") {
@@ -89,6 +93,7 @@ Options parse(const std::vector<std::string> &arguments) {
             options.unknownFlags.push_back(argument);
         }
     }
+    options.webApp = options.webApp && options.addresses.size() == 1;
     return options;
 }
 
@@ -120,9 +125,11 @@ std::string lineFor(const std::string &address, const std::string &cwd, const st
     return line;
 }
 
-std::string payload(const std::vector<std::string> &lines, bool newWindow, bool protocol2) {
+std::string payload(const std::vector<std::string> &lines, bool newWindow, bool protocol2, bool webApp) {
     std::string bytes;
-    if (newWindow && protocol2)
+    if (webApp && protocol2)
+        bytes += "nodaysidle:app-window\n";
+    else if (newWindow && protocol2)
         bytes += "nodaysidle:new-window\n";
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (i > 0)
@@ -148,7 +155,7 @@ std::string socketPath(const char *runtimeDir) {
     return path;
 }
 
-Result send(const std::string &socketPath, const std::vector<std::string> &lines, bool newWindow) {
+Result send(const std::string &socketPath, const std::vector<std::string> &lines, bool newWindow, bool webApp) {
     if (socketPath.empty() || socketPath.size() >= sizeof(sockaddr_un::sun_path))
         return Result::Unavailable;
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -201,7 +208,7 @@ Result send(const std::string &socketPath, const std::vector<std::string> &lines
     }
     const bool protocol2 = received.substr(0, received.find('\n')) == greeting;
 
-    const std::string bytes = payload(lines, newWindow, protocol2);
+    const std::string bytes = payload(lines, newWindow, protocol2, webApp);
     std::size_t written = 0;
     const auto writeDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
     while (written < bytes.size()) {

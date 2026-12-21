@@ -1,11 +1,18 @@
 <RCC>
     <qresource prefix="/">
         <file>Main.qml</file>
+        <file>DownloadRow.qml</file>
+        <file>Downloads.qml</file>
+        <file>TabStrip.qml</file>
+        <file>TabModel.qml</file>
+        <file>TabPopout.qml</file>
+        <file>SecurityKeyPrompt.qml</file>
         <file>home.html</file>
         <file>chrome_app.js</file>
         <file>login.js</file>
         <file>hints.js</file>
         <file>safetext.js</file>
+        <file>suggestions.js</file>
         <file>workerclear.js</file>
         <file>PasswordsPanel.qml</file>
         <file>SettingsPanel.qml</file>

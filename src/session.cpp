@@ -16,20 +16,24 @@ namespace {
 
 // The good addresses of a saved tab list. *selected (a position in the saved list) becomes the
 // position of the same tab in the result, or of the next good tab when that entry is dropped.
-QStringList cleanUrls(const QJsonArray &arr, int *selected = nullptr) {
+QStringList cleanUrls(const QJsonArray &arr, int *selected = nullptr, int *pinned = nullptr) {
     QStringList urls;
-    int keptBefore = 0;
+    int keptBefore = 0, keptPinned = 0;
     for (qsizetype i = 0; i < arr.size(); ++i) {
         const QJsonValue v = arr.at(i);
         const QString u = v.isString() ? v.toString().trimmed() : QString();
         if (u.isEmpty())
             continue;
         urls.append(u);
+        if (pinned && i < *pinned)
+            ++keptPinned;
         if (selected && i < *selected)
             ++keptBefore;
     }
     if (selected)
         *selected = keptBefore;
+    if (pinned)
+        *pinned = keptPinned;
     return urls;
 }
 
@@ -51,6 +55,7 @@ QByteArray encode(const State &state) {
             urls.append(u);
         QJsonObject obj;
         obj["urls"] = urls;
+        obj["pinned"] = qBound(0, w.pinned, int(w.urls.size()));
         obj["index"] = clampIndex(w.index, w.urls.size());
         if (w.width > 0)
             obj["width"] = w.width;
@@ -92,13 +97,15 @@ State decode(const QByteArray &json, const QString &defaultUrl) {
                     continue;
                 const QJsonObject obj = entry.toObject();
                 int index = obj.value("index").toInt(0);
-                const QStringList urls = cleanUrls(obj.value("urls").toArray(), &index);
+                int pinned = obj.value("pinned").toInt();
+                const QStringList urls = cleanUrls(obj.value("urls").toArray(), &index, &pinned);
                 if (urls.isEmpty())
                     continue;
                 if (i < savedActive)
                     ++activeKeptBefore;
                 Window w;
                 w.urls = urls;
+                w.pinned = pinned;
                 w.index = clampIndex(index, urls.size());
                 w.width = std::max(0, obj.value("width").toInt(0));
                 w.height = std::max(0, obj.value("height").toInt(0));
@@ -159,14 +166,11 @@ bool saveWindows(const QString &path, const QList<QObject *> &windows, bool priv
         if (map.isEmpty())
             continue;
         Window sw;
-        for (const QVariant &v : map.value("urls").toList()) {
-            const QString u = v.toString();
-            if (!u.isEmpty())
-                sw.urls.append(u);
-        }
+        sw.index = map.value("index").toInt();
+        sw.pinned = map.value("pinned").toInt();
+        sw.urls = cleanUrls(QJsonArray::fromVariantList(map.value("urls").toList()), &sw.index, &sw.pinned);
         if (sw.urls.isEmpty())
             continue;
-        sw.index = map.value("index").toInt();
         sw.width = map.value("width").toInt();
         sw.height = map.value("height").toInt();
         state.windows.append(sw);

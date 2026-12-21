@@ -35,8 +35,11 @@ Item {
         signal importFinished(var result)
         property bool importing: false
         property var started: []
-        function sources() { return [{ id: "firefox", label: "Firefox" }]; }
-        function importSource(id) { started = started.concat([id]); }
+        function sources() {
+            return [{ id: "firefox", label: "Firefox", includesLogins: false },
+                    { id: "brave", label: "Brave", includesLogins: true }];
+        }
+        function importSource(id, passwords) { started = started.concat([{id: id, passwords: passwords}]); }
         function importPasswordsCsv(path) { started = started.concat([path]); }
     }
 
@@ -132,12 +135,28 @@ Item {
         function test_d50c2d9_aRunningImportIsShownAndNotStartedAgain() {
             importer.importing = true;
             wait(0);
-            verify(textIs("Import a passwords CSV file") === null, "d50c2d9: the CSV button no longer offers an import while one runs");
+            verify(textIs("Import passwords CSV") === null, "d50c2d9: the CSV button no longer offers an import while one runs");
             verify(textIs("Importing…") !== null, "d50c2d9: the panel says Importing… while an import runs");
-            const firefox = named("Import passwords from Firefox");
+            const firefox = named("Import bookmarks and history from Firefox");
             verify(firefox !== null, "the Firefox source is listed");
             mouseClick(firefox);
             compare(importer.started.length, 0, "d50c2d9: a click while an import runs does not start another");
+        }
+
+        function test_importPasswordsRequiresOptInForEachOpening() {
+            panel.openImport();
+            const opt = named("Include saved passwords where supported");
+            tryCompare(opt, "activeFocus", true);
+            verify(!opt.checked);
+            keyClick(Qt.Key_Space);
+            verify(opt.checked);
+            mouseClick(named("Import bookmarks, history and passwords from Brave"));
+            mouseClick(named("Import bookmarks and history from Firefox"));
+            panel.openImport();
+            verify(!opt.checked);
+            mouseClick(named("Import bookmarks and history from Brave"));
+            compare(importer.started, [{id: "brave", passwords: true}, {id: "firefox", passwords: false},
+                                       {id: "brave", passwords: false}]);
         }
 
         function test_8181fa4_aScreenReaderCanNameThePanelsControls() {

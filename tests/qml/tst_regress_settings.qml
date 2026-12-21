@@ -120,6 +120,17 @@ Item {
             verify(box.visible);
         }
 
+        function test_protectionShortcutNeverOptsIntoAList() {
+            listUpdater.available = true;
+            listUpdater.namedIds = ["example"];
+            listUpdater.lists = [{ id: "example", name: "Example list", checked: false }];
+            panel.openFilters();
+            const first = find(panel, i => i.Accessible.name === "Example list");
+            verify(first !== null);
+            tryCompare(first, "activeFocus", true);
+            compare(listUpdater.toggledCalls, []);
+        }
+
         function test_c84f73b_theUseButtonSaysTheAddressIsInUse() {
             const field = customField();
             const use = useButton();

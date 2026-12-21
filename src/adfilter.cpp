@@ -532,6 +532,9 @@ bool isIdentStart(unsigned char c) {
 }  // namespace
 
 bool CosmeticFilters::isCosmeticLine(const QByteArray &line) {
+    // Even the shortest cosmetic marker needs two bytes.
+    if (line.size() < 2)
+        return false;
     const qsizetype hash = line.indexOf('#');
     if (hash < 0 || hash + 1 >= line.size())
         return false;

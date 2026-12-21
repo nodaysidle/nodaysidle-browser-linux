@@ -174,7 +174,9 @@ int main(int argc, char *argv[]) {
                 // before draining our payload; a legacy v0.6.0 server writes nothing and times out.
                 const bool proto2 = client.waitForReadyRead(150) && client.readLine().trimmed() == "nodaysidle 2";
                 QByteArray payload;
-                if (early.newWindow && proto2)
+                if (early.webApp && proto2)
+                    payload += "nodaysidle:app-window\n";
+                else if (early.newWindow && proto2)
                     payload += "nodaysidle:new-window\n";
                 payload += urls.join('\n').toUtf8() + "\n";
                 client.write(payload);
@@ -348,14 +350,19 @@ int main(int argc, char *argv[]) {
       while (auto *socket = server.nextPendingConnection()) {
         auto buffer = std::make_shared<QByteArray>();
         auto collected = std::make_shared<QStringList>();
+        auto wantApp = std::make_shared<bool>(false);
         auto wantNewWindow = std::make_shared<bool>(false);
         auto sawFirstLine = std::make_shared<bool>(false);
         auto finished = std::make_shared<bool>(false);
         constexpr int maxUrls = 50;
         constexpr qsizetype maxBuffer = 64 * 1024;
-        const auto takeLine = [&backend, collected, wantNewWindow, sawFirstLine](const QByteArray &line) {
+        const auto takeLine = [&backend, collected, wantApp, wantNewWindow, sawFirstLine](const QByteArray &line) {
             if (!*sawFirstLine) {
                 *sawFirstLine = true;
+                if (line == "nodaysidle:app-window") {
+                    *wantApp = true;
+                    return;
+                }
                 if (line == "nodaysidle:new-window") {
                     *wantNewWindow = true;
                     return;
@@ -384,7 +391,7 @@ int main(int argc, char *argv[]) {
                     takeLine(line);
             }
         };
-        const auto finish = [socket, buffer, collected, wantNewWindow, finished, drain, takeLine, &windows] {
+        const auto finish = [socket, buffer, collected, wantApp, wantNewWindow, finished, drain, takeLine, &windows] {
             if (*finished)
                 return;
             *finished = true;
@@ -392,7 +399,10 @@ int main(int argc, char *argv[]) {
             const QByteArray rest = buffer->trimmed();
             if (!rest.isEmpty())
                 takeLine(rest);
-            windows.openUrls(*collected, *wantNewWindow || collected->isEmpty());
+            if (*wantApp && collected->size() == 1)
+                windows.openApp(collected->first());
+            else
+                windows.openUrls(*collected, *wantNewWindow || collected->isEmpty());
             socket->deleteLater();
         };
         QObject::connect(socket, &QLocalSocket::readyRead, &windows, drain);
@@ -432,7 +442,7 @@ int main(int argc, char *argv[]) {
         ::sigaction(SIGHUP, &action, nullptr);
     }
 
-    if (!windows.startFromSession(urls, early.newWindow))
+    if (!windows.startFromSession(urls, early.newWindow, early.webApp))
         return -1;
 
     return app.exec();

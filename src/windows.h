@@ -30,7 +30,8 @@ public:
 
     // Restores every window from session.json (or one start-page window) and opens launchUrls
     // in the active window (or in a new window when openInNewWindow is true).
-    bool startFromSession(const QStringList &launchUrls, bool openInNewWindow = false);
+    bool startFromSession(const QStringList &launchUrls, bool openInNewWindow = false, bool webApp = false);
+    Q_INVOKABLE QObject *openApp(const QString &url);
 
     // A new window with these addresses as tabs, or the start page.
     Q_INVOKABLE QObject *open(const QStringList &urls = {});
@@ -73,6 +74,7 @@ private:
     // Most recently active first.
     QList<QPointer<QQuickWindow>> m_mru;
     QPointer<QObject> m_siteClearOwner;
+    bool m_restorePending = false;
     bool m_quitting = false;
     // Fires once after a burst of closed windows to hand their freed heap back to the system.
     QTimer m_trimTimer;

@@ -41,6 +41,14 @@ Rectangle {
         scroller.reveal(target);
     }
 
+    function openFilters() {
+        open();
+        const first = filterRows.itemAt(0);
+        const target = first && first.enabled ? first : filterFolder;
+        target.forceActiveFocus();
+        scroller.reveal(target);
+    }
+
     function handleEscape() {
         closeRequested();
     }
@@ -385,6 +393,7 @@ Rectangle {
         }
 
         IconButton {
+            id: filterFolder
             Layout.fillWidth: true
             label: "Open filter list folder"
             accessibleName: "Open the folder the ad blocker reads filter lists from"
@@ -408,6 +417,7 @@ Rectangle {
         }
 
         Repeater {
+            id: filterRows
             model: listUpdater.namedIds
 
             delegate: ToggleRow {

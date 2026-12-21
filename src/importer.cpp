@@ -38,6 +38,7 @@ const QList<BrowserKind> &kinds() {
         {"chrome", "Chrome", ".config/google-chrome", false, "chrome"},
         {"chromium", "Chromium", ".config/chromium", false, "chromium"},
         {"brave", "Brave", ".config/BraveSoftware/Brave-Browser", false, "brave"},
+        {"helium", "Helium", ".config/net.imput.helium", false, {}},
         {"edge", "Edge", ".config/microsoft-edge", false, "microsoft-edge"},
         {"vivaldi", "Vivaldi", ".config/vivaldi", false, "vivaldi"},
         {"opera", "Opera", ".config/opera", false, "opera"},
@@ -235,7 +236,7 @@ QString listWords(const QStringList &words) {
     return words.mid(0, words.size() - 1).join(", ") + " and " + words.last();
 }
 
-Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
+Gathered gatherSource(const BrowserKind &kind, const QString &dir, bool includeLogins) {
     Gathered g;
     g.name = kind.name;
     g.firefox = kind.firefox;
@@ -280,6 +281,10 @@ Gathered gatherSource(const BrowserKind &kind, const QString &dir) {
                                      {"time", row[2].toLongLong() / 1000000 - 11644473600LL}});
     if (failed)
         g.unreadable.append("history");
+
+    // Browsing-data-only imports never open a login database or query a keyring.
+    if (!includeLogins || kind.keyringApp.isEmpty())
+        return g;
 
     failed = false;
     const auto rows = readRows(dir + "/Login Data",
@@ -461,7 +466,8 @@ QVariantList Importer::sources() const {
         const QList<Profile> profiles = kind.firefox ? firefoxProfiles(root) : chromiumProfiles(root);
         for (const Profile &profile : profiles) {
             const QString label = profiles.size() > 1 || profile.name != "Default" ? kind.name + " (" + profile.name + ")" : kind.name;
-            result.append(QVariantMap{{"id", kind.key + "|" + profile.dir}, {"label", label}});
+            result.append(QVariantMap{{"id", kind.key + "|" + profile.dir}, {"label", label},
+                                      {"includesLogins", !kind.keyringApp.isEmpty()}});
         }
     }
     return result;
@@ -479,7 +485,7 @@ void Importer::finish(const QVariantMap &result) {
     emit importFinished(result);
 }
 
-void Importer::importSource(const QString &id) {
+void Importer::importSource(const QString &id, bool includeLogins) {
     if (m_importing)
         return;
     const int bar = id.indexOf('|');
@@ -538,7 +544,9 @@ void Importer::importSource(const QString &id) {
             message += " For passwords, export them from " + g.name + " as CSV and use Import CSV.";
         finish({{"ok", true}, {"message", message}});
     });
-    m_running = QtConcurrent::run([gathered, chosen, dir]() { *gathered = gatherSource(chosen, dir); });
+    m_running = QtConcurrent::run([gathered, chosen, dir, includeLogins]() {
+        *gathered = gatherSource(chosen, dir, includeLogins);
+    });
     watcher->setFuture(m_running);
 }
 

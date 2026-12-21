@@ -13,10 +13,13 @@ Popup {
 
     required property ListModel tabs
     required property int currentIndex
+    property var recent: []
+    onRecentChanged: if (visible) refresh()
     property int cornerRadius: 8
 
     signal activate(int index)
     signal closeTab(int index)
+    signal reopen(int position)
 
     property var matches: []
     property int selected: 0
@@ -80,7 +83,7 @@ Popup {
                     return (b.lastActiveAt - a.lastActiveAt) || (a.index - b.index);
                 });
             }
-            matches = rows;
+            matches = withRecent(rows, words);
             selected = Math.min(selected, Math.max(0, matches.length - 1));
             return;
         }
@@ -120,8 +123,18 @@ Popup {
                     fuzzyUrl.push(row);
             }
         }
-        matches = titlePrefix.concat(titleOnly, prefix, substring, fuzzyTitle, fuzzyUrl);
+        matches = withRecent(titlePrefix.concat(titleOnly, prefix, substring, fuzzyTitle, fuzzyUrl), words);
         selected = Math.min(selected, Math.max(0, matches.length - 1));
+    }
+
+    function withRecent(rows, words) {
+        for (let i = recent.length - 1; i >= 0; --i) {
+            const tab = recent[i];
+            const haystack = (tab.title + " " + tab.url).toLowerCase();
+            if (words.every(w => haystack.includes(w)))
+                rows.push({ position: i, title: tab.title, url: tab.url, icon: "" });
+        }
+        return rows;
     }
 
     function move(step) {
@@ -134,13 +147,16 @@ Popup {
     function go(row) {
         if (row < 0 || row >= matches.length)
             return;
-        const target = matches[row].index;
+        const target = matches[row];
         close();
-        activate(target);
+        if (target.position !== undefined)
+            reopen(target.position);
+        else
+            activate(target.index);
     }
 
     function closeSelected() {
-        if (selected < 0 || selected >= matches.length)
+        if (selected < 0 || selected >= matches.length || matches[selected].position !== undefined)
             return;
         closeTab(matches[selected].index);
         // Indices after the closed tab moved down by one: build the list again from the model.
@@ -165,13 +181,13 @@ Popup {
         TextField {
             id: query
             Layout.fillWidth: true
-            placeholderText: "Find an open tab"
+            placeholderText: root.recent.length ? "Find open or recently closed tabs" : "Find an open tab"
             placeholderTextColor: theme.mutedText
             color: theme.textStrong
             selectedTextColor: theme.accentForeground
             selectionColor: theme.accent
             font.pixelSize: 14
-            Accessible.name: "Find an open tab by title or address"
+            Accessible.name: "Find open or recently closed tabs by title or address"
             background: Rectangle {
                 color: theme.background
                 border.color: query.activeFocus ? theme.focusRing : theme.inputBorder
@@ -209,13 +225,13 @@ Popup {
         ListView {
             id: list
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 9 * 46)
+            Layout.preferredHeight: Math.min(contentHeight, 9 * 46, Math.max(46, root.parent.height - 132))
             clip: true
             model: root.matches
             currentIndex: root.selected
             boundsBehavior: Flickable.StopAtBounds
             Accessible.role: Accessible.List
-            Accessible.name: "Open tabs"
+            Accessible.name: "Open and recently closed tabs"
 
             delegate: Rectangle {
                 id: row
@@ -225,11 +241,13 @@ Popup {
                 height: 46
                 radius: Math.min(root.cornerRadius, 6)
                 readonly property bool picked: index === root.selected
+                readonly property bool closed: modelData.position !== undefined
                 readonly property bool tinted: picked || rowMouse.containsMouse
                 color: picked ? Qt.alpha(theme.accent, 0.22) : (rowMouse.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent")
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.title + ", " + modelData.url
+                Accessible.name: (closed ? "Reopen " : "") + modelData.title + ", " + modelData.url
                 Accessible.selected: picked
+                Accessible.onPressAction: root.go(index)
 
                 MouseArea {
                     id: rowMouse
@@ -256,6 +274,7 @@ Popup {
 
                     Column {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         Text {
                             width: parent.width
                             text: row.modelData.title
@@ -276,10 +295,18 @@ Popup {
                         }
                     }
 
+                    Text {
+                        visible: row.closed
+                        text: "Reopen"
+                        color: row.tinted ? theme.onTintLink : theme.linkText
+                        font.pixelSize: 14
+                        rightPadding: 6
+                    }
+
                     IconButton {
                         icon: "close"
                         buttonSize: 24
-                        visible: rowMouse.containsMouse || row.picked
+                        visible: !row.closed && (rowMouse.containsMouse || row.picked)
                         accessibleName: "Close tab " + row.modelData.title
                         cornerRadius: Math.min(root.cornerRadius, 6)
                         onClicked: {
@@ -294,7 +321,7 @@ Popup {
         Text {
             Layout.fillWidth: true
             visible: root.matches.length === 0
-            text: "No open tab matches"
+            text: "No matching tabs"
             color: theme.mutedText
             font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter

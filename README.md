@@ -15,11 +15,23 @@
 
 ![nodaysidle: the start page, a tab bar, the omnibox and the toolbar, full screen on Omarchy](docs/assets/hero.png)
 
-## Try it
+## Try v0.10.0 from source
+
+The changes below are in the development build. Run `./bin/build` and then `./bin/run` after quitting any older running instance.
+
+- Pin a tab with **Ctrl+Alt+P**, drag it to reorder, or move it with **Ctrl+Shift+Page Up / Page Down**. Use **Ctrl+Alt+O** to pop out a live tab and return it without reloading.
+- Use **Ctrl+J** to search and manage downloads in this window. **Ctrl+Alt+D** toggles dark mode for the current host.
+- Choose **F10 → Open as web app** for a compact window. Run `bash scripts/install-omarchy-webapps.sh` for optional Omarchy integration if nodaysidle is your default. The script leaves system files and existing overrides alone.
+- Use **F10 → Import from another browser** to bring over bookmarks and up to 5,000 recent history entries per profile. Brave and Helium are supported. Passwords are opt-in for supported sources such as Brave. Helium imports browsing data only.
+- Press **Ctrl+L**, type part of a title or address, then select **Switch to tab** with Down and Enter to keep an existing page open in place. Plain Enter still navigates or searches. Alt+Enter opens a new tab.
+- Use **Tabs** or **Ctrl+K** to find open tabs and up to 20 recently closed pages in this window. Reopen loads the URL again. The closed list is kept in memory and discarded when you clear history or close the window. Restored background tabs use titles from local history when available.
+- Open the **shield** or press **Ctrl+Shift+P** for site protections, cookies and filter lists. Ask this page and Scam check are in the **F10** menu.
+
+## More shortcuts
 
 - Type an address or search in the omnibox; `!gh rust` searches GitHub, `!aw` the Arch Wiki.
 - Press `Alt+F` for keyboard link hints — type the shown letters to click a link.
-- Press `Ctrl+K` for the tab switcher (most recently used first, with fuzzy search).
+- Press `Ctrl+K` then Enter to return to the previously active tab.
 - Press `Ctrl+N` for another window, or `Ctrl+Shift+N` for a private window that writes nothing to disk.
 - Press `F12` for DevTools on the current tab.
 - Press `Ctrl+,` for Settings and opt-in ad-blocker filter lists, or `Ctrl+Shift+K` for saved passwords.
@@ -27,7 +39,7 @@
 
 ## Install
 
-Download the Arch package (505 KiB) or tarball (499 KiB) from the [v0.9.0 release](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0), verify checksums, and install:
+For the last published version, download the Arch package (505 KiB) or tarball (499 KiB) from the [v0.9.0 release](https://github.com/nodaysidle/nodaysidle-browser-linux/releases/tag/v0.9.0), verify checksums, and install:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
@@ -62,6 +74,7 @@ Check the CLI:
 nodaysidle-browser --version
 nodaysidle-browser --help
 nodaysidle-browser --new-window
+nodaysidle-browser --app=https://github.com
 nodaysidle-browser --private
 ```
 
@@ -104,11 +117,12 @@ Full list in [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md).
 
 - Arch Linux / Omarchy only; other distributions are untested.
 - Browser extensions are not supported (enabling an extension crashes inside QtWebEngine 6).
-- Google sign-in works via a user-agent and `window.chrome.app` shim, because Google rejects QtWebEngine by default.
+- Sign-in depends on the provider, challenge and authenticator. Test your own account before switching.
 - Cold start and page-load figures were measured on v0.3.0 and not re-measured since; see [docs/releases/v0.6.0.md](docs/releases/v0.6.0.md). `bash scripts/validate.sh --perf` gates address-bar suggestions, history saves, second-launch handoff, idle network, and window memory soak ([plans/delusional/README.md](plans/delusional/README.md)).
 
 ## Documentation
 
+- [docs/releases/v0.10.0.md](docs/releases/v0.10.0.md) — v0.10.0 checkout notes
 - [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md) — v0.9.0 release notes
 - [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md) — v0.8.0 release notes
 - [docs/releases/](docs/releases/) — previous release notes

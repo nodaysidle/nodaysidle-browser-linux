@@ -154,6 +154,10 @@ void urlChecks(Backend &b) {
     checkEq(b.normalizeUrl("!AW qt6"), "https://wiki.archlinux.org/index.php?search=qt6", "!bang is case-insensitive");
     checkEq(b.normalizeUrl("!aur yay"), "https://aur.archlinux.org/packages?K=yay", "!aur bang");
     checkEq(b.normalizeUrl("!gh c++ & qt #1"), "https://github.com/search?q=c%2B%2B%20%26%20qt%20%231", "!gh bang encodes query");
+    checkEq(b.normalizeUrl("!r a+b"), "https://www.reddit.com/search/?q=a%2Bb", "Reddit bang");
+    checkEq(b.normalizeUrl("!X #qt"), "https://x.com/search?q=%23qt", "X bang");
+    checkEq(b.normalizeUrl("!drive A & B"), "https://drive.google.com/drive/search?q=A%20%26%20B", "Drive bang");
+    checkEq(b.normalizeUrl("!mail from:team"), "https://mail.google.com/mail/u/0/#search/from%3Ateam", "Gmail bang");
     checkEq(b.normalizeUrl("!yt rust"), "https://www.youtube.com/results?search_query=rust", "!yt bang");
     checkEq(b.normalizeUrl("!w Wayland"), "https://en.wikipedia.org/w/index.php?search=Wayland", "!w bang");
     checkEq(b.normalizeUrl("!ddg privacy"), "https://duckduckgo.com/?q=privacy", "!ddg bang");
@@ -509,12 +513,16 @@ void historyChecks(Backend &b) {
     check(b.searchHistory("bravo", 10).size() == 1, "search matches titles case-insensitively");
     check(b.suggest("", 10).isEmpty(), "no suggestions for an empty query");
     check(b.suggest("a.ex", 10).size() == 1, "suggest matches URLs");
+    const QStringList restoreUrls = {"https://b.example/", "https://a.example/", "https://a.example/#other", "https://b.example/"};
+    check(b.restoredTitles(restoreUrls) == QStringList{"Bravo page", "Alpha", "", "Bravo page"},
+          "restored titles respect tab order, duplicates and exact URLs");
 
     b.flushHistory();
     const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
     check((QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther)) == 0, "history.json is private");
 
     b.clearHistory();
+    check(b.restoredTitles(restoreUrls) == QStringList{"", "", "", ""}, "cleared history no longer supplies tab titles");
     check(b.searchHistory("", 10).isEmpty(), "clear empties history");
     b.recordVisit("https://c.example/", "Charlie");
     b.undoClearHistory();
@@ -4546,6 +4554,7 @@ void sessionChecks() {
     Session::State st;
     st.windows.append({{"https://a.example/", "https://b.example/"}, 1, 1280, 800});
     st.windows.append({{"https://c.example/"}, 0, 900, 700});
+    st.windows[0].pinned = 2;
     st.active = 1;
     const QByteArray encoded = Session::encode(st);
     const Session::State decoded = Session::decode(encoded, "qrc:/home.html");
@@ -4554,6 +4563,10 @@ void sessionChecks() {
           "F15 C08 v2 window 0 preserved");
     check(decoded.windows[1].urls == QStringList{"https://c.example/"} && decoded.windows[1].height == 700,
           "F15 C08 v2 window 1 preserved");
+    check(decoded.windows[0].pinned == 2 && decoded.windows[1].pinned == 0, "pins round trip per window");
+    const auto damagedPins = Session::decode(R"({"version":2,"windows":[{"urls":["a",null,"b"],"pinned":2,"index":2}]})");
+    check(damagedPins.windows.size() == 1 && damagedPins.windows[0].pinned == 1 && damagedPins.windows[0].index == 1,
+          "dropping a damaged pin does not pin an ordinary tab");
     // Downgrade copy: top-level urls/index matches active window.
     const QJsonObject raw = QJsonDocument::fromJson(encoded).object();
     check(raw.value("urls").toArray().size() == 1 && raw.value("urls").toArray().at(0).toString() == "https://c.example/",
@@ -4581,6 +4594,13 @@ void sessionChecks() {
     check(garbage.windows.size() == 1 && garbage.windows[0].urls == QStringList{"qrc:/home.html"},
           "F15 C08 corrupt JSON falls back to start page");
 
+    const auto appMode = Launch::parseArguments({"--app=https://a.example/?id=42"});
+    check(appMode.webApp && appMode.addresses == QStringList{"https://a.example/?id=42"}, "web app URL parsed");
+    check(!Launch::parseArguments({"--app=file:///tmp/local"}).webApp &&
+          !Launch::parseArguments({"--", "--app=https://a.example/"}).webApp &&
+          !Launch::parseArguments({"--app=https://a.example/", "b"}).webApp, "only single web URLs enter app mode");
+    check(Handoff::payload({"https://a.example/"}, false, true, true) == "nodaysidle:app-window\nhttps://a.example/\n",
+          "web app handoff preserves window type");
     // --new-window argument parsing.
     const auto nw = Launch::parseArguments({"--new-window", "https://a.example/"});
     check(nw.newWindow && nw.addresses == QStringList{"https://a.example/"}, "F15 --new-window parsed");

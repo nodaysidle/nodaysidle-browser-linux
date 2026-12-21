@@ -73,6 +73,11 @@ Rectangle {
                     c.lineJoin = "round";
                     c.beginPath();
                     switch (glyph) {
+                    case "menu":
+                        for (let y of [4, 8, 12]) {
+                            c.moveTo(2, y); c.lineTo(14, y);
+                        }
+                        break;
                     case "back":
                         c.moveTo(10, 3); c.lineTo(5, 8); c.lineTo(10, 13);
                         break;

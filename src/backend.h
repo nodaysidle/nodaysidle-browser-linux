@@ -80,6 +80,7 @@ public:
     // Every http(s) origin in history or visited this run (also in a private window, in
     // memory only): the origins that may hold site storage when a site's data is cleared.
     Q_INVOKABLE QStringList visitedOrigins() const;
+    Q_INVOKABLE QStringList restoredTitles(const QStringList &urls) const;
     Q_INVOKABLE QVariantList searchHistory(const QString &query, int limit);
     Q_INVOKABLE QVariantList suggest(const QString &query, int limit);
     Q_INVOKABLE void clearHistory();

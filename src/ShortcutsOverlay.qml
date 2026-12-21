@@ -11,7 +11,7 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    width: Math.min(720, (parent ? parent.width : 720) - 32)
+    width: Math.min(1040, (parent ? parent.width : 1040) - 32)
     height: Math.min(580, (parent ? parent.height : 580) - 48)
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
@@ -39,6 +39,8 @@ Popup {
                 { keys: "Ctrl+Shift+C", desc: "Copy clean URL (tracking stripped)" },
                 { keys: "Ctrl+U", desc: "View page source" },
                 { keys: "F12 / Ctrl+Shift+I", desc: "Toggle DevTools" },
+                { keys: "Ctrl+Alt+D", desc: "Toggle dark mode for this host" },
+                { keys: "Ctrl+J", desc: "Search downloads" },
                 { keys: "Ctrl+P", desc: "Save page as PDF" },
                 { keys: "F11", desc: "Toggle window fullscreen" }
             ]
@@ -49,7 +51,10 @@ Popup {
                 { keys: "Ctrl+T", desc: "New tab" },
                 { keys: "Ctrl+W", desc: "Close current tab" },
                 { keys: "Ctrl+Shift+T", desc: "Reopen closed tab" },
-                { keys: "Ctrl+K", desc: "Tab switcher (MRU + fuzzy search)" },
+                { keys: "Ctrl+Alt+O", desc: "Pop out or return a live tab" },
+                { keys: "Ctrl+Alt+P", desc: "Pin or unpin tab" },
+                { keys: "Ctrl+Shift+PgUp / PgDown", desc: "Move tab left or right" },
+                { keys: "Ctrl+K", desc: "Find open and recently closed tabs" },
                 { keys: "Ctrl+Tab / Shift", desc: "Next / previous tab" },
                 { keys: "Alt+1 .. Alt+8", desc: "Jump to tab 1–8" },
                 { keys: "Alt+9", desc: "Jump to last tab" },
@@ -73,6 +78,8 @@ Popup {
         {
             title: "Panels, privacy & bookmarks",
             rows: [
+                { keys: "F10", desc: "Browser menu and import" },
+                { keys: "Ctrl+Shift+P", desc: "Site protections and cookies" },
                 { keys: "Ctrl+,", desc: "Settings (search, privacy, GPC, tracking)" },
                 { keys: "Ctrl+Shift+K", desc: "Saved passwords & browser import" },
                 { keys: "Ctrl+H", desc: "Browsing history" },
@@ -90,6 +97,10 @@ Popup {
         { tag: "!aur", name: "AUR" },
         { tag: "!pkg", name: "Arch Packages" },
         { tag: "!gh", name: "GitHub" },
+        { tag: "!r", name: "Reddit" },
+        { tag: "!x", name: "X" },
+        { tag: "!drive", name: "Google Drive" },
+        { tag: "!mail", name: "Gmail" },
         { tag: "!yt", name: "YouTube" },
         { tag: "!w", name: "Wikipedia" },
         { tag: "!ddg", name: "DuckDuckGo" },
@@ -155,6 +166,7 @@ Popup {
 
                 Text {
                     text: "F1 or Esc to close"
+                    visible: root.width >= 420
                     font.pixelSize: 14
                     color: theme.mutedText
                 }
@@ -193,7 +205,8 @@ Popup {
 
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: root.width >= 560 ? 2 : 1
+                        columns: root.width >= 920 ? 2 : 1
+                        uniformCellWidths: true
                         columnSpacing: 20
                         rowSpacing: 14
 
@@ -221,11 +234,13 @@ Popup {
                                 Repeater {
                                     model: secCol.modelData.rows
 
-                                    RowLayout {
+                                    GridLayout {
                                         id: scRow
                                         required property var modelData
                                         Layout.fillWidth: true
-                                        spacing: 8
+                                        columns: root.width < 420 ? 1 : 2
+                                        columnSpacing: 8
+                                        rowSpacing: 3
 
                                         Rectangle {
                                             Layout.preferredHeight: 24
@@ -252,7 +267,7 @@ Popup {
                                             textFormat: Text.PlainText
                                             color: theme.text
                                             font.pixelSize: 14
-                                            elide: Text.ElideRight
+                                            wrapMode: Text.Wrap
                                         }
                                     }
                                 }

@@ -15,6 +15,7 @@ using Handoff::version;
 struct Options {
     bool privateWindow = false;
     bool newWindow = false;
+    bool webApp = false;
     bool help = false;
     bool version = false;
     // URLs, files or search text, in order.

@@ -98,8 +98,17 @@ Rectangle {
         clearAddForm();
         addOpen = false;
         sources = importer.sources();
+        includeLogins.checked = false;
         refresh();
         search.forceActiveFocus();
+    }
+
+    function openImport() {
+        open();
+        const first = sourcesRepeater.itemAt(0);
+        const target = includeLogins.visible && includeLogins.enabled ? includeLogins : (first || csvButton);
+        target.forceActiveFocus();
+        Qt.callLater(function() { scroller.reveal(target); });
     }
 
     function showResult(result) {
@@ -655,10 +664,45 @@ Rectangle {
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
 
         Text {
-            text: "Import from another browser"
+            Layout.fillWidth: true
+            text: "Import bookmarks and history"
+            wrapMode: Text.WordWrap
             font.pixelSize: 14
             font.weight: Font.DemiBold
             color: theme.textStrong
+        }
+
+        CheckBox {
+            id: includeLogins
+            Layout.fillWidth: true
+            visible: root.sources.some(s => s.includesLogins)
+            enabled: vault.available && !importer.importing
+            text: "Include saved passwords where supported"
+            Accessible.name: text
+            indicator: Rectangle {
+                x: 4
+                y: (parent.height - height) / 2
+                implicitWidth: 16
+                implicitHeight: 16
+                radius: 3
+                border.color: includeLogins.activeFocus ? theme.focusRing : theme.inputBorder
+                border.width: includeLogins.activeFocus ? 2 : 1
+                color: theme.chrome
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 8
+                    height: 8
+                    visible: includeLogins.checked
+                    color: theme.accent
+                }
+            }
+            contentItem: Text {
+                leftPadding: 24
+                text: includeLogins.text
+                color: includeLogins.enabled ? theme.textStrong : theme.mutedText
+                font.pixelSize: 14
+                wrapMode: Text.WordWrap
+            }
         }
 
         Text {
@@ -684,6 +728,7 @@ Rectangle {
                 spacing: 6
 
                 Repeater {
+                    id: sourcesRepeater
                     model: root.sources
 
                     Rectangle {
@@ -698,12 +743,19 @@ Rectangle {
                         border.color: activeFocus ? theme.focusRing : theme.line
                         activeFocusOnTab: !importer.importing
                         Accessible.role: Accessible.Button
-                        Accessible.name: "Import passwords from " + source.modelData.label
-                        Accessible.onPressAction: if (!importer.importing) { root.importStartedHere = true; importer.importSource(source.modelData.id); }
+                        readonly property bool withPasswords: !!modelData.includesLogins && includeLogins.enabled && includeLogins.checked
+                        function startImport() {
+                            if (importer.importing)
+                                return;
+                            root.importStartedHere = true;
+                            importer.importSource(modelData.id, withPasswords);
+                        }
+                        Accessible.name: (withPasswords ? "Import bookmarks, history and passwords from "
+                                                        : "Import bookmarks and history from ") + modelData.label
+                        Accessible.onPressAction: startImport()
                         Keys.onPressed: function(event) {
                             if (!importer.importing && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
-                                root.importStartedHere = true;
-                                importer.importSource(source.modelData.id);
+                                source.startImport();
                                 event.accepted = true;
                             }
                         }
@@ -725,7 +777,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.right: parent.right
                             anchors.rightMargin: 10
-                            text: importer.importing ? "Importing…" : "Import"
+                            text: importer.importing ? "Importing…" : (source.withPasswords ? "With passwords" : "Import")
                             color: importer.importing ? (sourceHover.containsMouse ? theme.onTintMuted : theme.mutedText)
                                    : (sourceHover.pressed ? theme.onTintStrong
                                       : (sourceHover.containsMouse ? theme.onTintLink : theme.linkText))
@@ -737,12 +789,7 @@ Rectangle {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: importer.importing ? Qt.ArrowCursor : Qt.PointingHandCursor
-                            onClicked: {
-                                if (!importer.importing) {
-                                    root.importStartedHere = true;
-                                    importer.importSource(source.modelData.id);
-                                }
-                            }
+                            onClicked: source.startImport()
                         }
                     }
                 }
@@ -753,6 +800,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 30
             radius: Math.min(root.cornerRadius, 6)
+            id: csvButton
             color: csvHover.pressed && !importer.importing
                    ? Qt.alpha(theme.accent, 0.28)
                    : (csvHover.containsMouse ? Qt.alpha(theme.accent, 0.18) : "transparent")
@@ -770,7 +818,7 @@ Rectangle {
 
             Text {
                 anchors.centerIn: parent
-                text: importer.importing ? "Importing…" : "Import a passwords CSV file"
+                text: importer.importing ? "Importing…" : "Import passwords CSV"
                 color: importer.importing ? (csvHover.containsMouse ? theme.onTintMuted : theme.mutedText)
                                           : (csvHover.containsMouse ? theme.onTintStrong : theme.textStrong)
                 font.pixelSize: 14

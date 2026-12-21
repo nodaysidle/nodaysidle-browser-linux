@@ -10,7 +10,7 @@ class Backend;
 class Vault;
 
 // Brings bookmarks, history and saved logins in from other browsers installed for this user.
-// Chromium family (Chrome, Chromium, Brave, Edge, Vivaldi, Opera) and Firefox family
+// Chromium family (Chrome, Chromium, Brave, Helium, Edge, Vivaldi, Opera) and Firefox family
 // (Firefox, Zen, LibreWolf, Floorp, Waterfox) are read straight from their profile folders;
 // any browser's passwords export (CSV) can be imported too.
 //
@@ -27,10 +27,10 @@ public:
     // that must be removed, and uses Qt objects that are gone once main() returns.
     ~Importer() override;
 
-    // One entry per profile found: id, label.
+    // One entry per profile found: id, label, includesLogins.
     Q_INVOKABLE QVariantList sources() const;
     // Both start a background import and report through importFinished (ok, message).
-    Q_INVOKABLE void importSource(const QString &id);
+    Q_INVOKABLE void importSource(const QString &id, bool includeLogins);
     Q_INVOKABLE void importPasswordsCsv(const QString &fileOrUrl);
     bool importing() const { return m_importing; }
 

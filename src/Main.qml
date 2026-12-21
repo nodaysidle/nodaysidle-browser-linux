@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtWebEngine
 import "safetext.js" as SafeText
+import "suggestions.js" as Suggestions
 import "workerclear.js" as WorkerClear
 
 ApplicationWindow {
@@ -21,14 +22,17 @@ ApplicationWindow {
     color: theme.background
 
     // Tabs Model
-    ListModel {
+    TabModel {
         id: tabsModel
     }
 
     readonly property int cornerRadius: Math.min(theme.radius, 10)
     property int currentTabIndex: 0
+    property bool webApp: false
+    readonly property bool compactApp: webApp && tabsModel.count === 1
     property var initialTabs: []
     property int initialIndex: 0
+    property int initialPinned: 0
     property var launchUrls: []
     readonly property var chromeAppScripts: [{
         name: "chrome-app",
@@ -91,9 +95,22 @@ ApplicationWindow {
             "'--accent':'" + theme.accent + "'," +
             "'--link':'" + theme.linkText + "'};"
     }]
+    SecurityKeyPrompt { id: securityKey }
+
+    // Local to the window. No per-site preferences are written by private tabs.
+    property var darkHosts: []
+    readonly property string currentHost: activeView ? prefs.zoomHost(activeView.url.toString()) : ""
+    function toggleDarkSite() {
+        const host = currentHost;
+        if (host)
+            darkHosts = darkHosts.includes(host) ? darkHosts.filter(h => h !== host) : darkHosts.concat([host]);
+    }
+
     // Reactive handle on the visible tab's view; toolbar bindings depend on it.
     property var activeView: null
     onActiveViewChanged: {
+        if (securityKey.request)
+            securityKey.cancel();
         var nextUrl = activeView ? activeView.url.toString() : "";
         hoveredLinkUrl = "";
         if (askUrl.length > 0 && nextUrl !== askUrl)
@@ -145,7 +162,7 @@ ApplicationWindow {
             exitPageFullScreen();
         // The address field showed the tab that was left. Let go of it, so it shows this tab's
         // address and the keyboard can go to this tab's page.
-        if (urlInput.activeFocus)
+        if (urlInput.focus)
             urlInput.focus = false;
         refreshActiveView();
         // Keep the active pill on screen when the strip is narrower than its contents.
@@ -282,7 +299,7 @@ ApplicationWindow {
     function siteTabs(site) {
         const list = [];
         for (let i = 0; i < tabsModel.count; ++i) {
-            const view = webViewRepeater.itemAt(i);
+            const view = viewAt(i);
             const tabUrl = tabsModel.get(i).url || "";
             const viewUrl = view ? view.url.toString() : "";
             const effectiveUrl = viewUrl.length > 0 ? viewUrl : tabUrl;
@@ -584,7 +601,14 @@ ApplicationWindow {
 
     function clearHistoryWithUndo() {
         backend.clearHistory();
-        refreshHistory();
+        const roots = windows.roots;
+        for (let i = 0; i < roots.length; ++i) {
+            const win = roots[i];
+            win.closedTabs = [];
+            win.suggestions = [];
+            win.suggestIndex = -1;
+            win.refreshHistory();
+        }
         showUndo("History cleared", function () { undoHistoryClear(); });
     }
 
@@ -611,9 +635,11 @@ ApplicationWindow {
         // another app; the link opens after it, in front. Non-active restored tabs stay
         // deferred/discarded until first shown so startup avoids loading N pages at once.
         const saved = initialTabs;
+        tabsModel.pinnedCount = initialPinned;
         const initial = launchUrls;
         let targetIndex = 0;
         if (saved.length > 0) {
+            const titles = backend.restoredTitles(saved);
             // The tab that was shown when the browser closed: the only restored tab known to be
             // used last. The others get no MRU stamp, so Ctrl+K never pre-selects one of them.
             const lastShown = Math.max(0, Math.min(saved.length - 1, initialIndex));
@@ -624,7 +650,7 @@ ApplicationWindow {
                 const u = saved[j] || backend.homeUrl;
                 const defer = j !== targetIndex;
                 tabsModel.append({
-                    title: defer ? restoredTabTitle(u) : "New Tab",
+                    title: defer ? (titles[j] || restoredTabTitle(u)) : "New Tab",
                     url: u,
                     loading: false,
                     icon: "",
@@ -663,6 +689,8 @@ ApplicationWindow {
                 newTab(initial[i]);
             if (tabsModel.count === 0)
                 newTab(backend.homeUrl);
+            else
+                Qt.callLater(focusPage);
         }
         restoringSession = false;
     }
@@ -673,12 +701,12 @@ ApplicationWindow {
     }
 
     function sessionState() {
-        if (restoringSession)
+        if (restoringSession || webApp)
             return {};
         var urls = [];
         for (let i = 0; i < tabsModel.count; ++i)
             urls.push(tabsModel.get(i).url);
-        return { urls: urls, index: currentTabIndex, width: appWindow.width, height: appWindow.height };
+        return { urls: urls, pinned: tabsModel.pinnedCount, index: currentTabIndex, width: appWindow.width, height: appWindow.height };
     }
 
     function tabCount() {
@@ -716,13 +744,15 @@ ApplicationWindow {
     }
 
     function releaseWindow() {
+        popout.page = null;
+        popout.hide();
         if (pageFullScreen)
             exitPageFullScreen();
         if (hintsActive)
             closeHints(false);
         // qmllint disable missing-property
         for (let i = 0; i < webViewRepeater.count; ++i) {
-            const view = webViewRepeater.itemAt(i);
+            const view = viewAt(i);
             if (view && view.permissionRequest) {
                 view.permissionRequest.deny();
                 view.permissionRequest.reset();
@@ -792,14 +822,25 @@ ApplicationWindow {
     function unloadTab(index) {
         if (index < 0 || index >= tabsModel.count || index === currentTabIndex)
             return;
-        var view = webViewRepeater.itemAt(index);
+        var view = viewAt(index);
         if (!view)
             return;
         // qmllint disable missing-property
+        if (view === popout.page)
+            return;
         view.discarded = true;
         // qmllint enable missing-property
         tabsModel.setProperty(index, "unloaded", true);
         tabsModel.setProperty(index, "audible", false);
+    }
+
+    function moveTab(from, to, pin = false) {
+        shiftingTabIndex = true;
+        currentTabIndex = tabsModel.relocate(from, to, currentTabIndex, pin);
+        shiftingTabIndex = false;
+        refreshActiveView();
+        Qt.callLater(tabsList.keepCurrentVisible);
+        sessionSaveTimer.restart();
     }
 
     function duplicateTab(index) {
@@ -809,7 +850,7 @@ ApplicationWindow {
     }
 
     function toggleTabMute(index) {
-        var view = webViewRepeater.itemAt(index);
+        var view = viewAt(index);
         // qmllint disable missing-property
         if (view)
             view.audioMuted = !view.audioMuted;
@@ -820,7 +861,7 @@ ApplicationWindow {
         if (keepIndex < 0 || keepIndex >= tabsModel.count)
             return;
         for (let i = tabsModel.count - 1; i >= 0; --i) {
-            if (i !== keepIndex)
+            if (i !== keepIndex && i >= tabsModel.pinnedCount)
                 closeTab(i);
         }
     }
@@ -828,7 +869,7 @@ ApplicationWindow {
     function closeTabsToRight(fromIndex) {
         if (fromIndex < 0 || fromIndex >= tabsModel.count - 1)
             return;
-        for (let i = tabsModel.count - 1; i > fromIndex; --i)
+        for (let i = tabsModel.count - 1; i > fromIndex && i >= tabsModel.pinnedCount; --i)
             closeTab(i);
     }
 
@@ -836,6 +877,20 @@ ApplicationWindow {
         if (tabsModel.count === 0)
             return;
         currentTabIndex = target < 0 ? tabsModel.count - 1 : Math.min(target, tabsModel.count - 1);
+    }
+
+    function openPopup(request, opener) {
+        const popup = popupComponent.createObject(appWindow, {
+            width: request.requestedGeometry.width > 200 ? request.requestedGeometry.width : 580,
+            height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680,
+            openerView: opener
+        });
+        if (!popup)
+            return false;
+        request.openIn(popup.webView);
+        popup.show();
+        popup.webView.forceActiveFocus();
+        return true;
     }
 
     // Opens a window.open request in a real tab, so window.opener, postMessage and POST
@@ -853,13 +908,14 @@ ApplicationWindow {
             unloaded: false,
             lastActiveAt: inBackground ? 0 : nextMruStamp()
         });
-        var view = webViewRepeater.itemAt(newIndex);
+        var view = viewAt(newIndex);
         if (!view) {
             // Should not happen (the Repeater builds the view inside append): do not leave an empty tab.
             console.warn("nodaysidle: no view for a new-window request; dropped");
             tabsModel.remove(newIndex);
             return;
         }
+        view.openedByPage = true;
         request.openIn(view);
         if (!inBackground)
             currentTabIndex = newIndex;
@@ -868,8 +924,14 @@ ApplicationWindow {
     function closeTab(index) {
         if (index < 0 || index >= tabsModel.count)
             return;
+        if (popout.page && viewAt(index) === popout.page)
+            return;
+        if (compactApp) {
+            appWindow.close();
+            return;
+        }
         // A tab that goes away must not leave a live permission request behind.
-        var closing = webViewRepeater.itemAt(index);
+        var closing = viewAt(index);
         // itemAt() is typed QQuickItem, so the lint can't see the delegate's own property.
         // qmllint disable missing-property
         if (closing && closing.permissionRequest) {
@@ -896,8 +958,8 @@ ApplicationWindow {
             tabContextMenu.tabIndex = -1;
         }
         const closedUrl = tabsModel.get(index).url;
-        if (closedUrl !== backend.homeUrl)
-            closedTabs = closedTabs.concat([closedUrl]).slice(-20);
+        if (closedUrl && closedUrl !== backend.homeUrl)
+            closedTabs = closedTabs.concat([{ url: closedUrl, title: tabsModel.get(index).title || closedUrl }]).slice(-20);
         const closingActive = index === currentTabIndex;
         const wasBefore = index < currentTabIndex;
         if (closingActive) {
@@ -905,13 +967,13 @@ ApplicationWindow {
                 exitPageFullScreen();
             // The next tab takes this index without currentTabIndex changing: the address
             // field must not keep showing (or editing) the closed tab's address.
-            if (urlInput.activeFocus) {
+            if (urlInput.focus) {
                 suggestions = [];
                 suggestIndex = -1;
                 urlInput.focus = false;
             }
         }
-        tabsModel.remove(index);
+        tabsModel.removeTab(index);
         if (tabsModel.count === 0) {
             newTab(backend.homeUrl);
         } else if (currentTabIndex >= tabsModel.count) {
@@ -929,8 +991,52 @@ ApplicationWindow {
         Qt.callLater(focusPage);
     }
 
+    function viewAt(i) {
+        const slot = webViewRepeater.itemAt(i);
+        // qmllint disable missing-property
+        return slot ? slot.page : null;
+        // qmllint enable missing-property
+    }
+
+    TabPopout {
+        id: popout
+        transientParent: appWindow
+        onReturnRequested: appWindow.returnPage()
+    }
+
+    function returnPage() {
+        const page = popout.page;
+        if (!page)
+            return;
+        popout.page = null;
+        popout.hide();
+        for (let i = 0; i < tabsModel.count; ++i) {
+            if (viewAt(i) === page) {
+                currentTabIndex = i;
+                appWindow.requestActivate();
+                Qt.callLater(focusPage);
+                break;
+            }
+        }
+    }
+
+    function popTab(i) {
+        const page = viewAt(i);
+        if (!page || pageFullScreen)
+            return;
+        if (popout.page === page) {
+            returnPage();
+            return;
+        }
+        currentTabIndex = i;
+        popout.page = page;
+        popout.show();
+        popout.requestActivate();
+        page.forceActiveFocus();
+    }
+
     function currentView() {
-        return webViewRepeater.itemAt(currentTabIndex);
+        return viewAt(currentTabIndex);
     }
 
     // Gives the keyboard back to the page, so Space and the arrow keys scroll again. Call it
@@ -939,7 +1045,7 @@ ApplicationWindow {
     // is still the focus item but no longer visible, and does not.
     function focusPage() {
         // Link hints hold the keyboard; a focusPage queued before they started must not take it.
-        if (hintsActive || hintsDraining)
+        if (hintsActive || hintsDraining || (popout.page && popout.page === activeView))
             return;
         var held = appWindow.activeFocusItem;
         var inSettings = false;
@@ -949,7 +1055,7 @@ ApplicationWindow {
                 break;
             }
         }
-        if (quitPromptVisible || shortcutsOverlay.visible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit || inSettings)))
+        if (quitPromptVisible || securityKey.visible || shortcutsOverlay.visible || (held && held.visible && (held instanceof TextInput || held instanceof TextEdit || inSettings)))
             return;
         var v = currentView();
         if (!v)
@@ -968,7 +1074,7 @@ ApplicationWindow {
     }
 
     function syncUrlField() {
-        if (urlInput.activeFocus)
+        if (urlInput.focus)
             return;
         var v = activeView;
         var u = v ? v.url.toString() : "";
@@ -995,7 +1101,7 @@ ApplicationWindow {
         target: theme
         function onChanged() {
             for (let i = 0; i < webViewRepeater.count; ++i)
-                applyHomeTheme(webViewRepeater.itemAt(i));
+                applyHomeTheme(viewAt(i));
         }
     }
 
@@ -1155,7 +1261,7 @@ ApplicationWindow {
             return;
         let target = null;
         for (let i = 0; i < tabsModel.count && !target; ++i) {
-            if (openerView && webViewRepeater.itemAt(i) === openerView)
+            if (openerView && viewAt(i) === openerView)
                 target = openerView;
         }
         if (!target)
@@ -1368,29 +1474,12 @@ ApplicationWindow {
         Qt.callLater(focusPage);
     }
 
-    function formatBytes(bytes) {
-        if (!bytes || bytes <= 0)
-            return "unknown size";
-        if (bytes < 1024)
-            return bytes + " B";
-        if (bytes < 1024 * 1024)
-            return (bytes / 1024).toFixed(1) + " KB";
-        if (bytes < 1024 * 1024 * 1024)
-            return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
-    }
-
     // Nothing is written to disk until Save: a page cannot drop files on its own.
     function requestDownload(download) {
         const owner = download.view ? windows.windowOf(download.view) : windows.lastUsed;
         if (owner && owner !== appWindow)
             return;
         downloads = downloads.concat([{ req: download, origin: download.url.toString() }]);
-    }
-
-    function acceptDownload(item) {
-        item.req.downloadDirectory = backend.downloadDir();
-        item.req.accept();
     }
 
     function dismissDownload(item) {
@@ -1413,37 +1502,6 @@ ApplicationWindow {
         downloads = downloads.filter(function (d) { return !item || d.req !== item.req; });
         if (downloads.length === 0)
             Qt.callLater(focusPage);
-    }
-
-    // Only an interrupted download that Chromium can still continue (isFinished false) is
-    // retried, by resuming the same request. QtWebEngine's QML API has no way to start a URL
-    // again as a download, and loading it in a tab would show the file instead of saving it,
-    // so a download that cannot be continued keeps its failure on the shelf with Dismiss only.
-    function canRetryDownload(req) {
-        return !!req && req.state === WebEngineDownloadRequest.DownloadInterrupted && !req.isFinished;
-    }
-
-    // The reason is shown only when it is one QtWebEngine knows. For a Chromium reason outside
-    // its list (a server that cut the body short, say) QtWebEngine's text is wrong: such a
-    // download read "canceled by the user", which nobody did.
-    function downloadFailureReason(req) {
-        if (!req || !req.interruptReasonString)
-            return "";
-        const R = WebEngineDownloadRequest;
-        const known = [R.FileFailed, R.FileAccessDenied, R.FileNoSpace, R.FileNameTooLong, R.FileTooLarge,
-                       R.FileVirusInfected, R.FileTransientError, R.FileBlocked, R.FileSecurityCheckFailed,
-                       R.FileTooShort, R.FileHashMismatch, R.NetworkFailed, R.NetworkTimeout,
-                       R.NetworkDisconnected, R.NetworkServerDown, R.NetworkInvalidRequest, R.ServerFailed,
-                       R.ServerBadContent, R.ServerUnauthorized, R.ServerCertProblem, R.ServerForbidden,
-                       R.ServerUnreachable];
-        if (known.indexOf(req.interruptReason) < 0 || /cancel/i.test(req.interruptReasonString))
-            return "";
-        return "  ·  " + req.interruptReasonString;
-    }
-
-    function retryDownload(item) {
-        if (item && canRetryDownload(item.req))
-            item.req.resume();
     }
 
     function copyCurrentCleanUrl() {
@@ -1476,11 +1534,12 @@ ApplicationWindow {
         if (v) v.printToPdf(backend.pdfPath(v.title));
     }
 
-    function reopenTab() {
-        if (closedTabs.length === 0)
+    function reopenTab(position = closedTabs.length - 1) {
+        if (position < 0 || position >= closedTabs.length)
             return;
-        newTab(closedTabs[closedTabs.length - 1]);
-        closedTabs = closedTabs.slice(0, -1);
+        const url = closedTabs[position].url;
+        closedTabs = closedTabs.slice(0, position).concat(closedTabs.slice(position + 1));
+        newTab(url);
     }
 
     // Zoom belongs to the site: every open tab on the host follows, and the next visit opens
@@ -1497,7 +1556,7 @@ ApplicationWindow {
             return;
         // qmllint disable missing-property
         for (let i = 0; i < webViewRepeater.count; ++i) {
-            const other = webViewRepeater.itemAt(i);
+            const other = viewAt(i);
             if (other && other !== v && prefs.zoomHost(other.url.toString()) === host)
                 other.zoomFactor = kept;
         }
@@ -1513,7 +1572,7 @@ ApplicationWindow {
     function applyZoomToHost(host, factor) {
         // qmllint disable missing-property
         for (let i = 0; i < webViewRepeater.count; ++i) {
-            const v = webViewRepeater.itemAt(i);
+            const v = viewAt(i);
             if (v && prefs.zoomHost(v.url.toString()) === host)
                 v.zoomFactor = factor;
         }
@@ -1555,7 +1614,7 @@ ApplicationWindow {
         // Highlights stay on every tab that was searched, not only this one.
         // qmllint disable missing-property
         for (let i = 0; i < webViewRepeater.count; ++i) {
-            const view = webViewRepeater.itemAt(i);
+            const view = viewAt(i);
             if (view)
                 view.findText("");
         }
@@ -2024,6 +2083,7 @@ ApplicationWindow {
                 destroy();
             }
 
+            SecurityKeyPrompt { id: popupKey }
             property alias webView: popupView
             // The tab whose page opened this popup.
             property Item openerView: null
@@ -2209,9 +2269,12 @@ ApplicationWindow {
                                 accountChoices = null;
                         }
                     }
+                    onWebAuthUxRequested: request => popupKey.begin(request)
                     onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(popupView, message, true); }
                     onNewWindowRequested: function(req) {
-                        req.openIn(popupView);
+                        // Nested identity providers must retain their own opener.
+                        if (!appWindow.openPopup(req, popupView))
+                            appWindow.openRequestInTab(req, false, popupView);
                     }
                     // The page closed its own window (a sign-in popup does so right after the
                     // submit): its login offer moves to the opener first. close() runs onClosing,
@@ -2226,6 +2289,11 @@ ApplicationWindow {
     }
 
     // Keyboard Shortcuts
+    Shortcut { sequence: "Ctrl+Shift+PgUp"; onActivated: moveTab(currentTabIndex, currentTabIndex - 1) }
+    Shortcut { sequence: "Ctrl+Shift+PgDown"; onActivated: moveTab(currentTabIndex, currentTabIndex + 1) }
+    Shortcut { sequence: "Ctrl+Alt+O"; enabled: appWindow.activeFocusItem !== null; onActivated: popTab(currentTabIndex) }
+    Shortcut { sequence: "Ctrl+Alt+D"; enabled: currentHost.length > 0; onActivated: toggleDarkSite() }
+    Shortcut { sequence: "Ctrl+Alt+P"; onActivated: moveTab(currentTabIndex, 0, true) }
     Shortcut { sequence: "Ctrl+T"; onActivated: newTab(backend.homeUrl) }
     // In the tab switcher, Ctrl+W closes the highlighted tab instead.
     // Guard against ambiguity with popupWin's Ctrl+W (Qt WindowShortcut walks transientParent,
@@ -2236,6 +2304,9 @@ ApplicationWindow {
         onActivated: tabSwitcher.visible ? tabSwitcher.closeSelected() : closeTab(currentTabIndex)
     }
     Shortcut { sequence: "Ctrl+K"; onActivated: tabSwitcher.visible ? tabSwitcher.close() : tabSwitcher.openSwitcher() }
+    Shortcut { sequence: "Ctrl+J"; enabled: !pageFullScreen; onActivated: downloadShelf.toggle() }
+    Shortcut { sequence: "F10"; enabled: !pageFullScreen; onActivated: menuButton.clicked() }
+    Shortcut { sequence: "Ctrl+Shift+P"; enabled: !pageFullScreen; onActivated: protectionButton.clicked() }
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: { var v = currentView(); if (v) v.reload(); } }
     Shortcut { sequences: ["Ctrl+Shift+R", "Ctrl+F5"]; onActivated: { var v = currentView(); if (v) v.reloadAndBypassCache(); } }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenTab() }
@@ -2287,9 +2358,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Q"; onActivated: requestQuit() }
     // The one Escape handler. Escape goes to the first of these that is open, so two things
     // never compete for it. With none open the shortcut is off and the page gets the key.
-    readonly property string escapeTarget: pageFullScreen ? "fullscreen"
+    readonly property string escapeTarget: securityKey.visible ? "securityKey"
+        : pageFullScreen ? "fullscreen"
         : quitPromptVisible ? "quit"
         : activeMenu !== null ? "menu"
+        : downloadShelf.opened ? "downloads"
         : shortcutsOverlay.visible ? "shortcuts"
         : tabSwitcher.visible ? "tabSwitcher"
         : siteInfoPopup.visible ? "siteInfo"
@@ -2308,11 +2381,13 @@ ApplicationWindow {
     function handleEscape() {
         var view = currentView();
         switch (escapeTarget) {
+        case "securityKey": securityKey.cancel(); break;
         case "fullscreen":
             exitPageFullScreen();
             break;
         case "menu": if (activeMenu) activeMenu.close(); break;
         case "quit": quitPromptVisible = false; break;
+        case "downloads": downloadShelf.toggle(); break;
         case "shortcuts": shortcutsOverlay.close(); break;
         case "tabSwitcher": tabSwitcher.close(); break;
         case "siteInfo": siteInfoPopup.close(); break;
@@ -2348,6 +2423,8 @@ ApplicationWindow {
         id: tabSwitcher
         parent: Overlay.overlay
         tabs: tabsModel
+        recent: appWindow.closedTabs
+        onReopen: function(position) { appWindow.reopenTab(position); }
         currentIndex: appWindow.currentTabIndex
         cornerRadius: appWindow.cornerRadius
         onActivate: function(index) { appWindow.currentTabIndex = index; }
@@ -2365,30 +2442,37 @@ ApplicationWindow {
     // Shared window-level context menus (hoisted out of per-tab/per-bookmark/per-view delegates).
     ThemedMenu {
         id: tabContextMenu
+        width: Math.min(290, appWindow.width - 16)
         property int tabIndex: -1
         property int openTick: 0
         readonly property bool tabValid: tabIndex >= 0 && tabIndex < tabsModel.count
+        readonly property bool popped: tabValid && popout.page !== null && viewAt(tabIndex) === popout.page
         readonly property bool tabMuted: openTick >= 0 && tabValid ? tabsModel.get(tabIndex).muted === true : false
         readonly property bool tabUnloaded: openTick >= 0 && tabValid ? tabsModel.get(tabIndex).unloaded === true : false
         onAboutToShow: openTick++
         onClosed: Qt.callLater(function() { if (!tabContextMenu.visible) tabContextMenu.tabIndex = -1; })
 
         ThemedMenuItem {
+            text: tabContextMenu.tabIndex < tabsModel.pinnedCount ? "Unpin Tab" : "Pin Tab"
+            enabled: tabContextMenu.tabValid
+            hint: "Ctrl+Alt+P"
+            onTriggered: moveTab(tabContextMenu.tabIndex, 0, true)
+        }
+        ThemedMenuItem {
             text: "Duplicate Tab"
             enabled: tabContextMenu.tabValid
             onTriggered: duplicateTab(tabContextMenu.tabIndex)
         }
         ThemedMenuItem {
-            text: "Move to New Window"
+            text: tabContextMenu.popped ? "Return to Tab" : "Pop Out Tab"
+            hint: "Ctrl+Alt+O"
             enabled: tabContextMenu.tabValid
-            onTriggered: {
-                const idx = tabContextMenu.tabIndex;
-                if (idx >= 0 && idx < tabsModel.count) {
-                    const url = tabsModel.get(idx).url || backend.homeUrl;
-                    windows.open([url]);
-                    closeTab(idx);
-                }
-            }
+            onTriggered: popTab(tabContextMenu.tabIndex)
+        }
+        ThemedMenuItem {
+            text: "Open Copy in New Window"
+            enabled: tabContextMenu.tabValid
+            onTriggered: windows.open([tabsModel.get(tabContextMenu.tabIndex).url || backend.homeUrl])
         }
         ThemedMenuItem {
             text: tabContextMenu.tabMuted ? "Unmute Tab" : "Mute Tab"
@@ -2397,7 +2481,7 @@ ApplicationWindow {
         }
         ThemedMenuItem {
             text: "Unload Tab"
-            enabled: tabContextMenu.tabValid && tabContextMenu.tabIndex !== currentTabIndex && !tabContextMenu.tabUnloaded
+            enabled: tabContextMenu.tabValid && !tabContextMenu.popped && tabContextMenu.tabIndex !== currentTabIndex && !tabContextMenu.tabUnloaded
             onTriggered: unloadTab(tabContextMenu.tabIndex)
         }
         MenuSeparator {
@@ -2405,7 +2489,7 @@ ApplicationWindow {
         }
         ThemedMenuItem {
             text: "Close Tab"
-            enabled: tabContextMenu.tabValid
+            enabled: tabContextMenu.tabValid && !tabContextMenu.popped
             onTriggered: closeTab(tabContextMenu.tabIndex)
         }
         ThemedMenuItem {
@@ -2754,7 +2838,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 44
-            visible: !pageFullScreen
+            visible: !pageFullScreen && !compactApp
             color: theme.chrome
 
             RowLayout {
@@ -2763,145 +2847,17 @@ ApplicationWindow {
                 anchors.rightMargin: 8
                 spacing: 4
 
-                // Tab Pills List
-                ListView {
+                TabStrip {
                     id: tabsList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    orientation: ListView.Horizontal
-                    model: tabsModel
-                    spacing: 4
-                    clip: true
-                    Accessible.role: Accessible.PageTabList
-                    Accessible.name: "Open tabs"
-
-                    delegate: Rectangle {
-                        id: tabPill
-                        // Below ~90 px a pill shows only its icon and close button.
-                        readonly property bool compact: width < 90
-                        width: Math.max(72, Math.min(260, (tabsList.width - 40) / Math.max(1, tabsModel.count)))
-                        height: 34
-                        y: Math.round((tabsList.height - height) / 2)
-                        radius: appWindow.cornerRadius
-                        color: index === currentTabIndex ? theme.surface : (pillHover.hovered ? Qt.alpha(theme.surface, 0.5) : "transparent")
-                        border.color: activeFocus ? theme.focusRing : (index === currentTabIndex ? theme.line : "transparent")
-
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.PageTab
-                        Accessible.name: model.title && model.title.length > 0 ? model.title : "New tab"
-                        Accessible.onPressAction: currentTabIndex = index
-                        Keys.onPressed: function(event) {
-                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                                currentTabIndex = index;
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Delete) {
-                                closeTab(index);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
-                                // A menu opened from the keyboard hangs under its pill, not at the mouse.
-                                tabContextMenu.tabIndex = index;
-                                tabContextMenu.popup(tabPill, 0, tabPill.height);
-                                event.accepted = true;
-                            }
-                        }
-
-                        // Active accent indicator bar at bottom
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 2
-                            radius: 1
-                            color: theme.accent
-                            visible: index === currentTabIndex
-                        }
-
-                        HoverHandler { id: pillHover }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: function(mouse) {
-                                if (mouse.button === Qt.MiddleButton) {
-                                    closeTab(index);
-                                } else if (mouse.button === Qt.RightButton) {
-                                    tabContextMenu.tabIndex = index;
-                                    tabContextMenu.popup();
-                                } else {
-                                    currentTabIndex = index;
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: tabPill.compact ? 6 : 10
-                            anchors.rightMargin: tabPill.compact ? 4 : 8
-                            spacing: tabPill.compact ? 3 : 6
-
-                            // Site icon; the accent dot shows while loading or when the site has none
-                            Image {
-                                id: favicon
-                                Layout.preferredWidth: 14
-                                Layout.preferredHeight: 14
-                                sourceSize: Qt.size(28, 28)
-                                source: model.icon
-                                visible: !model.loading && model.icon !== "" && status === Image.Ready && !(tabPill.compact && pillHover.hovered)
-                            }
-                            Rectangle {
-                                Layout.preferredWidth: 6
-                                Layout.preferredHeight: 6
-                                radius: 3
-                                color: model.loading ? theme.accent : theme.mutedText
-                                visible: !favicon.visible && (model.loading || index === currentTabIndex) && !(tabPill.compact && pillHover.hovered)
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: !tabPill.compact
-                                text: model.title && model.title.length > 0 ? model.title : "Loading..."
-                                textFormat: Text.PlainText
-                                color: index === currentTabIndex ? theme.textStrong
-                                       : (model.unloaded ? theme.mutedText : theme.text)
-                                font.pixelSize: 14
-                                elide: Text.ElideRight
-                            }
-
-                            // Audio / Mute button when a tab is audible or muted
-                            IconButton {
-                                icon: model.muted ? "muted" : "volume"
-                                buttonSize: 24
-                                cornerRadius: 10
-                                accessibleName: model.muted ? "Unmute tab" : "Mute tab"
-                                visible: (model.audible || model.muted) && !tabPill.compact
-                                onClicked: toggleTabMute(index)
-                            }
-
-                            // Close Button
-                            IconButton {
-                                icon: "close"
-                                buttonSize: 24
-                                cornerRadius: 12
-                                accessibleName: "Close tab"
-                                visible: pillHover.hovered || index === currentTabIndex || activeFocus
-                                onClicked: closeTab(index)
-                            }
-                        }
-                    }
-
-                    // Fade the end of the strip when the pills overflow it.
-                    Rectangle {
-                        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                        z: 2
-                        width: 20
-                        visible: tabsList.contentWidth > tabsList.width
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "transparent" }
-                            GradientStop { position: 1.0; color: theme.chrome }
-                        }
-                    }
+                    tabs: tabsModel
+                    currentTabIndex: appWindow.currentTabIndex
+                    tabMenu: tabContextMenu
+                    onActivate: position => appWindow.currentTabIndex = position
+                    onMoveTab: (from, to) => appWindow.moveTab(from, to)
+                    onCloseTab: position => appWindow.closeTab(position)
+                    onToggleTabMute: position => appWindow.toggleTabMute(position)
                 }
 
                 // New Tab Button (+)
@@ -2910,6 +2866,13 @@ ApplicationWindow {
                     accessibleName: "New tab"
                     cornerRadius: appWindow.cornerRadius
                     onClicked: newTab(backend.homeUrl)
+                }
+                IconButton {
+                    label: "Tabs " + tabsModel.count
+                    accessibleName: "Search open and recently closed tabs (Ctrl+K)"
+                    active: tabSwitcher.visible
+                    cornerRadius: appWindow.cornerRadius
+                    onClicked: tabSwitcher.visible ? tabSwitcher.close() : tabSwitcher.openSwitcher()
                 }
             }
         }
@@ -2983,7 +2946,7 @@ ApplicationWindow {
                     readonly property bool loadFailed: activeView !== null && activeView.loadFailed
                     readonly property bool secure: isHttps && certificateProblem === null && !loadFailed
                     readonly property bool insecure: isHttp || certificateProblem !== null
-                    readonly property var urlParts: backend.splitUrl(urlInput.text)
+                    readonly property var urlParts: backend.splitUrl(activeUrlStr)
                     readonly property int blockedHere: {
                         // Reference adBlockTick so QML refreshes when trackers are blocked or toggled.
                         var _tick = appWindow.adBlockTick;
@@ -3068,7 +3031,7 @@ ApplicationWindow {
                                                  ? "Search or enter address..."
                                                  : ("Search with " + appWindow.activeSearchEngineName + " or enter address...")
                                 placeholderTextColor: theme.mutedText
-                                color: (!activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0) ? "transparent" : theme.textStrong
+                                color: (!focus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0) ? "transparent" : theme.textStrong
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.accentForeground
                                 font.pixelSize: 14
@@ -3076,39 +3039,42 @@ ApplicationWindow {
                                 clip: true
                                 background: null
 
-                                onActiveFocusChanged: if (!activeFocus) { suggestions = []; suggestIndex = -1; syncUrlField(); }
+                                // Keep an unfinished edit while another desktop window has focus.
+                                onFocusChanged: if (!focus) { suggestions = []; suggestIndex = -1; syncUrlField(); }
+                                function commit(row, inNewTab) {
+                                    const target = row ? row.url : backend.normalizeUrl(text);
+                                    const idx = Suggestions.targetIndex(tabsModel, row);
+                                    focus = false;
+                                    if (inNewTab) {
+                                        newTab(target);
+                                    } else if (idx >= 0) {
+                                        currentTabIndex = idx;
+                                        Qt.callLater(focusPage);
+                                    } else if (row && row.tabIndex !== undefined) {
+                                        backend.notice("That tab changed or closed");
+                                    } else {
+                                        const v = currentView();
+                                        if (v) {
+                                            v.url = target;
+                                            v.forceActiveFocus();
+                                        }
+                                    }
+                                }
                                 Keys.onDownPressed: if (suggestions.length > 0) suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1)
                                 Keys.onUpPressed: if (suggestions.length > 0) suggestIndex = Math.max(-1, suggestIndex - 1)
                                 Keys.onPressed: function(event) {
                                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                             && (event.modifiers & Qt.AltModifier)) {
                                         event.accepted = true;
-                                        const target = suggestIndex >= 0 && suggestIndex < suggestions.length
-                                            ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
-                                        suggestions = [];
-                                        suggestIndex = -1;
-                                        focus = false;
-                                        newTab(target);
+                                        commit(suggestions[suggestIndex], true);
                                     }
                                 }
                                 onTextEdited: {
-                                    suggestions = backend.suggest(text, 6);
+                                    suggestions = Suggestions.combine(tabsModel, currentTabIndex, text, backend.suggest(text, 6), 6);
                                     suggestIndex = -1;
                                 }
 
-                                onAccepted: {
-                                    var target = suggestIndex >= 0 && suggestIndex < suggestions.length
-                                        ? suggestions[suggestIndex].url : backend.normalizeUrl(text);
-                                    suggestions = [];
-                                    suggestIndex = -1;
-                                    var v = currentView();
-                                    if (v) {
-                                        v.url = target;
-                                        // Hand the keyboard back to the page: Space and arrows should scroll.
-                                        v.forceActiveFocus();
-                                    }
-                                    focus = false;
-                                }
+                                onAccepted: commit(suggestions[suggestIndex], false)
                             }
 
                             // Domain-highlighted read-only overlay when not editing
@@ -3118,7 +3084,7 @@ ApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.leftMargin: urlInput.leftPadding
                                 anchors.rightMargin: urlInput.rightPadding
-                                visible: !urlInput.activeFocus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0
+                                visible: !urlInput.focus && addressBar.urlParts.host && addressBar.urlParts.host.length > 0
                                 clip: true
 
                                 Text {
@@ -3229,9 +3195,16 @@ ApplicationWindow {
                     // Site security & per-site adblock popover
                     Popup {
                         id: siteInfoPopup
-                        x: 0
+                        property bool fromShield: false
+                        // Enter should reach Settings, never silently pause protection.
+                        onOpened: if (manageLists.visible) manageLists.forceActiveFocus()
+                        function showProtections() {
+                            fromShield = true;
+                            open();
+                        }
+                        x: fromShield ? protectionButton.x + protectionButton.width - addressBar.x - width : 0
                         y: addressBar.height + 4
-                        width: 280
+                        width: Math.min(342, appWindow.width - 16)
                         padding: 12
                         // Takes the keyboard while open, so Tab reaches its button, and stays
                         // inside a narrow window.
@@ -3248,7 +3221,10 @@ ApplicationWindow {
                             + "The HTTP cache is kept, so a cached page can still show signed-in content until reloaded from the network."
                         // Clearing signs the person out: the first press only says so.
                         property bool clearConfirm: false
-                        onClosed: clearConfirm = false
+                        onClosed: {
+                            clearConfirm = false;
+                            fromShield = false;
+                        }
 
                         background: Rectangle {
                             color: theme.surface
@@ -3324,15 +3300,14 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Filter lists are files the person puts in a folder: no download
-                            // happens behind their back, and any hosts or Adblock Plus list works.
+                            // Take the user directly to the optional lists in Settings.
                             Text {
                                 Layout.fillWidth: true
                                 visible: addressBar.isHttps || addressBar.isHttp
                                 text: adBlocker.listFiles > 0
                                       ? "Filter lists: " + adBlocker.listFiles + (adBlocker.listFiles === 1 ? " file, " : " files, ")
                                         + adBlocker.listDomains.toLocaleString(Qt.locale(), "f", 0) + " domains, plus the built-in list."
-                                      : "Built-in list only. Drop hosts files or Adblock Plus lists in the filter list folder to block more."
+                                      : "Built-in list only. Choose extra filter lists in Settings."
                                 textFormat: Text.PlainText
                                 color: theme.mutedText
                                 font.pixelSize: 14
@@ -3340,14 +3315,16 @@ ApplicationWindow {
                             }
 
                             IconButton {
+                                id: manageLists
                                 visible: addressBar.isHttps || addressBar.isHttp
                                 Layout.fillWidth: true
-                                label: "Open filter list folder"
-                                accessibleName: "Open the folder the ad blocker reads filter lists from"
+                                label: "Manage filter lists"
+                                accessibleName: "Manage filter lists in Settings"
                                 cornerRadius: appWindow.cornerRadius
                                 onClicked: {
                                     siteInfoPopup.close();
-                                    backend.openPath(adBlocker.listsDirectory);
+                                    showOnlyPanel("settings");
+                                    Qt.callLater(settingsPanel.openFilters);
                                 }
                             }
 
@@ -3434,13 +3411,29 @@ ApplicationWindow {
                                 // The row Enter opens is the one picked with Up or Down. The pointer only
                                 // marks a row more lightly: it can rest there by accident while typing.
                                 readonly property bool tinted: index === suggestIndex || sugMouse.containsMouse
+                                readonly property bool switchTab: modelData.tabIndex !== undefined
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: (switchTab ? "Switch to tab " : "Open ") + modelData.title + ", " + modelData.url
+                                Accessible.selected: index === suggestIndex
+                                Accessible.onPressAction: urlInput.commit(modelData, false)
                                 color: index === suggestIndex ? Qt.alpha(theme.accent, 0.22)
                                                               : (sugMouse.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent")
+
+                                Text {
+                                    id: switchLabel
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: sugRow.switchTab
+                                    text: sugRow.width >= 360 ? "Switch to tab" : "Switch"
+                                    color: sugRow.tinted ? theme.onTintLink : theme.linkText
+                                    font.pixelSize: 14
+                                }
 
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.left: parent.left
-                                    anchors.right: parent.right
+                                    anchors.right: switchLabel.visible ? switchLabel.left : parent.right
                                     anchors.margins: 8
 
                                     Text {
@@ -3466,16 +3459,7 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        var v = currentView();
-                                        if (v) {
-                                            v.url = modelData.url;
-                                            v.forceActiveFocus();
-                                        }
-                                        suggestions = [];
-                                        suggestIndex = -1;
-                                        urlInput.focus = false;
-                                    }
+                                    onClicked: urlInput.commit(sugRow.modelData, false)
                                 }
                             }
                         }
@@ -3518,22 +3502,85 @@ ApplicationWindow {
                     onClicked: togglePasswords()
                 }
 
-                // Scam check (TypeSafe) toggles the side panel
                 IconButton {
+                    id: protectionButton
                     icon: "shield"
-                    accessibleName: "Scam check with TypeSafe"
-                    active: scamVisible
+                    readonly property bool webPage: addressBar.isHttps || addressBar.isHttp
+                    accessibleName: (webPage ? (addressBar.adBlockPausedHere ? "Blocker paused on this site"
+                                     : "Site protections · " + addressBar.blockedHere + " blocked") : "Site information") + " (Ctrl+Shift+P)"
+                    active: siteInfoPopup.visible
                     cornerRadius: appWindow.cornerRadius
-                    onClicked: toggleScam()
+                    onClicked: siteInfoPopup.visible ? siteInfoPopup.close() : siteInfoPopup.showProtections()
+
+                    Rectangle {
+                        visible: protectionButton.webPage && (addressBar.adBlockPausedHere || addressBar.blockedHere > 0)
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        width: countLabel.implicitWidth + 5
+                        height: 15
+                        radius: 3
+                        color: theme.accent
+                        Text {
+                            id: countLabel
+                            anchors.centerIn: parent
+                            text: addressBar.adBlockPausedHere ? "Off" : (addressBar.blockedHere > 99 ? "99+" : addressBar.blockedHere)
+                            color: theme.accentForeground
+                            font.pixelSize: 11
+                        }
+                    }
                 }
 
-                // Ask this page (DeepSeek) toggles the side panel
                 IconButton {
-                    icon: "chat"
-                    accessibleName: "Ask DeepSeek about this page"
-                    active: askVisible
+                    id: menuButton
+                    icon: "menu"
+                    accessibleName: "Browser menu (F10)"
+                    active: browserMenu.visible
                     cornerRadius: appWindow.cornerRadius
-                    onClicked: toggleAsk()
+                    onClicked: browserMenu.visible ? browserMenu.close() : browserMenu.popup(menuButton, width - browserMenu.width, height + 6)
+
+                    ThemedMenu {
+                        id: browserMenu
+                        width: Math.min(330, appWindow.width - 16)
+                        margins: 8
+                        ThemedMenuItem { text: "New window"; hint: "Ctrl+N"; onTriggered: windows.open() }
+                        ThemedMenuItem {
+                            text: webApp ? "Open in browser" : "Open as web app"
+                            enabled: !!activeView && /^https?:\/\//i.test(activeView.url.toString())
+                            onTriggered: webApp ? windows.openUrls([activeView.url.toString()], false)
+                                                : windows.openApp(activeView.url.toString())
+                        }
+                        ThemedMenuItem { text: "New private window"; hint: "Ctrl+Shift+N"; onTriggered: backend.openPrivateWindow() }
+                        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme.line } }
+                        ThemedMenuItem { text: "Search tabs"; hint: "Ctrl+K"; onTriggered: Qt.callLater(tabSwitcher.openSwitcher) }
+                        ThemedMenuItem { text: "Downloads"; hint: "Ctrl+J"; onTriggered: Qt.callLater(downloadShelf.toggle) }
+                        ThemedMenuItem { text: "History"; hint: "Ctrl+H"; onTriggered: Qt.callLater(toggleHistory) }
+                        ThemedMenuItem {
+                            text: bookmarksBarVisible ? "Hide bookmarks bar" : "Show bookmarks bar"
+                            hint: "Ctrl+B"
+                            onTriggered: bookmarksBarVisible = !bookmarksBarVisible
+                        }
+                        ThemedMenuItem {
+                            text: "Import from another browser"
+                            visible: !backend.privateSession
+                            onTriggered: Qt.callLater(function() {
+                                showOnlyPanel("passwords");
+                                passwordsPanel.openImport();
+                            })
+                        }
+                        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme.line } }
+                        ThemedMenuItem {
+                            text: darkHosts.includes(currentHost) ? "Use original site colors" : "Darken this site"
+                            hint: "Ctrl+Alt+D"
+                            enabled: currentHost.length > 0
+                            onTriggered: toggleDarkSite()
+                        }
+                        ThemedMenuItem { text: "Site protections"; hint: "Ctrl+Shift+P"; onTriggered: Qt.callLater(siteInfoPopup.showProtections) }
+                        ThemedMenuItem { text: "Ask this page"; hint: "Ctrl+Shift+E"; onTriggered: Qt.callLater(toggleAsk) }
+                        ThemedMenuItem { text: "Scam check"; hint: "Ctrl+Shift+A"; onTriggered: Qt.callLater(toggleScam) }
+                        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme.line } }
+                        ThemedMenuItem { text: "Settings"; hint: "Ctrl+,"; onTriggered: Qt.callLater(toggleSettings) }
+                        ThemedMenuItem { text: "Keyboard shortcuts"; hint: "F1"; onTriggered: Qt.callLater(shortcutsOverlay.openOverlay) }
+                    }
                 }
             }
         }
@@ -3558,7 +3605,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? 34 : 0
-            visible: bookmarksBarVisible && bookmarkBarItems.length > 0 && !pageFullScreen
+            visible: !compactApp && bookmarksBarVisible && bookmarkBarItems.length > 0 && !pageFullScreen
             color: theme.chrome
 
             ListView {
@@ -3674,152 +3721,13 @@ ApplicationWindow {
             }
         }
 
-        // Download shelf: one row per download, with the origin, the size, and an explicit Save.
-        Column {
-            id: downloadsCol
+        Downloads {
+            id: downloadShelf
             Layout.fillWidth: true
-            visible: downloads.length > 0 && !pageFullScreen
-
-            Repeater {
-                model: downloads
-
-                Rectangle {
-                    id: dlRow
-                    required property var modelData
-                    width: downloadsCol.width
-                    height: 34
-                    color: theme.surface
-                    border.color: theme.line
-
-                    readonly property var req: modelData.req
-                    readonly property int dlState: req.state
-                    readonly property bool pending: dlState === WebEngineDownloadRequest.DownloadRequested
-                    readonly property bool running: dlState === WebEngineDownloadRequest.DownloadInProgress
-                    readonly property bool done: dlState === WebEngineDownloadRequest.DownloadCompleted
-                    readonly property bool failed: dlState === WebEngineDownloadRequest.DownloadInterrupted
-                    // The page chose the name: shown without invisible or bidi characters, left
-                    // to right, elided in the middle, so its real ending is always on screen.
-                    readonly property string displayName: SafeText.displayFileName(req.downloadFileName)
-                    readonly property string savedPath: (req.downloadDirectory || backend.downloadDir()) + "/" + req.downloadFileName
-                    // Open is offered only for a file that cannot run code or launch anything,
-                    // judged from the saved file (see Backend::canOpenDownload).
-                    readonly property bool openable: done && backend.canOpenDownload(savedPath)
-                    readonly property string detail: {
-                        if (pending)
-                            return "from " + SafeText.cleanLabel(modelData.origin) + "  ·  " + appWindow.formatBytes(req.totalBytes);
-                        if (running) {
-                            if (req.totalBytes > 0)
-                                return "downloading  ·  " + (req.receivedBytes > 0 ? appWindow.formatBytes(req.receivedBytes) : "0 B") + " of " + appWindow.formatBytes(req.totalBytes);
-                            return req.receivedBytes > 0
-                                   ? "downloading  ·  " + appWindow.formatBytes(req.receivedBytes)
-                                   : "downloading  ·  starting…";
-                        }
-                        if (done)
-                            return openable ? "saved to Downloads" : "saved to Downloads  ·  it can run code, so open it from the folder";
-                        if (failed)
-                            return "download failed" + appWindow.downloadFailureReason(req);
-                        return "cancelled";
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 8
-                        spacing: 8
-
-                        Text {
-                            id: dlName
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: implicitWidth
-                            Layout.minimumWidth: Math.min(implicitWidth, 140)
-                            elide: Text.ElideMiddle
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                            color: theme.textStrong
-                            textFormat: Text.PlainText
-                            // A left-to-right mark first: the name is laid out left to right
-                            // whatever script it starts with.
-                            text: "\u200e" + dlRow.displayName
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: dlRow.displayName + ", " + dlRow.detail
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            font.pixelSize: 14
-                            color: theme.mutedText
-                            textFormat: Text.PlainText
-                            text: dlRow.detail
-                            Accessible.ignored: true
-                        }
-
-                        IconButton {
-                            visible: dlRow.pending
-                            label: "Save"
-                            accessibleName: "Save this file to Downloads"
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: acceptDownload(dlRow.modelData)
-                        }
-
-                        IconButton {
-                            visible: dlRow.running
-                            label: "Cancel"
-                            accessibleName: "Cancel this download"
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: dlRow.req.cancel()
-                        }
-
-                        IconButton {
-                            visible: dlRow.openable
-                            label: "Open"
-                            accessibleName: "Open downloaded file " + dlRow.displayName
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: {
-                                if (!backend.openDownload(dlRow.savedPath))
-                                    backend.notice("Not opened: this file can run code. Open it from the Downloads folder.");
-                            }
-                        }
-
-                        IconButton {
-                            visible: dlRow.done
-                            label: "Show in folder"
-                            accessibleName: "Show the file in the Downloads folder"
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: backend.openPath(backend.downloadDir())
-                        }
-
-                        IconButton {
-                            visible: dlRow.failed && appWindow.canRetryDownload(dlRow.req)
-                            label: "Retry"
-                            accessibleName: "Retry downloading " + dlRow.displayName
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: retryDownload(dlRow.modelData)
-                        }
-
-                        IconButton {
-                            icon: "close"
-                            buttonSize: 24
-                            accessibleName: "Dismiss this download"
-                            cornerRadius: appWindow.cornerRadius
-                            onClicked: dismissDownload(dlRow.modelData)
-                        }
-                    }
-
-                    // Thin bottom progress hairline while a download is running
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.bottom: parent.bottom
-                        height: 2
-                        visible: dlRow.running && dlRow.req.totalBytes > 0
-                        width: dlRow.req.totalBytes > 0
-                               ? parent.width * Math.max(0, Math.min(1, dlRow.req.receivedBytes / dlRow.req.totalBytes))
-                               : 0
-                        color: theme.accent
-                        Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
-                    }
-                }
-            }
+            visible: !pageFullScreen && hasShelf
+            entries: appWindow.downloads
+            onDismiss: item => appWindow.dismissDownload(item)
+            onReturnFocus: appWindow.focusPage()
         }
 
         // Certificate failure: the connection stays rejected, and this says which host and why.
@@ -4191,289 +4099,334 @@ ApplicationWindow {
                         id: webViewRepeater
                         model: tabsModel
 
-                        WebEngineView {
-                            id: webView
+                        Item {
+                            id: pageSlot
+                            property alias page: webView
                             anchors.fill: parent
-                            visible: index === currentTabIndex && !clearing
-                            // Clear site data discards the tab (no unload handler runs, so the
-                            // page cannot write its data back) while its site is cleared.
-                            property bool clearing: false
-                            // Kept running (even hidden) while its service workers are removed.
-                            property bool unregistering: false
-                            // Non-active restored tabs defer loading until first shown (plain flags, not bindings).
-                            property bool deferredLoad: false
-                            // Discarded by a clear, manual unload, or deferred startup: reloads when shown.
-                            property bool discarded: false
-                            onVisibleChanged: {
-                                if (visible) {
-                                    discarded = false;
-                                    if (deferredLoad) {
-                                        deferredLoad = false;
+
+                            WebEngineView {
+                                id: webView
+                                readonly property bool popped: popout.page === webView
+                                parent: popped ? popout.surface : pageSlot
+                                anchors.fill: parent
+                                // Reordering changes delegate indices before the selection is
+                                // remapped. Do not wake an unrelated deferred page in between.
+                                visible: (popped || (shiftingTabIndex && !restoringSession
+                                    ? activeView === webView : index === currentTabIndex)) && !clearing
+                                // Clear site data discards the tab (no unload handler runs, so the
+                                // page cannot write its data back) while its site is cleared.
+                                property bool clearing: false
+                                // Kept running (even hidden) while its service workers are removed.
+                                property bool unregistering: false
+                                // Non-active restored tabs defer loading until first shown (plain flags, not bindings).
+                                property bool deferredLoad: false
+                                // Discarded by a clear, manual unload, or deferred startup: reloads when shown.
+                                property bool discarded: false
+                                onVisibleChanged: {
+                                    if (visible) {
+                                        discarded = false;
+                                        if (deferredLoad) {
+                                            deferredLoad = false;
+                                            url = model.url;
+                                        }
+                                        if (index < tabsModel.count && model.unloaded)
+                                            tabsModel.setProperty(index, "unloaded", false);
+                                    }
+                                }
+                                // This tab's last find answer, shown again when the tab is shown: { text, status, caseSensitive }.
+                                property var findResult: null
+                                // This tab's own permission request, if the page is asking.
+                                property var permissionRequest: null
+                                // Set when QtWebEngine rejected a certificate while this tab was loading.
+                                property var certificateProblem: null
+                                // The banner can be closed; the lock stays red until the next load.
+                                property bool certificateDismissed: false
+                                // Set when the renderer died; the overlay below explains it.
+                                property bool crashed: false
+                                // HTTPS-only: the http address this tab asked for, when its https try
+                                // failed. The bar above the page offers to load it anyway.
+                                property string httpFallbackUrl: ""
+                                // The last load ended in a network or certificate error (Chromium's error page).
+                                property bool loadFailed: false
+                                property int crashStatus: 0
+                                property int crashExitCode: 0
+                                property var devToolsWindow: null
+                                // Hidden tabs freeze so memory and CPU do not grow with tab count,
+                                // but a tab that has been making sound or has DevTools open stays Active.
+                                // QtWebEngine refuses to discard a page that is still shown, so the
+                                // discard waits on `visible` itself, not on the flag that hides it.
+                                lifecycleState: (clearing || discarded) && !visible ? WebEngineView.LifecycleState.Discarded
+                                                : visible || recentlyAudible || unregistering || devToolsWindow !== null ? WebEngineView.LifecycleState.Active
+                                                : WebEngineView.LifecycleState.Frozen
+                                // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
+                                Component.onCompleted: {
+                                    if (model.unloaded === true && index !== currentTabIndex) {
+                                        deferredLoad = true;
+                                        discarded = true;
+                                    } else {
                                         url = model.url;
                                     }
-                                    if (index < tabsModel.count && model.unloaded)
-                                        tabsModel.setProperty(index, "unloaded", false);
                                 }
-                            }
-                            // This tab's last find answer, shown again when the tab is shown: { text, status, caseSensitive }.
-                            property var findResult: null
-                            // This tab's own permission request, if the page is asking.
-                            property var permissionRequest: null
-                            // Set when QtWebEngine rejected a certificate while this tab was loading.
-                            property var certificateProblem: null
-                            // The banner can be closed; the lock stays red until the next load.
-                            property bool certificateDismissed: false
-                            // Set when the renderer died; the overlay below explains it.
-                            property bool crashed: false
-                            // HTTPS-only: the http address this tab asked for, when its https try
-                            // failed. The bar above the page offers to load it anyway.
-                            property string httpFallbackUrl: ""
-                            // The last load ended in a network or certificate error (Chromium's error page).
-                            property bool loadFailed: false
-                            property int crashStatus: 0
-                            property int crashExitCode: 0
-                            property var devToolsWindow: null
-                            // Hidden tabs freeze so memory and CPU do not grow with tab count,
-                            // but a tab that has been making sound or has DevTools open stays Active.
-                            // QtWebEngine refuses to discard a page that is still shown, so the
-                            // discard waits on `visible` itself, not on the flag that hides it.
-                            lifecycleState: (clearing || discarded) && !visible ? WebEngineView.LifecycleState.Discarded
-                                            : visible || recentlyAudible || unregistering || devToolsWindow !== null ? WebEngineView.LifecycleState.Active
-                                            : WebEngineView.LifecycleState.Frozen
-                            // Load the first address once; a binding would re-fetch (as GET) every page the tab reaches.
-                            Component.onCompleted: {
-                                if (model.unloaded === true && index !== currentTabIndex) {
-                                    deferredLoad = true;
-                                    discarded = true;
-                                } else {
-                                    url = model.url;
-                                }
-                            }
-                            profile: appProfile
-                            userScripts.collection: pageScripts.concat(homeThemeScript)
+                                profile: appProfile
+                                userScripts.collection: pageScripts.concat(homeThemeScript)
 
-                            // Popup blocker: windows open only from a click or key press.
-                            settings.javascriptCanOpenWindows: false
-                            settings.localContentCanAccessFileUrls: false
-                            settings.playbackRequiresUserGesture: prefs.blockAutoplay
-                            settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
-                            // Off by default in QtWebEngine: without it a video's fullscreen button does nothing.
-                            settings.fullScreenSupportEnabled: true
-                            settings.webGLEnabled: true
-                            settings.accelerated2dCanvasEnabled: true
-                            settings.dnsPrefetchEnabled: true
+                                // Popup blocker: windows open only from a click or key press.
+                                settings.javascriptCanOpenWindows: false
+                                settings.localContentCanAccessFileUrls: false
+                                settings.playbackRequiresUserGesture: prefs.blockAutoplay
+                                settings.webRTCPublicInterfacesOnly: prefs.webrtcPublicOnly
+                                // Off by default in QtWebEngine: without it a video's fullscreen button does nothing.
+                                settings.fullScreenSupportEnabled: true
+                                settings.webGLEnabled: true
+                                settings.accelerated2dCanvasEnabled: true
+                                settings.dnsPrefetchEnabled: true
+                                settings.forceDarkMode: appWindow.darkHosts.length > 0
+                                    && appWindow.darkHosts.includes(prefs.zoomHost(webView.url.toString()))
 
-                            onUrlChanged: {
-                                const u = url.toString();
-                                if (u.length > 0 && index < tabsModel.count)
-                                    tabsModel.setProperty(index, "url", u);
-                                if (index === currentTabIndex)
-                                    syncUrlField();
-                                applySiteZoom(webView);
-                                sessionSaveTimer.restart();
-                            }
-
-                            onLinkHovered: function(hoveredUrl) {
-                                if (index === currentTabIndex)
-                                    appWindow.hoveredLinkUrl = hoveredUrl ? hoveredUrl.toString() : "";
-                            }
-
-                            onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(webView, message, false); }
-
-                            onIconChanged: {
-                                if (index < tabsModel.count)
-                                    tabsModel.setProperty(index, "icon", icon.toString());
-                            }
-
-                            onTitleChanged: {
-                                if (!loading)
-                                    backend.recordVisit(url.toString(), title);
-                                if (index < tabsModel.count)
-                                    tabsModel.setProperty(index, "title", title);
-                            }
-
-                            onLoadingChanged: function(loadRequest) {
-                                if (loadRequest.status === WebEngineView.LoadStartedStatus) {
-                                    if (index === currentTabIndex)
-                                        appWindow.hoveredLinkUrl = "";
-                                    // A reload by any route brings a crashed tab back: drop its overlay.
-                                    webView.crashed = false;
-                                    // The last find answer was about the page that is going away.
-                                    webView.findResult = null;
-                                    // A conversation is about one page: loading another starts over. Only
-                                    // a real load counts; pushState and #anchors do not come through here.
-                                    if (index === currentTabIndex && askUrl.length > 0
-                                            && loadRequest.url.toString().split("#")[0] !== askUrl.split("#")[0])
-                                        resetAskConversation();
-                                    webView.certificateProblem = null;
-                                    webView.certificateDismissed = false;
-                                    webView.httpFallbackUrl = "";
-                                    webView.loadFailed = false;
-                                    // A question the last page asked must not be answered for the next one.
-                                    if (webView.permissionRequest) {
-                                        webView.permissionRequest.deny();
-                                        webView.permissionRequest.reset();
-                                        webView.permissionRequest = null;
+                                onWebAuthUxRequested: function(request) {
+                                    if (popped)
+                                        appWindow.returnPage();
+                                    if (index !== currentTabIndex) {
+                                        request.cancel();
+                                        return;
                                     }
-                                    adBlocker.resetBlockedCount(loadRequest.url.toString());
-                                    if (pendingLogin && pendingLogin.view === webView)
-                                        pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
-                                    // The account chooser belongs to the page that asked; the next page asks again.
-                                    if (accountChoices && accountChoices.view === webView)
-                                        accountChoices = null;
-                                    if (hintsActive && hintsView === webView)
-                                        closeHints(false);
+                                    if (pageFullScreen)
+                                        exitPageFullScreen();
+                                    securityKey.begin(request);
                                 }
-                                // An upgraded page whose https did not answer, or answered with a bad
-                                // certificate or a redirect back to http: offer the http page.
-                                if (loadRequest.status === WebEngineView.LoadFailedStatus
-                                        && loadRequest.errorDomain !== WebEngineView.HttpErrorDomain) {
-                                    // A stopped load (Esc, or a new address typed) is not a broken page.
-                                    if (loadRequest.errorCode !== -3)
-                                        webView.loadFailed = true;
-                                    const fallback = adBlocker.httpFallback(loadRequest.url.toString());
-                                    if (fallback.length > 0)
-                                        webView.httpFallbackUrl = fallback;
-                                }
-                                if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                                    applyHomeTheme(webView);
-                                    applySiteZoom(webView);
-                                    backend.recordVisit(url.toString(), title);
-                                }
-                                if (index < tabsModel.count) {
-                                    tabsModel.setProperty(index, "loading", loadRequest.status === WebEngineView.LoadStartedStatus);
-                                }
-                            }
 
-                            onNavigationRequested: function(request) {
-                                if (webView.url.toString() === backend.homeUrl) {
-                                    const targetStr = request.url.toString();
-                                    if (targetStr.indexOf("nd_home=1") >= 0) {
-                                        const qMatch = targetStr.match(/[?&]q=([^&]*)/);
-                                        if (qMatch) {
+                                onUrlChanged: {
+                                    const u = url.toString();
+                                    if (u.length > 0 && index < tabsModel.count)
+                                        tabsModel.setProperty(index, "url", u);
+                                    if (index === currentTabIndex)
+                                        syncUrlField();
+                                    applySiteZoom(webView);
+                                    sessionSaveTimer.restart();
+                                }
+
+                                onLinkHovered: function(hoveredUrl) {
+                                    if (index === currentTabIndex)
+                                        appWindow.hoveredLinkUrl = hoveredUrl ? hoveredUrl.toString() : "";
+                                }
+
+                                onJavaScriptConsoleMessage: function(level, message, line, source) { loginMessage(webView, message, false); }
+
+                                onIconChanged: {
+                                    if (index < tabsModel.count)
+                                        tabsModel.setProperty(index, "icon", icon.toString());
+                                }
+
+                                onTitleChanged: {
+                                    if (!loading)
+                                        backend.recordVisit(url.toString(), title);
+                                    if (index < tabsModel.count)
+                                        tabsModel.setProperty(index, "title", title);
+                                }
+
+                                onLoadingChanged: function(loadRequest) {
+                                    if (loadRequest.status === WebEngineView.LoadStartedStatus) {
+                                        if (index === currentTabIndex)
+                                            appWindow.hoveredLinkUrl = "";
+                                        // A reload by any route brings a crashed tab back: drop its overlay.
+                                        webView.crashed = false;
+                                        // The last find answer was about the page that is going away.
+                                        webView.findResult = null;
+                                        // A conversation is about one page: loading another starts over. Only
+                                        // a real load counts; pushState and #anchors do not come through here.
+                                        if (index === currentTabIndex && askUrl.length > 0
+                                                && loadRequest.url.toString().split("#")[0] !== askUrl.split("#")[0])
+                                            resetAskConversation();
+                                        webView.certificateProblem = null;
+                                        webView.certificateDismissed = false;
+                                        webView.httpFallbackUrl = "";
+                                        webView.loadFailed = false;
+                                        // A question the last page asked must not be answered for the next one.
+                                        if (webView.permissionRequest) {
+                                            webView.permissionRequest.deny();
+                                            webView.permissionRequest.reset();
+                                            webView.permissionRequest = null;
+                                        }
+                                        adBlocker.resetBlockedCount(loadRequest.url.toString());
+                                        if (pendingLogin && pendingLogin.view === webView)
+                                            pendingLogin = Object.assign({}, pendingLogin, { navigated: true });
+                                        // The account chooser belongs to the page that asked; the next page asks again.
+                                        if (accountChoices && accountChoices.view === webView)
+                                            accountChoices = null;
+                                        if (hintsActive && hintsView === webView)
+                                            closeHints(false);
+                                    }
+                                    // An upgraded page whose https did not answer, or answered with a bad
+                                    // certificate or a redirect back to http: offer the http page.
+                                    if (loadRequest.status === WebEngineView.LoadFailedStatus
+                                            && loadRequest.errorDomain !== WebEngineView.HttpErrorDomain) {
+                                        // A stopped load (Esc, or a new address typed) is not a broken page.
+                                        if (loadRequest.errorCode !== -3)
+                                            webView.loadFailed = true;
+                                        const fallback = adBlocker.httpFallback(loadRequest.url.toString());
+                                        if (fallback.length > 0)
+                                            webView.httpFallbackUrl = fallback;
+                                    }
+                                    if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                                        applyHomeTheme(webView);
+                                        applySiteZoom(webView);
+                                        backend.recordVisit(url.toString(), title);
+                                    }
+                                    if (index < tabsModel.count) {
+                                        tabsModel.setProperty(index, "loading", loadRequest.status === WebEngineView.LoadStartedStatus);
+                                    }
+                                }
+
+                                onNavigationRequested: function(request) {
+                                    if (webView.url.toString() === backend.homeUrl) {
+                                        const targetStr = request.url.toString();
+                                        if (targetStr === "qrc:/tabs" || targetStr === "qrc:/history" || targetStr === "qrc:/shortcuts") {
                                             request.reject();
-                                            let raw = qMatch[1].replace(/\+/g, " ");
-                                            try { raw = decodeURIComponent(raw); } catch (e) {}
-                                            const normalized = backend.normalizeUrl(raw);
-                                            Qt.callLater(function() { webView.url = normalized; });
+                                            if (request.isMainFrame && webView === activeView) {
+                                                if (targetStr === "qrc:/tabs")
+                                                    Qt.callLater(tabSwitcher.openSwitcher);
+                                                else if (targetStr === "qrc:/history")
+                                                    Qt.callLater(toggleHistory);
+                                                else
+                                                    Qt.callLater(shortcutsOverlay.openOverlay);
+                                            }
+                                            return;
+                                        }
+                                        if (targetStr.indexOf("nd_home=1") >= 0) {
+                                            const qMatch = targetStr.match(/[?&]q=([^&]*)/);
+                                            if (qMatch) {
+                                                request.reject();
+                                                let raw = qMatch[1].replace(/\+/g, " ");
+                                                try { raw = decodeURIComponent(raw); } catch (e) {}
+                                                const normalized = backend.normalizeUrl(raw);
+                                                Qt.callLater(function() { webView.url = normalized; });
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            onRecentlyAudibleChanged: {
-                                if (index < tabsModel.count)
-                                    tabsModel.setProperty(index, "audible", recentlyAudible);
-                            }
-
-                            onAudioMutedChanged: {
-                                if (index < tabsModel.count)
-                                    tabsModel.setProperty(index, "muted", audioMuted);
-                            }
-
-                            onPdfPrintingFinished: function(filePath, success) {
-                                backend.notice(success ? "Saved " + filePath.split("/").pop() + " to Downloads" : "Could not save the PDF");
-                            }
-
-                            onFindTextFinished: function(result) {
-                                // Clearing the search answers too, with 0 matches: that is not "No matches".
-                                if (index === currentTabIndex && findVisible && findInput.text.length > 0) {
-                                    findStatus = result.numberOfMatches > 0
-                                        ? result.activeMatch + " of " + result.numberOfMatches
-                                        : "No matches";
-                                    findResult = { text: findInput.text, status: findStatus, caseSensitive: findCaseSensitive };
+                                onRecentlyAudibleChanged: {
+                                    if (index < tabsModel.count)
+                                        tabsModel.setProperty(index, "audible", recentlyAudible);
                                 }
-                            }
 
-                            // Keep rejecting a bad certificate, but say so instead of failing silently.
-                            onCertificateError: function(error) {
-                                error.rejectCertificate();
-                                var failedUrl = error.url.toString();
-                                // The person asked for http and the browser tried https: this is the
-                                // https try failing, not a site whose certificate went bad.
-                                const fallback = adBlocker.httpFallback(failedUrl);
-                                if (fallback.length > 0) {
-                                    webView.httpFallbackUrl = fallback;
-                                    return;
+                                onAudioMutedChanged: {
+                                    if (index < tabsModel.count)
+                                        tabsModel.setProperty(index, "muted", audioMuted);
                                 }
-                                webView.certificateDismissed = false;
-                                webView.certificateProblem = { host: backend.splitUrl(failedUrl).host || failedUrl,
-                                                               description: error.description };
-                            }
 
-                            onRenderProcessTerminated: function(status, exitCode) {
-                                webView.crashed = status !== WebEngineView.NormalTerminationStatus;
-                                webView.crashStatus = status;
-                                webView.crashExitCode = exitCode;
-                                if (hintsView === webView) {
-                                    hintsView = null;
-                                    closeHints(false);
+                                onPdfPrintingFinished: function(filePath, success) {
+                                    backend.notice(success ? "Saved " + filePath.split("/").pop() + " to Downloads" : "Could not save the PDF");
                                 }
-                            }
 
-                            onPermissionRequested: function(permission) {
-                                // QtWebEngine has no location service key, so a grant could never produce a position.
-                                if (permission.permissionType === WebEnginePermission.PermissionType.Geolocation) {
-                                    permission.deny();
-                                    permission.reset();
-                                    return;
-                                }
-                                // One live request per tab: a newer one answers the older one No.
-                                if (webView.permissionRequest) {
-                                    webView.permissionRequest.deny();
-                                    webView.permissionRequest.reset();
-                                }
-                                webView.permissionRequest = permission;
-                            }
-
-                            onFullScreenRequested: function(request) {
-                                // Only the tab on screen may take the whole screen.
-                                if (request.toggleOn && index !== currentTabIndex) {
-                                    request.reject();
-                                    return;
-                                }
-                                request.accept();
-                                fullScreenView = request.toggleOn ? webView : null;
-                                pageFullScreen = request.toggleOn;
-                                appWindow.visibility = request.toggleOn ? Window.FullScreen : Window.Windowed;
-                            }
-
-                            onNewWindowRequested: function(request) {
-                                if (request.destination === WebEngineNewWindowRequest.InNewDialog ||
-                                    request.destination === WebEngineNewWindowRequest.InNewWindow) {
-                                    let w = popupComponent.createObject(appWindow, {
-                                        width: request.requestedGeometry.width > 200 ? request.requestedGeometry.width : 580,
-                                        height: request.requestedGeometry.height > 200 ? request.requestedGeometry.height : 680,
-                                        openerView: webView
-                                    });
-                                    if (w) {
-                                        request.openIn(w.webView);
-                                        w.show();
-                                        return;
+                                onFindTextFinished: function(result) {
+                                    // Clearing the search answers too, with 0 matches: that is not "No matches".
+                                    if (index === currentTabIndex && findVisible && findInput.text.length > 0) {
+                                        findStatus = result.numberOfMatches > 0
+                                            ? result.activeMatch + " of " + result.numberOfMatches
+                                            : "No matches";
+                                        findResult = { text: findInput.text, status: findStatus, caseSensitive: findCaseSensitive };
                                     }
                                 }
-                                // Keep window.opener, postMessage and POST bodies: hand the
-                                // request to a real new view instead of re-navigating by URL.
-                                openRequestInTab(request,
-                                                 request.destination === WebEngineNewWindowRequest.InNewBackgroundTab,
-                                                 webView);
-                            }
 
-                            // Custom Right-Click Context Menu for Native Wayland Link Handling
-                            onContextMenuRequested: function(request) {
-                                request.accepted = true;
-                                pageContextMenu.targetView = webView;
-                                pageContextMenu.linkUrl = request.linkUrl.toString();
-                                pageContextMenu.mediaUrl = request.mediaUrl.toString();
-                                pageContextMenu.mediaType = request.mediaType;
-                                pageContextMenu.selectedText = request.selectedText || "";
-                                pageContextMenu.hasSelection = request.selectedText.length > 0;
-                                pageContextMenu.canCut = (request.editFlags & ContextMenuRequest.CanCut) !== 0;
-                                pageContextMenu.canPaste = (request.editFlags & ContextMenuRequest.CanPaste) !== 0;
-                                // The page's own position: right for the Menu key as well as the mouse.
-                                pageContextMenu.popup(webView, request.position.x, request.position.y);
+                                // Keep rejecting a bad certificate, but say so instead of failing silently.
+                                onCertificateError: function(error) {
+                                    error.rejectCertificate();
+                                    var failedUrl = error.url.toString();
+                                    // The person asked for http and the browser tried https: this is the
+                                    // https try failing, not a site whose certificate went bad.
+                                    const fallback = adBlocker.httpFallback(failedUrl);
+                                    if (fallback.length > 0) {
+                                        webView.httpFallbackUrl = fallback;
+                                        return;
+                                    }
+                                    webView.certificateDismissed = false;
+                                    webView.certificateProblem = { host: backend.splitUrl(failedUrl).host || failedUrl,
+                                                                   description: error.description };
+                                }
+
+                                onRenderProcessTerminated: function(status, exitCode) {
+                                    webView.crashed = status !== WebEngineView.NormalTerminationStatus;
+                                    webView.crashStatus = status;
+                                    webView.crashExitCode = exitCode;
+                                    if (hintsView === webView) {
+                                        hintsView = null;
+                                        closeHints(false);
+                                    }
+                                }
+
+                                onPermissionRequested: function(permission) {
+                                    if (popped)
+                                        appWindow.returnPage();
+                                    // QtWebEngine has no location service key, so a grant could never produce a position.
+                                    if (permission.permissionType === WebEnginePermission.PermissionType.Geolocation) {
+                                        permission.deny();
+                                        permission.reset();
+                                        return;
+                                    }
+                                    // One live request per tab: a newer one answers the older one No.
+                                    if (webView.permissionRequest) {
+                                        webView.permissionRequest.deny();
+                                        webView.permissionRequest.reset();
+                                    }
+                                    webView.permissionRequest = permission;
+                                }
+
+                                onFullScreenRequested: function(request) {
+                                    // Only the tab on screen may take the whole screen.
+                                    if (request.toggleOn && (popped || index !== currentTabIndex)) {
+                                        request.reject();
+                                        return;
+                                    }
+                                    request.accept();
+                                    fullScreenView = request.toggleOn ? webView : null;
+                                    pageFullScreen = request.toggleOn;
+                                    appWindow.visibility = request.toggleOn ? Window.FullScreen : Window.Windowed;
+                                }
+
+                                property bool openedByPage: false
+                                onWindowCloseRequested: {
+                                    if (openedByPage && !popped)
+                                        appWindow.closeTab(index);
+                                }
+
+                                onNewWindowRequested: function(request) {
+                                    if (request.destination === WebEngineNewWindowRequest.InNewDialog ||
+                                        request.destination === WebEngineNewWindowRequest.InNewWindow) {
+                                        if (appWindow.openPopup(request, webView))
+                                            return;
+                                    }
+                                    // Keep window.opener, postMessage and POST bodies: hand the
+                                    // request to a real new view instead of re-navigating by URL.
+                                    openRequestInTab(request,
+                                                     request.destination === WebEngineNewWindowRequest.InNewBackgroundTab,
+                                                     webView);
+                                }
+
+                                // Custom Right-Click Context Menu for Native Wayland Link Handling
+                                onContextMenuRequested: function(request) {
+                                    request.accepted = true;
+                                    pageContextMenu.targetView = webView;
+                                    pageContextMenu.linkUrl = request.linkUrl.toString();
+                                    pageContextMenu.mediaUrl = request.mediaUrl.toString();
+                                    pageContextMenu.mediaType = request.mediaType;
+                                    pageContextMenu.selectedText = request.selectedText || "";
+                                    pageContextMenu.hasSelection = request.selectedText.length > 0;
+                                    pageContextMenu.canCut = (request.editFlags & ContextMenuRequest.CanCut) !== 0;
+                                    pageContextMenu.canPaste = (request.editFlags & ContextMenuRequest.CanPaste) !== 0;
+                                    // The page's own position: right for the Menu key as well as the mouse.
+                                    pageContextMenu.popup(webView, request.position.x, request.position.y);
+                                }
                             }
                         }
+                    }
+
+                    IconButton {
+                        anchors.centerIn: parent
+                        visible: popout.page !== null && popout.page === activeView
+                        label: "Return page to this tab"
+                        active: true
+                        onClicked: appWindow.returnPage()
                     }
 
                     // A dead renderer used to leave a blank tab with no explanation.
@@ -4555,7 +4508,7 @@ ApplicationWindow {
 
                 // History side panel (Ctrl+H)
                 Rectangle {
-                    Layout.preferredWidth: Math.min(360, parent.width * 0.4)
+                    Layout.preferredWidth: Math.min(360, Math.max(300, parent.width * 0.4), parent.width)
                     Layout.fillHeight: true
                     visible: historyVisible && !pageFullScreen
                     color: theme.surface
@@ -4604,7 +4557,7 @@ ApplicationWindow {
                             // Stays while any clear can be undone, after the toast is gone.
                             IconButton {
                                 visible: backend.canUndoClearHistory
-                                label: "Undo clear"
+                                label: historyItems.length > 0 ? "Undo" : "Undo clear"
                                 buttonSize: 24
                                 accessibleName: "Undo the last clear of the history"
                                 cornerRadius: appWindow.cornerRadius
@@ -4648,6 +4601,7 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             visible: historyItems.length === 0
+                            wrapMode: Text.WordWrap
                             text: historySearch.text.length > 0 ? "Nothing matches."
                                 : (backend.canUndoClearHistory ? "History cleared. Undo clear brings it back." : "No history yet.")
                             color: theme.mutedText
@@ -4728,7 +4682,7 @@ ApplicationWindow {
 
                 PasswordsPanel {
                     id: passwordsPanel
-                    Layout.preferredWidth: Math.min(360, parent.width * 0.4)
+                    Layout.preferredWidth: Math.min(360, Math.max(300, parent.width * 0.4), parent.width)
                     Layout.fillHeight: true
                     visible: passwordsVisible && !pageFullScreen
                     cornerRadius: appWindow.cornerRadius

@@ -9,7 +9,7 @@
 
 namespace Handoff {
 
-inline constexpr char version[] = "0.9.0";
+inline constexpr char version[] = "0.10.0";
 
 // The --help text.
 extern const char usage[];
@@ -18,6 +18,7 @@ extern const char usage[];
 struct Options {
     bool privateWindow = false;
     bool newWindow = false;
+    bool webApp = false;
     bool help = false;
     bool version = false;
     // URLs, files or search text, in order.
@@ -34,7 +35,7 @@ std::string lineFor(const std::string &address, const std::string &cwd, const st
 
 // The bytes sent to the window: the new-window line first when the window speaks protocol 2,
 // then one line per address. No addresses is a lone line break, which opens a new window.
-std::string payload(const std::vector<std::string> &lines, bool newWindow, bool protocol2);
+std::string payload(const std::vector<std::string> &lines, bool newWindow, bool protocol2, bool webApp = false);
 
 // The greeting a protocol-2 window writes first.
 inline constexpr char greeting[] = "nodaysidle 2";
@@ -50,6 +51,6 @@ enum class Result {
 };
 // Connects (200 ms), checks that the listener runs as this user, reads the greeting (150 ms)
 // and writes the payload of lines.
-Result send(const std::string &socketPath, const std::vector<std::string> &lines, bool newWindow);
+Result send(const std::string &socketPath, const std::vector<std::string> &lines, bool newWindow, bool webApp = false);
 
 }  // namespace Handoff

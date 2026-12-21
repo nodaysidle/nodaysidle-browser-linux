@@ -242,6 +242,28 @@ QStringList Backend::visitedOrigins() const {
     return QStringList(origins.cbegin(), origins.cend());
 }
 
+// A single pass per restored window. Keep titles out of the session file so
+// clearing history also clears these labels on the next launch.
+QStringList Backend::restoredTitles(const QStringList &urls) const {
+    QSet<QString> wanted(urls.cbegin(), urls.cend());
+    QHash<QString, QString> titles;
+    for (auto it = m_history.crbegin(); it != m_history.crend() && !wanted.isEmpty(); ++it) {
+        const auto row = it->toMap();
+        const QString url = row.value("url").toString();
+        if (!wanted.contains(url))
+            continue;
+        const QString title = row.value("title").toString();
+        if (!title.isEmpty() && title != url) {
+            titles.insert(url, title);
+            wanted.remove(url);
+        }
+    }
+    QStringList result;
+    for (const QString &url : urls)
+        result.append(titles.value(url));
+    return result;
+}
+
 void Backend::recordVisit(const QString &url, const QString &title) {
     if (!url.startsWith("http://") && !url.startsWith("https://"))
         return;
@@ -924,6 +946,10 @@ constexpr LocalBang localBangs[] = {
     {"aur", "https://aur.archlinux.org/packages?K=%s"},
     {"pkg", "https://archlinux.org/packages/?q=%s"},
     {"gh", "https://github.com/search?q=%s"},
+    {"r", "https://www.reddit.com/search/?q=%s"},
+    {"x", "https://x.com/search?q=%s"},
+    {"drive", "https://drive.google.com/drive/search?q=%s"},
+    {"mail", "https://mail.google.com/mail/u/0/#search/%s"},
     {"yt", "https://www.youtube.com/results?search_query=%s"},
     {"w", "https://en.wikipedia.org/w/index.php?search=%s"},
     {"ddg", "https://duckduckgo.com/?q=%s"},

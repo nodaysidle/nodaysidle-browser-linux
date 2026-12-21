@@ -36,12 +36,18 @@ Windows::~Windows() {
         delete window.data();
 }
 
-bool Windows::startFromSession(const QStringList &launchUrls, bool openInNewWindow) {
-    m_component = new QQmlComponent(m_engine, QUrl(QStringLiteral("qrc:/Main.qml")), QQmlComponent::PreferSynchronous, this);
+bool Windows::startFromSession(const QStringList &launchUrls, bool openInNewWindow, bool webApp) {
+    if (!m_component)
+        m_component = new QQmlComponent(m_engine, QUrl(QStringLiteral("qrc:/Main.qml")), QQmlComponent::PreferSynchronous, this);
     if (m_component->isError()) {
         qWarning("nodaysidle: %s", qPrintable(m_component->errorString()));
         return false;
     }
+
+    // A standalone app launch must neither open nor overwrite the normal session.
+    m_restorePending = webApp && launchUrls.size() == 1;
+    if (m_restorePending)
+        return openApp(launchUrls.first()) != nullptr;
 
     Session::State state;
     if (!m_privateSession && !m_sessionPath.isEmpty()) {
@@ -70,6 +76,7 @@ bool Windows::startFromSession(const QStringList &launchUrls, bool openInNewWind
         QVariantMap props{
             {"initialTabs", tabs},
             {"initialIndex", w.index},
+            {"initialPinned", w.pinned},
             {"launchUrls", (idx == state.active && !openInNewWindow) ? launchUrls : QStringList{}},
         };
         if (w.width >= 400)
@@ -84,7 +91,17 @@ bool Windows::startFromSession(const QStringList &launchUrls, bool openInNewWind
     return ok;
 }
 
+QObject *Windows::openApp(const QString &url) {
+    const QUrl target(url);
+    if (!target.isValid() || target.host().isEmpty() ||
+        (target.scheme() != "https" && target.scheme() != "http"))
+        return nullptr;
+    return create({{"webApp", true}, {"launchUrls", QStringList{url}}});
+}
+
 QObject *Windows::open(const QStringList &urls) {
+    if (m_restorePending)
+        return startFromSession(urls) ? lastUsed() : nullptr;
     return create({{"initialTabs", QVariantList{}}, {"initialIndex", 0}, {"launchUrls", urls}});
 }
 
@@ -93,7 +110,13 @@ void Windows::openUrls(const QStringList &urls, bool newWindow) {
         open(urls);
         return;
     }
-    QQuickWindow *target = m_mru.first().data();
+    QQuickWindow *target = nullptr;
+    for (const auto &candidate : std::as_const(m_mru)) {
+        if (candidate && !candidate->property("webApp").toBool()) {
+            target = candidate.data();
+            break;
+        }
+    }
     if (!target) {
         open(urls);
         return;
@@ -142,11 +165,7 @@ void Windows::focusTab(const QString &origin) {
             return;
         }
     }
-    if (auto *win = m_mru.isEmpty() ? nullptr : m_mru.first().data()) {
-        QMetaObject::invokeMethod(win, "newTab", Q_ARG(QVariant, origin));
-        win->raise();
-        win->requestActivate();
-    }
+    openUrls({origin}, false);
 }
 
 QObject *Windows::create(const QVariantMap &properties) {
@@ -193,6 +212,21 @@ void Windows::onClosing(QQuickWindow *window) {
     if (!other) {
         save();
         return;
+    }
+    // When only app windows remain, save before forgetting the last normal
+    // window. The next normal launch can then restore that session.
+    if (!window->property("webApp").toBool()) {
+        bool lastNormal = true;
+        for (const auto &candidate : std::as_const(m_mru)) {
+            if (candidate && candidate != window && !candidate->property("webApp").toBool()) {
+                lastNormal = false;
+                break;
+            }
+        }
+        if (lastNormal) {
+            save();
+            m_restorePending = true;
+        }
     }
     // Hand off any active downloads to the remaining window before tearing down.
     QVariant pendingDownloads;

@@ -1,0 +1,9 @@
+#!/bin/bash
+# User-local bridge for Omarchy versions whose web-app list predates nodaysidle.
+# All other defaults continue through the distribution's launcher.
+if [[ ${1:-} == http://* || ${1:-} == https://* ]] &&
+   [[ $(omarchy-cmd-default-browser) == com.nodaysidle.Browser.desktop ]] &&
+   command -v nodaysidle-browser >/dev/null; then
+    exec setsid uwsm-app -- nodaysidle-browser --app="$1" "${@:2}"
+fi
+exec /usr/share/omarchy/bin/omarchy-launch-webapp "$@"

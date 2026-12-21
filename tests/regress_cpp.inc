@@ -368,7 +368,7 @@ void rcImporterChecks() {
         rcWrite(profile + "/Bookmarks", "{damaged");
         Backend backend(true);
         Importer importer(&backend, vault.get());
-        const QVariantMap res = rcImport(importer, [&] { importer.importSource("chromium|" + profile); });
+        const QVariantMap res = rcImport(importer, [&] { importer.importSource("chromium|" + profile, false); });
         check(!res.value("ok").toBool() && res.value("message").toString().contains("bookmarks could not be read"),
               "3a48a1b: a damaged Chromium Bookmarks file is reported as unreadable: " + res.value("message").toString());
     }
@@ -396,7 +396,11 @@ void rcImporterChecks() {
         QSqlDatabase::removeDatabase("rc-login-data");
         Backend backend(true);
         Importer importer(&backend, vault.get());
-        const QVariantMap res = rcImport(importer, [&] { importer.importSource("chromium|" + profile); });
+        rcImport(importer, [&] { importer.importSource("brave|" + profile, false); });
+        check(vault->list("").isEmpty(), "a browsing data import leaves logins alone");
+        rcImport(importer, [&] { importer.importSource("helium|" + profile, true); });
+        check(vault->list("").isEmpty(), "Helium only imports bookmarks and history");
+        const QVariantMap res = rcImport(importer, [&] { importer.importSource("chromium|" + profile, true); });
         const QString message = res.value("message").toString();
         check(vault->list("good-v10").size() == 1, "a valid v10 password is imported (baseline): " + message);
         check(vault->list("bad-v10").isEmpty() && message.contains("1 password could not be decrypted"),

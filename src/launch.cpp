@@ -39,6 +39,7 @@ Options parseArguments(const QStringList &arguments) {
     Options options;
     options.privateWindow = parsed.privateWindow;
     options.newWindow = parsed.newWindow;
+    options.webApp = parsed.webApp;
     options.help = parsed.help;
     options.version = parsed.version;
     for (const std::string &address : parsed.addresses)
